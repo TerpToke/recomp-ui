@@ -868,6 +868,15 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
     }
     const float pin_r = px(8.0f), stamp_r = px(40.0f);
     auto complete = [&](int i) { return map->stops[i].flag_count > 0 && done[i] == map->stops[i].flag_count; };
+    // Earned postcards stand in for the stamp: a stop with any is drawn as its
+    // cards pinned to the map, and takes the room a stamp would.
+    int cards[LAUNCHER_MAP_STOPS];
+    for (int i = 0; i < n; ++i) {
+        cards[i] = 0;
+        for (int k = 0; k < map->stops[i].flag_count; ++k)
+            if (shell_part_card(map->stops[i], k) && shell_part_done(map->stops[i], k)) ++cards[i];
+    }
+    auto big = [&](int i) { return complete(i) || cards[i] > 0; };
     // Stamps are bigger than pins: two close places (Belize and Colombia)
     // would overlap. Each pushes the other away until they part, all stay
     // inside the sheet, and a stamp moved off its place keeps a line to it.
@@ -875,9 +884,9 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
     for (int i = 0; i < n; ++i) at[i] = pos[i];
     for (int pass = 0; pass < 24; ++pass) {
         for (int i = 0; i < n; ++i) {
-            if (!complete(i)) continue;
+            if (!big(i)) continue;
             for (int j = i + 1; j < n; ++j) {
-                if (!complete(j)) continue;
+                if (!big(j)) continue;
                 float dx = at[j].x - at[i].x, dy = at[j].y - at[i].y;
                 float d = std::sqrt(dx * dx + dy * dy);
                 const float need = stamp_r * 2.0f + px(4.0f);
@@ -898,8 +907,8 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
     // Hit areas first, so hovering any stop is known before anything draws.
     int hot = g_shell_hot_prev;
     for (int i = 0; i < n; ++i) {
-        const float r = complete(i) ? stamp_r : px(16.0f);
-        if (complete(i)) pos[i] = at[i];   // from here on a stamp is where it was pushed to
+        const float r = big(i) ? stamp_r : px(16.0f);
+        if (big(i)) pos[i] = at[i];   // from here on a stamp is where it was pushed to
         ImGui::SetCursorScreenPos(ImVec2(pos[i].x - r, pos[i].y - r));
         ImGui::PushID(1000 + i);
         ImGui::InvisibleButton("##shell_stop", ImVec2(r * 2.0f, r * 2.0f), ImGuiButtonFlags_EnableNav);
@@ -915,12 +924,12 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
     struct Box { ImVec2 a, b; };
     std::vector<Box> taken;
     for (int i = 0; i < n; ++i) {
-        const float r = complete(i) ? stamp_r : pin_r + px(4.0f);
+        const float r = big(i) ? stamp_r : pin_r + px(4.0f);
         taken.push_back({ImVec2(pos[i].x - r, pos[i].y - r), ImVec2(pos[i].x + r, pos[i].y + r)});
     }
     ImFont* lf = g_shell_kicker_sm;
     for (int i = 0; i < n; ++i) {
-        if (complete(i)) continue;   // a stamp carries its own name
+        if (complete(i) && !cards[i]) continue;   // a stamp carries its own name
         const char* name = map->stops[i].name;
         const ImVec2 ts = shell_text_size(lf, name);
         const float gap = px(12.0f);
@@ -956,6 +965,39 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
         const ImVec2 p = pos[i];
         const LauncherMapStop& stop = map->stops[i];
         const bool lit = i == hot;
+        if (cards[i]) {
+            // Its postcards, pinned up and fanned: earned ones in full, a
+            // faint outline where one is still to come.
+            const ImVec2 home(a.x + shell_stop_xy(map, i).x * w, a.y + shell_stop_xy(map, i).y * h);
+            const float moved = std::sqrt((p.x - home.x) * (p.x - home.x) + (p.y - home.y) * (p.y - home.y));
+            if (moved > px(6.0f)) {
+                dl->AddLine(home, p, IM_COL32(168, 54, 14, 170), px(1.5f));
+                dl->AddCircleFilled(home, px(3.5f), kShellStampInk, 12);
+            }
+            const float ch = stamp_r * 1.05f * (lit ? 1.12f : 1.0f);
+            int slot = 0;
+            int slots = 0;
+            for (int k = 0; k < stop.flag_count; ++k) slots += shell_part_card(stop, k) ? 1 : 0;
+            for (int k = 0; k < stop.flag_count; ++k) {
+                const ShellDiscPic* pc = shell_part_card(stop, k);
+                if (!pc) continue;
+                const float cw = ch * pc->aspect;
+                const float spread = slots > 1 ? (slot - (slots - 1) * 0.5f) : 0.0f;
+                const ImVec2 c(p.x + spread * cw * 0.45f, p.y + spread * ch * 0.22f);
+                const ImVec2 p0(c.x - cw * 0.5f, c.y - ch * 0.5f), p1(c.x + cw * 0.5f, c.y + ch * 0.5f);
+                const int start = dl->VtxBuffer.Size;
+                if (shell_part_done(stop, k)) {
+                    dl->AddRectFilled(ImVec2(p0.x + px(2), p0.y + px(4)), ImVec2(p1.x + px(2), p1.y + px(4)), IM_COL32(0, 0, 0, 90), px(2.0f));
+                    dl->AddImage(tid(pc->tex), p0, p1);
+                    dl->AddCircleFilled(ImVec2(c.x, p0.y + px(5.0f)), px(3.5f), kShellStampInk, 12);   // the pin
+                } else {
+                    dl->AddRect(p0, p1, IM_COL32(239, 227, 196, 170), px(2.0f), 0, px(1.5f));
+                }
+                shell_transform_since(dl, start, c, spread * 0.16f - 0.05f, 1.0f);
+                ++slot;
+            }
+            continue;
+        }
         if (complete(i)) {
             // The stamp lands the first time this run shows it done.
             if (!g_shell_stamp_seen[i]) { g_shell_stamp_seen[i] = true; g_shell_stamped_at[i] = now; }
@@ -1043,16 +1085,16 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
         // Postcards: one slot per part that has one, the picture once earned.
         const float card_h = px(92.0f), card_gap = px(10.0f);
         float cards_w = 0.0f;
-        int cards = 0;
+        int card_slots = 0;
         for (int k = 0; k < stop.flag_count; ++k)
             if (const ShellDiscPic* pc = shell_part_card(stop, k)) {
-                cards_w += (cards ? card_gap : 0.0f) + card_h * pc->aspect;
-                ++cards;
+                cards_w += (card_slots ? card_gap : 0.0f) + card_h * pc->aspect;
+                ++card_slots;
             }
         cw = std::max(cw, cards_w);
-        const float cards_block = cards ? card_h + px(12.0f) : 0.0f;
+        const float cards_block = card_slots ? card_h + px(12.0f) : 0.0f;
         const ImVec2 size(cw + pad * 2.0f, nsz.y + line * stop.flag_count + cards_block + pad * 2.0f);
-        const float off = complete(hot) ? stamp_r + px(8.0f) : px(18.0f);
+        const float off = big(hot) ? stamp_r + px(8.0f) : px(18.0f);
         ImVec2 ca(pos[hot].x + off, pos[hot].y - size.y * 0.5f);
         if (ca.x + size.x > b.x - px(6)) ca.x = pos[hot].x - off - size.x;
         ca.y = std::min(std::max(ca.y, a.y + px(6)), b.y - px(6) - size.y);
