@@ -548,6 +548,31 @@ namespace ImGui
     // - Most widgets return true when the value has been changed or when pressed/selected
     // - You may also use one of the many IsItemXXX functions (e.g. IsItemActive, IsItemHovered, etc.) to query widget state.
     IMGUI_API bool          Button(const char* label, const ImVec2& size = ImVec2(0, 0));   // button
+    // recomp-ui: true while a button, checkbox, combo, drag or slider frame is
+    // still easing between its idle, hover and press colours (see
+    // RecompEasedFrameColor in imgui_widgets.cpp). A host that idles between
+    // events keeps drawing while this is set, so the fade finishes smoothly.
+    IMGUI_API bool          RecompFramesEasing();
+#define IMGUI_HAS_RECOMP_EASED_FRAMES 1
+    // recomp-ui: call right after NewFrame(). Mouse-wheel scrolling then
+    // glides to where the wheel sent it instead of jumping there. Anything
+    // else that moves the scroll (scrollbar drag, navigation, SetScroll*)
+    // always wins. RecompFramesEasing() is true while a glide runs.
+    IMGUI_API void          RecompSmoothWheelScroll();
+#define IMGUI_HAS_RECOMP_SMOOTH_SCROLL 1
+    // recomp-ui: what the pointer and navigation are on, for sound cues. Call
+    // late in the frame. hovered: the item under the pointer (0 when none or
+    // disabled); nav: the keyboard/gamepad item, nav_visible when its cursor
+    // shows, nav_y its centre on screen; activated: an item that became
+    // active this frame (a press, a click into a field), else 0.
+    IMGUI_API void          RecompUiState(ImGuiID* hovered, ImGuiID* nav, bool* nav_visible, float* nav_y, ImGuiID* activated);
+#define IMGUI_HAS_RECOMP_UI_STATE 1
+    // recomp-ui: where the keyboard/gamepad focus is, in screen space, while
+    // its cursor shows, with the clip rectangle of its window. A host that
+    // draws its own (gliding) focus ring reads this and sets the NavCursor
+    // colour to transparent. False when there is no visible focus.
+    IMGUI_API bool          RecompNavRect(ImVec2* min, ImVec2* max, ImVec2* clip_min, ImVec2* clip_max);
+#define IMGUI_HAS_RECOMP_NAV_RECT 1
     IMGUI_API bool          SmallButton(const char* label);                                 // button with (FramePadding.y == 0) to easily embed within text
     IMGUI_API bool          InvisibleButton(const char* str_id, const ImVec2& size, ImGuiButtonFlags flags = 0); // flexible button behavior without the visuals, frequently useful to build custom behaviors using the public api (along with IsItemActive, IsItemHovered, etc.)
     IMGUI_API bool          ArrowButton(const char* str_id, ImGuiDir dir);                  // square button with an arrow shape

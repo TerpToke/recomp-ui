@@ -139,6 +139,145 @@ static int      InputTextCalcTextLenAndLineCount(const char* text_begin, const c
 static ImVec2   InputTextCalcTextSize(ImGuiContext* ctx, const char* text_begin, const char* text_end, const char** remaining = NULL, ImVec2* out_offset = NULL, bool stop_on_new_line = false);
 
 //-------------------------------------------------------------------------
+// recomp-ui: eased frame colours
+//-------------------------------------------------------------------------
+// A button, checkbox, combo, drag or slider frame eases between its idle,
+// hover and press colours over a few frames instead of switching in one. A
+// press shows at once, so a click still feels immediate; moving away and
+// letting go fade back. The state is one float per item in the window's
+// storage, so it costs nothing for items that are not drawn.
+static int GRecompFramesEasingFrame = -1;
+
+bool ImGui::RecompFramesEasing()
+{
+    ImGuiContext& g = *GImGui;
+    return GRecompFramesEasingFrame >= g.FrameCount - 1;
+}
+
+static ImU32 RecompEasedFrameColor(ImGuiID id, ImGuiCol idle_col, ImGuiCol hover_col, ImGuiCol press_col, bool hovered, bool pressed)
+{
+    ImGuiContext& g = *GImGui;
+    ImGuiWindow* window = g.CurrentWindow;
+    const float target = pressed ? 2.0f : hovered ? 1.0f : 0.0f;
+    float* t = window->DC.StateStorage->GetFloatRef(ImHashStr("##recomp-ease", 0, id), -1.0f);
+    if (*t < 0.0f || (pressed && target > *t))
+        *t = target;
+    else if (*t != target)
+    {
+        const float dt = ImClamp(g.IO.DeltaTime, 0.0f, 0.1f);
+        *t += (target - *t) * (1.0f - expf(-24.0f * dt));
+        if (ImFabs(target - *t) < 0.004f)
+            *t = target;
+        else
+            GRecompFramesEasingFrame = g.FrameCount;
+    }
+    const ImVec4& c0 = g.Style.Colors[idle_col];
+    const ImVec4& c1 = g.Style.Colors[hover_col];
+    const ImVec4& c2 = g.Style.Colors[press_col];
+    const ImVec4 c = (*t <= 1.0f) ? ImLerp(c0, c1, *t) : ImLerp(c1, c2, *t - 1.0f);
+    return ImGui::GetColorU32(c);
+}
+
+// Mouse-wheel scrolling that glides. ImGui applies the wheel inside NewFrame()
+// by setting the wheeled window's ScrollTarget; the window only moves at its
+// Begin(). Called right after NewFrame(), this takes that step as a new
+// destination, cancels the jump, and eases the window there over the next
+// frames. Notches add up from the destination, not from where the scroll is
+// mid-glide, so a fast flick still travels the full distance. A glide is
+// dropped the moment anything else moves that window.
+struct RecompScrollGlide { ImGuiContext* Ctx; ImGuiID Window; float Target; float Applied; };
+static ImVector<RecompScrollGlide> GRecompScrollGlides;
+
+void ImGui::RecompUiState(ImGuiID* hovered, ImGuiID* nav, bool* nav_visible, float* nav_y, ImGuiID* activated)
+{
+    ImGuiContext& g = *GImGui;
+    // Scrollbars are not items to announce: no hover note, no press.
+    auto is_scrollbar = [&](ImGuiWindow* w, ImGuiID id) {
+        return w && id && (id == GetWindowScrollbarID(w, ImGuiAxis_X) || id == GetWindowScrollbarID(w, ImGuiAxis_Y));
+    };
+    if (hovered)
+        *hovered = (g.HoveredIdIsDisabled || is_scrollbar(g.HoveredWindow, g.HoveredId)) ? 0 : g.HoveredId;
+    if (nav) *nav = g.NavId;
+    if (nav_visible) *nav_visible = g.NavCursorVisible && g.NavId != 0;
+    if (nav_y)
+    {
+        *nav_y = -1.0f;
+        if (g.NavWindow && g.NavId)
+        {
+            const ImRect r = WindowRectRelToAbs(g.NavWindow, g.NavWindow->NavRectRel[g.NavLayer]);
+            *nav_y = (r.Min.y + r.Max.y) * 0.5f;
+        }
+    }
+    if (activated)
+        *activated = (g.ActiveIdIsJustActivated && g.ActiveId && !is_scrollbar(g.ActiveIdWindow, g.ActiveId))
+                         ? g.ActiveId : 0;
+}
+
+bool ImGui::RecompNavRect(ImVec2* min, ImVec2* max, ImVec2* clip_min, ImVec2* clip_max)
+{
+    ImGuiContext& g = *GImGui;
+    ImGuiWindow* window = g.NavWindow;
+    if (!window || !g.NavId || !g.NavCursorVisible || !g.NavIdIsAlive || window->Hidden)
+        return false;
+    // NavRectRel is refreshed from the focused item's box each frame it is
+    // submitted, so it follows scrolling.
+    const ImRect r = WindowRectRelToAbs(window, window->NavRectRel[g.NavLayer]);
+    if (min) *min = r.Min;
+    if (max) *max = r.Max;
+    if (clip_min) *clip_min = window->InnerClipRect.Min;
+    if (clip_max) *clip_max = window->InnerClipRect.Max;
+    return r.Max.x > r.Min.x && r.Max.y > r.Min.y;
+}
+
+void ImGui::RecompSmoothWheelScroll()
+{
+    ImGuiContext& g = *GImGui;
+    const float dt = ImClamp(g.IO.DeltaTime, 0.0f, 0.1f);
+    if (g.WheelingWindowScrolledFrame == g.FrameCount && g.IO.MouseWheel != 0.0f)
+    {
+        for (ImGuiWindow* w : g.Windows)
+        {
+            if (!w->WasActive || w->ScrollTarget.y == FLT_MAX) continue;
+            if (w->ScrollTargetCenterRatio.y != 0.0f || w->ScrollTargetEdgeSnapDist.y != 0.0f) continue;
+            const float step = w->ScrollTarget.y - w->Scroll.y;
+            RecompScrollGlide* glide = NULL;
+            for (RecompScrollGlide& gl : GRecompScrollGlides)
+                if (gl.Ctx == &g && gl.Window == w->ID) { glide = &gl; break; }
+            float base = w->Scroll.y;
+            if (glide && ImFabs(w->Scroll.y - glide->Applied) <= 1.5f)
+                base = glide->Target;
+            const float target = ImClamp(base + step, 0.0f, w->ScrollMax.y);
+            if (!glide) { GRecompScrollGlides.push_back(RecompScrollGlide()); glide = &GRecompScrollGlides.back(); }
+            glide->Ctx = &g;
+            glide->Window = w->ID;
+            glide->Target = target;
+            glide->Applied = w->Scroll.y;
+            w->ScrollTarget.y = FLT_MAX;   // cancel the jump; the glide drives it
+        }
+    }
+    for (int n = 0; n < GRecompScrollGlides.Size; )
+    {
+        RecompScrollGlide& gl = GRecompScrollGlides[n];
+        // Each ImGui context (the launcher, the in-game menu) has its own
+        // windows; a glide belongs to the context that started it.
+        if (gl.Ctx != &g) { n++; continue; }
+        ImGuiWindow* w = FindWindowByID(gl.Window);
+        const bool gone = !w || !w->WasActive;
+        const bool taken = !gone && (w->ScrollTarget.y != FLT_MAX || ImFabs(w->Scroll.y - gl.Applied) > 1.5f);
+        if (gone || taken) { GRecompScrollGlides.erase(GRecompScrollGlides.Data + n); continue; }
+        if (gl.Target > w->ScrollMax.y) gl.Target = w->ScrollMax.y;
+        float next = w->Scroll.y + (gl.Target - w->Scroll.y) * (1.0f - expf(-20.0f * dt));
+        const bool done = ImFabs(gl.Target - next) < 1.0f;
+        if (done) next = gl.Target;
+        SetScrollY(w, next);
+        gl.Applied = IM_ROUND(ImMax(next, 0.0f));   // Begin() rounds the scroll
+        if (done) { GRecompScrollGlides.erase(GRecompScrollGlides.Data + n); continue; }
+        GRecompFramesEasingFrame = g.FrameCount;
+        n++;
+    }
+}
+
+//-------------------------------------------------------------------------
 // [SECTION] Widgets: Text, etc.
 //-------------------------------------------------------------------------
 // - TextEx() [Internal]
@@ -746,7 +885,7 @@ bool ImGui::ButtonEx(const char* label, const ImVec2& size_arg, ImGuiButtonFlags
     bool pressed = ButtonBehavior(bb, id, &hovered, &held, flags);
 
     // Render
-    const ImU32 col = GetColorU32((held && hovered) ? ImGuiCol_ButtonActive : hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
+    const ImU32 col = RecompEasedFrameColor(id, ImGuiCol_Button, ImGuiCol_ButtonHovered, ImGuiCol_ButtonActive, hovered, held && hovered);
     RenderNavCursor(bb, id);
     RenderFrame(bb.Min, bb.Max, col, true, style.FrameRounding);
 
@@ -1120,7 +1259,7 @@ bool ImGui::ImageButtonEx(ImGuiID id, ImTextureID user_texture_id, const ImVec2&
     bool pressed = ButtonBehavior(bb, id, &hovered, &held, flags);
 
     // Render
-    const ImU32 col = GetColorU32((held && hovered) ? ImGuiCol_ButtonActive : hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
+    const ImU32 col = RecompEasedFrameColor(id, ImGuiCol_Button, ImGuiCol_ButtonHovered, ImGuiCol_ButtonActive, hovered, held && hovered);
     RenderNavCursor(bb, id);
     RenderFrame(bb.Min, bb.Max, col, true, ImClamp((float)ImMin(padding.x, padding.y), 0.0f, g.Style.FrameRounding));
     if (bg_col.w > 0.0f)
@@ -1214,7 +1353,7 @@ bool ImGui::Checkbox(const char* label, bool* v)
     if (is_visible)
     {
         RenderNavCursor(total_bb, id);
-        RenderFrame(check_bb.Min, check_bb.Max, GetColorU32((held && hovered) ? ImGuiCol_FrameBgActive : hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), true, style.FrameRounding);
+        RenderFrame(check_bb.Min, check_bb.Max, RecompEasedFrameColor(id, ImGuiCol_FrameBg, ImGuiCol_FrameBgHovered, ImGuiCol_FrameBgActive, hovered, held && hovered), true, style.FrameRounding);
         ImU32 check_col = GetColorU32(ImGuiCol_CheckMark);
         if (mixed_value)
         {
@@ -1884,7 +2023,7 @@ bool ImGui::BeginCombo(const char* label, const char* preview_value, ImGuiComboF
     }
 
     // Render shape
-    const ImU32 frame_col = GetColorU32(hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg);
+    const ImU32 frame_col = RecompEasedFrameColor(id, ImGuiCol_FrameBg, ImGuiCol_FrameBgHovered, ImGuiCol_FrameBgHovered, hovered, false);
     const float value_x2 = ImMax(bb.Min.x, bb.Max.x - arrow_size);
     RenderNavCursor(bb, id);
     if (!(flags & ImGuiComboFlags_NoPreview))
@@ -2692,7 +2831,7 @@ bool ImGui::DragScalar(const char* label, ImGuiDataType data_type, void* p_data,
     }
 
     // Draw frame
-    const ImU32 frame_col = GetColorU32(g.ActiveId == id ? ImGuiCol_FrameBgActive : hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg);
+    const ImU32 frame_col = RecompEasedFrameColor(id, ImGuiCol_FrameBg, ImGuiCol_FrameBgHovered, ImGuiCol_FrameBgActive, hovered, g.ActiveId == id);
     RenderNavCursor(frame_bb, id);
     RenderFrame(frame_bb.Min, frame_bb.Max, frame_col, true, style.FrameRounding);
 
@@ -3278,7 +3417,7 @@ bool ImGui::SliderScalar(const char* label, ImGuiDataType data_type, void* p_dat
     }
 
     // Draw frame
-    const ImU32 frame_col = GetColorU32(g.ActiveId == id ? ImGuiCol_FrameBgActive : hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg);
+    const ImU32 frame_col = RecompEasedFrameColor(id, ImGuiCol_FrameBg, ImGuiCol_FrameBgHovered, ImGuiCol_FrameBgActive, hovered, g.ActiveId == id);
     RenderNavCursor(frame_bb, id);
     RenderFrame(frame_bb.Min, frame_bb.Max, frame_col, true, g.Style.FrameRounding);
 
@@ -3428,7 +3567,7 @@ bool ImGui::VSliderScalar(const char* label, const ImVec2& size, ImGuiDataType d
     }
 
     // Draw frame
-    const ImU32 frame_col = GetColorU32(g.ActiveId == id ? ImGuiCol_FrameBgActive : hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg);
+    const ImU32 frame_col = RecompEasedFrameColor(id, ImGuiCol_FrameBg, ImGuiCol_FrameBgHovered, ImGuiCol_FrameBgActive, hovered, g.ActiveId == id);
     RenderNavCursor(frame_bb, id);
     RenderFrame(frame_bb.Min, frame_bb.Max, frame_col, true, g.Style.FrameRounding);
 

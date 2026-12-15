@@ -37,10 +37,16 @@
 #include "launcher_mod_preparation.h"
 #include "recomp_moderation.h"   // local ignore/block list (online only)
 #include "consoles/n64/n64_binds.h"   // RUI_N64_FIELD_* for the pad-capture path
+#include "consoles/psx/psx_disc_art.h" // pictures read from the player's disc ([map] card)
 
 #include "launcher_sdlcompat.h"   // pulls the right SDL header + event shim
 
 #include "imgui.h"
+// Eased hovers, slides, page fades and wheel scrolling (ui_motion.h).
+#include "ui_motion.h"
+#include "ui_ambient.h"   // the living background: motes, light shafts, fireflies
+#define UI_SOUND_ENGINE        // SDL is already included (launcher_sdlcompat.h)
+#include "ui_sound.h"     // synthesized cues: hover notes, select, PLAY's swell
 #include "consoles/ps2/ps2_background.hpp"
 #include "consoles/gamecube/gamecube_background.hpp"
 #include "launcher_nav.h"
@@ -1625,7 +1631,23 @@ static void merge_font_if_present(const char* path, float size, float density,
 }
 
 // ---- DPI: rebuild fonts + re-derive style from an unscaled baseline ----------
+/* The title's [ambient] look (theme_game.ini), with colors it leaves out
+ * taken from the theme. */
+static ui_ambient::Style ambient_style(const LauncherTheme& th) {
+    const LauncherAmbient* a = launcher_theme_game_ambient();
+    ui_ambient::Style s;
+    s.preset = ui_ambient::preset_from_name(a->style);
+    s.density = a->density;
+    auto v4 = [](const LngColor& c) { return ImVec4(c.r, c.g, c.b, c.a); };
+    s.mote = v4((a->set_mask & LAUNCHER_AMBIENT_MOTE) ? a->mote : th.text);
+    s.glow = v4((a->set_mask & LAUNCHER_AMBIENT_GLOW) ? a->glow : th.accent2);
+    s.beam = v4((a->set_mask & LAUNCHER_AMBIENT_BEAM) ? a->beam : th.text);
+    s.hour = a->hour;
+    return s;
+}
+
 static void apply_theme_style(const LauncherTheme& th);
+static void shell_add_fonts(float density);   // launcher_shell.inc
 void apply_scale(const LauncherTheme& th, float scale, const char* font_path,
                  const char* jp_font_path, const char* symbols_font_path,
                  const char* emoji_font_path) {
@@ -1699,6 +1721,7 @@ void apply_scale(const LauncherTheme& th, float scale, const char* font_path,
      * at LOGICAL resolution: a custom atlas rect draws at its texel size, so
      * rendering them denser would make them bigger, not sharper. Correct size,
      * a little soft on a HiDPI display — the one thing density cannot fix. */
+    shell_add_fonts(density);   // the title's [shell] faces, when it has a layout
     emoji_atlas_reserve(io.Fonts, base_font, body);
     io.Fonts->Build();
     emoji_atlas_blit(io.Fonts);
@@ -1728,11 +1751,23 @@ static void apply_theme_style(const LauncherTheme& th) {
 #if defined(__ANDROID__)
     style.TouchExtraPadding = ImVec2(5.0f, 5.0f);
     style.ScrollbarSize = 24.0f;
+#else
+    // A slim scrollbar that sits on the panel rather than in a trough.
+    style.ScrollbarSize = 10.0f;
 #endif
+    style.ScrollbarRounding = 12.0f;
+    style.GrabMinSize = 14.0f;
+    style.PopupRounding = th.radius_sm;
+    style.TabRounding = th.radius_sm;
+    style.PopupBorderSize = 1.0f;
     style.ChildBorderSize = 1.0f;
     style.FrameBorderSize = 1.0f;   // controls get a visible outline
     style.Colors[ImGuiCol_WindowBg]        = col(th.background);
     style.Colors[ImGuiCol_ChildBg]         = col(th.panel);
+    // With a living background the panels are a touch see-through, so the
+    // light and the motes behind them read as one space with the page.
+    if (ui_ambient::preset_from_name(launcher_theme_game_ambient()->style) != ui_ambient::Preset::None)
+        style.Colors[ImGuiCol_ChildBg].w *= 0.9f;
     style.Colors[ImGuiCol_PopupBg]         = col(th.panel);
     style.Colors[ImGuiCol_Border]          = col(th.border);
     style.Colors[ImGuiCol_FrameBg]         = col(th.control);
@@ -1751,14 +1786,20 @@ static void apply_theme_style(const LauncherTheme& th) {
     style.Colors[ImGuiCol_TextLink]        = col(th.accent2);
 #endif
     style.Colors[ImGuiCol_Separator]       = col(th.border);
-    style.Colors[ImGuiCol_ScrollbarBg]     = col(th.panel);
+    style.Colors[ImGuiCol_ScrollbarBg]     = ImVec4(0, 0, 0, 0);
     style.Colors[ImGuiCol_ScrollbarGrab]   = col(th.border);
     style.Colors[ImGuiCol_ScrollbarGrabHovered] = col(th.control_hovered);
+    style.Colors[ImGuiCol_ScrollbarGrabActive]  = col(th.accent_dim);
     // Gamepad/keyboard focus ring: bright cyan so a Deck user always sees where
     // they are. NavCursor is the 1.91.4+ name; older ImGui (e.g. an rt64 host on
     // 1.90.x) calls the same slot NavHighlight.
 #if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM >= 19140
     style.Colors[ImGuiCol_NavCursor]       = col(th.focus_ring);
+#if defined(IMGUI_HAS_RECOMP_NAV_RECT)
+    // The launcher draws one focus ring that glides from item to item
+    // (draw_focus_ring); ImGui's own per-item ring stays hidden.
+    style.Colors[ImGuiCol_NavCursor].w = 0.0f;
+#endif
 #else
     style.Colors[ImGuiCol_NavHighlight]    = col(th.focus_ring);
 #endif
@@ -1903,18 +1944,63 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
     // A button that is off is drawn off: the panel's own fill, no glow, a
     // muted label. With the accent fill and only its label faded, a PLAY that
     // refused the disc read as active at a glance.
-    if (enabled) glow_rect(dl, mn, mx, r, th.accent, hov ? 1.6f : 1.0f, 6);
+    // The glow and edge swell in on hover or focus and settle back; a press
+    // shades the face at once and lifts as it is let go.
+    const ImGuiID item = ImGui::GetItemID();
+    const float lift = ui_motion::fade(item, enabled && (hov || foc));
+    const float press = ui_motion::fade(item + 1, enabled && act && hov, 40.0f);
+    const float now = (float)ImGui::GetTime();
+    // At rest a ready button breathes, slowly; pointed at, the fireflies come.
+    const bool still = ui_motion::reduced();
+    const float breathe = enabled && !still ? 0.18f * (0.5f + 0.5f * std::sin(now * 1.7f)) * (1.0f - lift) : 0.0f;
+    if (enabled && (hov || foc))
+        ui_ambient::launcher_field().attract(ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f));
+    if (enabled) glow_rect(dl, mn, mx, r, th.accent, 1.0f + 0.6f * lift + breathe, 6);
     LngColor top = enabled ? th.accent : th.panel_hovered;
     LngColor bot = enabled ? th.accent_dim : th.panel;
     grad_rect(dl, mn, mx, r, top, bot);
-    dl->AddRect(mn, mx, enabled ? imcol(th.accent, hov ? 0.9f : 0.5f) : imcol(th.border),
+    // Now and then a glint of light crosses the face.
+    if (enabled && !still) {
+        const float period = 7.0f, sweep = 0.9f;
+        const float t = std::fmod(now + 2.0f, period) / sweep;
+        if (t < 1.0f) {
+            ui_motion::mark_busy();   // a smooth glint, even when nothing else moves
+            const float w = mx.x - mn.x, band = std::max(px(18.0f), w * 0.12f);
+            const float x = mn.x - band + (w + band * 2.0f) * (t * t * (3.0f - 2.0f * t));
+            const float skew = (mx.y - mn.y) * 0.45f;
+            const float a = std::sin(t * 3.14159265f) * 0.28f;
+            const ImU32 clear = IM_COL32(255, 255, 255, 0);
+            const ImU32 lit = IM_COL32(255, 255, 255, (int)(255.0f * a));
+            const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+            dl->PushClipRect(mn, mx, true);
+            dl->PrimReserve(12, 6);
+            const ImDrawIdx base = (ImDrawIdx)dl->_VtxCurrentIdx;
+            const float xs[3] = {x - band, x, x + band};
+            const ImU32 cs[3] = {clear, lit, clear};
+            for (int k = 0; k < 3; ++k) dl->PrimWriteVtx(ImVec2(xs[k] + skew, mn.y), uv, cs[k]);
+            for (int k = 0; k < 3; ++k) dl->PrimWriteVtx(ImVec2(xs[k] - skew, mx.y), uv, cs[k]);
+            for (int k = 0; k < 2; ++k) {
+                dl->PrimWriteIdx((ImDrawIdx)(base + k)); dl->PrimWriteIdx((ImDrawIdx)(base + k + 1));
+                dl->PrimWriteIdx((ImDrawIdx)(base + 3 + k + 1));
+                dl->PrimWriteIdx((ImDrawIdx)(base + k)); dl->PrimWriteIdx((ImDrawIdx)(base + 3 + k + 1));
+                dl->PrimWriteIdx((ImDrawIdx)(base + 3 + k));
+            }
+            dl->PopClipRect();
+        }
+    }
+    if (press > 0.0f) dl->AddRectFilled(mn, mx, IM_COL32(0, 0, 0, (int)(46.0f * press)), r);
+    if (clk && enabled)
+        ui_ambient::launcher_field().burst(ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f), 28);
+    dl->AddRect(mn, mx, enabled ? imcol(th.accent, 0.5f + 0.4f * lift) : imcol(th.border),
                 r, 0, px(1.0f));  // crisp edge
     // InvisibleButton draws no nav highlight itself — paint the cyan focus ring
     // when nav-focused so the CTA reads as selectable via controller/keyboard.
+#if !defined(IMGUI_HAS_RECOMP_NAV_RECT)   // else the gliding ring covers it
     if (foc) {
         ImVec2 om = ImVec2(mn.x - px(2), mn.y - px(2)), ox = ImVec2(mx.x + px(2), mx.y + px(2));
         dl->AddRect(om, ox, imcol(th.focus_ring), r + px(2), 0, px(th.focus_ring_width));
     }
+#endif
 
     // centered "▶ label"
     float th_h = ImGui::GetTextLineHeight();
@@ -1933,8 +2019,64 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
 
 // Uppercase section eyebrow with letter-spacing + a short accent tick, e.g.
 //   ▎ CONTROLLERS   — encodes "this is a section header", arcade panel style.
+/* PSX Settings sidebar state (launcher_psx_settings.inc). While a section is
+ * drawn, its rows are ruled with hairlines (row_label_right), a sub-heading
+ * gets room above it, and an eyebrow that only repeats the section's own title
+ * ("SYSTEM" under General, "AUDIO" under Audio) is left out. */
+static bool g_psx_rows_ruled = false;
+static bool g_psx_row_rule_next = false;
+static bool g_psx_section_has_content = false;
+static const char* g_psx_section_title = nullptr;
+/* Where each sidebar row sat last frame, in its window's content space, so a
+ * row can light up under the pointer before its control is drawn. A row runs
+ * from its label to where the next row, sub-heading or section end starts. */
+struct PsxRowSpan { float y0, y1; };
+static std::unordered_map<ImGuiID, PsxRowSpan> g_psx_row_spans;
+static ImGuiID g_psx_open_row = 0;
+static float g_psx_open_row_y0 = 0.0f;
+static void psx_row_close(float y_end) {
+    if (!g_psx_open_row) return;
+    g_psx_row_spans[g_psx_open_row] = PsxRowSpan{g_psx_open_row_y0, y_end};
+    g_psx_open_row = 0;
+}
+static bool psx_eyebrow_repeats_title(const char* s) {
+    if (!g_psx_section_title || !s) return false;
+    auto same = [](const char* a, const char* b) {
+        for (; *a && *b; ++a, ++b)
+            if (std::toupper((unsigned char)*a) != std::toupper((unsigned char)*b)) return false;
+        return !*a && !*b;
+    };
+    return same(s, g_psx_section_title) ||
+           (same(g_psx_section_title, "General") && same(s, "SYSTEM"));
+}
 void eyebrow_tracked(const char* s) {
     const LauncherTheme& th = *g_th;
+    // Inside a section (its title already drawn) an eyebrow is a sub-heading:
+    // quieter than the title, in muted caps without the accent tick.
+    bool sub_heading = false;
+    if (g_psx_rows_ruled) {
+        g_psx_row_rule_next = false;
+        psx_row_close(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y);
+        if (psx_eyebrow_repeats_title(s)) return;
+        if (g_psx_section_has_content) ImGui::Dummy(ImVec2(0, px(14.0f)));
+        g_psx_section_has_content = true;
+        sub_heading = g_psx_section_title != nullptr;
+    }
+    if (sub_heading) {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        float x = p.x;
+        const ImU32 c = imcol(th.text_muted, 0.85f);
+        char buf[2] = {0, 0};
+        for (const char* q = s; *q; ++q) {
+            buf[0] = *q;
+            dl->AddText(ImVec2(x, p.y), c, buf);
+            x += ImGui::CalcTextSize(buf).x + px(1.6f);
+        }
+        ImGui::Dummy(ImVec2(x - p.x, ImGui::GetTextLineHeight()));
+        ImGui::Spacing();
+        return;
+    }
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
     float h = ImGui::GetTextLineHeight();
@@ -2115,16 +2257,96 @@ void row_label(const char* text, const LauncherTheme& th, float col_w = 0.0f) {
  */
 static bool g_psx_compact_settings=false;
 static void draw_psx_picture_controls(LauncherModel* m);
+/* The label column of a compact (PSX) settings row. Labels take whatever the
+ * card leaves beside a full-width control, so a wide card keeps its labels on
+ * one line and every control starts at the same x -- checkboxes, fields and
+ * steppers line up in one column on the card's right. A narrow card falls
+ * back to the old fixed column, and the control gets the rest. */
 static float settings_label_width() {
-    return std::min(px(190), ImGui::GetContentRegionAvail().x * 0.48f);
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const float fixed = std::min(px(190), avail * 0.48f);
+    const float gap = g_th ? px(g_th->spacing_md) : px(12);
+    return std::max(fixed, avail - px(230) - gap);
 }
 void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
     if (g_psx_compact_settings) {
         const float x = ImGui::GetCursorPosX(), y = ImGui::GetCursorPosY();
         const float label_w = settings_label_width();
+        float lit = 0.0f;   // 0..1, the row under the pointer brightens
+        if (g_psx_rows_ruled) {
+            const float gap = ImGui::GetStyle().ItemSpacing.y;
+            psx_row_close(y - gap);
+            const ImGuiID rid = ImGui::GetID(text);
+            g_psx_open_row = rid;
+            g_psx_open_row_y0 = y;
+            auto span = g_psx_row_spans.find(rid);
+            if (span != g_psx_row_spans.end()) {
+                const ImVec2 wp = ImGui::GetWindowPos();
+                const ImVec2 mouse = ImGui::GetMousePos();
+                const float my = mouse.y - wp.y + ImGui::GetScrollY();
+                const float mx = mouse.x - wp.x;
+                const bool over = ImGui::IsWindowHovered() &&
+                                  my >= span->second.y0 - gap * 0.5f &&
+                                  my < span->second.y1 + gap * 0.5f &&
+                                  mx >= 0.0f && mx < ImGui::GetWindowWidth();
+                lit = ui_motion::fade(rid, over);
+                if (lit > 0.0f) {
+                    const ImVec2 at = ImGui::GetCursorScreenPos();
+                    const float top = at.y - gap * 0.5f + 1.0f;
+                    const float bottom = at.y + (span->second.y1 - span->second.y0) + gap * 0.5f - 1.0f;
+                    const float inset = px(th.spacing_sm);
+                    ImGui::GetWindowDrawList()->AddRectFilled(
+                        ImVec2(at.x - inset, top),
+                        ImVec2(at.x + ImGui::GetContentRegionAvail().x + inset, bottom),
+                        imcol(th.control_hovered, 0.45f * lit), px(th.radius_sm));
+                }
+            }
+            // A hairline between rows of one group (none above a group's
+            // first row): the sidebar's one column reads as a list.
+            if (g_psx_row_rule_next) {
+                const ImVec2 at = ImGui::GetCursorScreenPos();
+                const float ry = at.y - ImGui::GetStyle().ItemSpacing.y * 0.5f;
+                ImGui::GetWindowDrawList()->AddLine(
+                    ImVec2(at.x, ry), ImVec2(at.x + ImGui::GetContentRegionAvail().x, ry),
+                    imcol(th.border, 0.55f), 1.0f);
+            }
+            g_psx_row_rule_next = true;
+            g_psx_section_has_content = true;
+        }
         ImGui::AlignTextToFramePadding();
         ImGui::PushTextWrapPos(x + label_w - px(th.spacing_sm));
-        ImGui::TextColored(col(th.text_muted), "%s", ui_text(text));
+        const char* shown = ui_text(text);
+        // A label that ends in a range or unit, "Rewind buffer (50, 100, 150
+        // or 200)", and does not fit on one line puts the range on a line of
+        // its own, dimmer, instead of letting the wrap split it mid-number.
+        const char* range = nullptr;
+        const size_t len = std::strlen(shown);
+        if (len > 2 && shown[len - 1] == ')' &&
+            ImGui::CalcTextSize(shown).x > label_w - px(th.spacing_sm)) {
+            const char* open = std::strrchr(shown, '(');
+            if (open && open > shown + 1 && open[-1] == ' ') range = open;
+        }
+        ImVec4 label_col = col(th.text_muted);
+        if (lit > 0.0f) {
+            const ImVec4 bright = col(th.text);
+            const float k = 0.8f * lit;
+            label_col = ImVec4(label_col.x + (bright.x - label_col.x) * k,
+                               label_col.y + (bright.y - label_col.y) * k,
+                               label_col.z + (bright.z - label_col.z) * k,
+                               label_col.w + (bright.w - label_col.w) * k);
+        }
+        if (range) {
+            // One group, so the control that follows lines up with the
+            // label's first line, as it does for a single wrapped label.
+            ImGui::BeginGroup();
+            ImGui::TextColored(label_col, "%.*s", (int)(range - 1 - shown), shown);
+            ImVec4 dim = col(th.text_muted);
+            dim.w *= 0.7f;
+            ImGui::TextColored(dim, "%s", range);
+            ImGui::EndGroup();
+        } else {
+            ImGui::TextColored(label_col, "%s", shown);
+        }
         ImGui::PopTextWrapPos();
         // A wrapped label reserves its full height before the next row.
         ImGui::SameLine();
@@ -4122,14 +4344,13 @@ static void draw_host_card_paths(LauncherModel* m, const LauncherTheme& th) {
         const char* labels[2];
         bool on[2];
         const bool has_switch = launcher_model_host_card_has_switch(m) != 0;
+        const bool show_usage = !(m->profile && launcher_console_is_gamecube(m->profile->id));
         const RuiTabIcon icon = has_switch ? RuiTabIcon::StatusDot : RuiTabIcon::None;
         const RuiTabIcon icons[2] = { icon, icon };
         for (int slot = 0; slot < slots; ++slot) {
             snprintf(fallback[slot], sizeof(fallback[slot]), "%s %d", ui_text("Card"), slot + 1);
             labels[slot] = m->card_paths->slots[slot].label ? m->card_paths->slots[slot].label : fallback[slot];
-            // As the PlayStation tabs: the used count on the tab, and its dot
-            // saying whether the card is enabled (optional members only).
-            if (m->host_card_inspected[slot] && m->host_card_info[slot].capacity > 0) {
+            if (show_usage && m->host_card_inspected[slot] && m->host_card_info[slot].capacity > 0) {
                 snprintf(counted[slot], sizeof(counted[slot]), "%s \xC2\xB7 %d/%d", labels[slot],
                          m->host_card_info[slot].used, m->host_card_info[slot].capacity);
                 labels[slot] = counted[slot];
@@ -7217,31 +7438,14 @@ void panel_hotkeys_draw(LauncherModel* m, const LauncherTheme* th) {
 // AUDIO in the same right column in composition order; WIDE panels (HOTKEYS)
 // still stack full-width below that — driven by the composition array + the
 // registry's available() gate.
-static void draw_psx_settings_page(LauncherModel* m, const LauncherTheme& th, int page);
+static void draw_psx_settings_sidebar(LauncherModel* m, const LauncherTheme& th);
 static bool psx_has_pgxp_page(LauncherModel* m);
 void draw_settings(LauncherModel* m, const LauncherTheme& th) {
     const auto* settings_profile = (const SystemProfile*)m->profile;
     if (settings_profile && settings_profile->id && !std::strcmp(settings_profile->id, "psx")) {
-        static int last_settings_frame=-2;
-        const int frame=ImGui::GetFrameCount();
-        const bool first=frame!=last_settings_frame+1;
-        last_settings_frame=frame;
-        if (ImGui::BeginTabBar("Settings tabs")) {
-            if (ImGui::BeginTabItem(ui_text("General"),nullptr,first?ImGuiTabItemFlags_SetSelected:0)) {
-                draw_psx_settings_page(m,th,0);ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem(ui_text("Display"))) {
-                draw_psx_settings_page(m,th,1);ImGui::EndTabItem();
-            }
-            // The host's PGXP page, when it has one.
-            if (psx_has_pgxp_page(m) && ImGui::BeginTabItem(ui_text("PGXP"))) {
-                draw_psx_settings_page(m,th,2);ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem(ui_text("Hotkeys"))) {
-                panel_hotkeys_draw(m,&th);ImGui::EndTabItem();
-            }
-            ImGui::EndTabBar();
-        }
+        // A list of sections on the left and one column of rows on the right
+        // (launcher_psx_settings.inc).
+        draw_psx_settings_sidebar(m,th);
         return;
     }
     if (m->settings_saved_on_exit) {
@@ -8103,6 +8307,52 @@ static void draw_kb_profile_notes(const LauncherTheme& th) {
 // ControllerSpec.buttons[]/button_count (launcher_system.h) so each system
 // renders its own real vocabulary (SNES: A/B/X/Y/L/R/...; PSX: Triangle/
 // Circle/Cross/Square/L1/L2/R1/R2/L3/R3/...) instead of a hardcoded SNES set.
+static void draw_mod_feature_option(LauncherModel* m,
+                                    const RecompLauncherCModFeature& feature,
+                                    const RecompLauncherCModOption& option);
+
+/* The seat's device configuration: every controller-device option
+ * (RecompLauncherCModOption.device_option) of an enabled feature whose Type
+ * is the seat's current Type, one card per option group, in the order the
+ * host lists them. Nothing at all for a pad seat of a host without such
+ * options, so every existing Configure page is unchanged. */
+static void draw_controller_device_options(LauncherModel* m, int p) {
+    const auto* mods = m->mods;
+    if (!mods || !mods->feature_count || !mods->feature_get ||
+        !mods->feature_option_get || !mods->feature_set_option) return;
+    struct Entry { RecompLauncherCModFeature feature; RecompLauncherCModOption option; };
+    std::vector<Entry> shown;
+    std::vector<std::string> groups;
+    for (int i = 0, n = mods->feature_count(mods->ctx); i < n; ++i) {
+        Entry e{};
+        if (!mods->feature_get(mods->ctx, i, &e.feature) || !e.feature.enabled) continue;
+        for (int j = 0; j < e.feature.option_count; ++j) {
+            if (!mods->feature_option_get(mods->ctx, e.feature.package_id, e.feature.id, j, &e.option) ||
+                !launcher_model_device_option_shown(m, p, &e.option)) continue;
+            if (std::find(groups.begin(), groups.end(), e.option.group) == groups.end())
+                groups.push_back(e.option.group);
+            shown.push_back(e);
+        }
+    }
+    for (const auto& group : groups) {
+        ImGui::PushID(group.c_str());
+        if (begin_panel("cfg_device", 0)) {
+            std::string upper = ui_text(group.empty() ? "Device" : group.c_str());
+            for (char& c : upper) c = (char)std::toupper((unsigned char)c);
+            eyebrow(upper.c_str());
+            ImGui::BeginDisabled(!launcher_model_can_open_mods(m));
+            for (const auto& e : shown) {
+                if (group != e.option.group) continue;
+                ImGui::PushID(e.feature.package_id); ImGui::PushID(e.feature.id);
+                draw_mod_feature_option(m, e.feature, e.option);
+                ImGui::PopID(); ImGui::PopID();
+            }
+            ImGui::EndDisabled();
+        } end_panel();
+        ImGui::PopID();
+    }
+}
+
 void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
     if (host_input_available()) { draw_host_controller(m, th); return; }
     const int p = m->cfg_player;
@@ -8351,6 +8601,8 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
                 launcher_model_set_deadzone(m, p, dz);
         }
     } end_panel();
+
+    draw_controller_device_options(m, p);
 
     // Pak for THIS controller port, so it's reachable from the Controller page
     // without going back to the dashboard. Literally the same picker and the
@@ -14211,7 +14463,119 @@ static bool launch_play_now(LauncherModel* m) {
  * "Launching...", and that picture is on screen while the work runs. Done in
  * the frame of the click, the window stood still showing PLAY for the whole
  * wait and Windows could mark it "Not responding". */
+/* PLAY's transition: the fireflies gather into the button, a warm bloom opens
+ * from it and the scene fades to black, and only then does the launch work
+ * run. Set by the PLAY button; anything that launches another way (a script,
+ * RESUME) skips it. */
+static double s_launch_fx_start = -1.0;
+static ImVec2 s_launch_fx_at(0, 0);
+static const double kLaunchFxSeconds = 1.05;
+static int s_play_cue_frame = -1;   // PLAY's swell replaces the usual select cue
+
+/* The keyboard/gamepad focus ring: one ring that glides from item to item,
+ * as the settings pill does, and fades in when a pad or the arrow keys take
+ * over (and out when the mouse does). A soft halo sits under the line. */
+static void draw_focus_ring(const LauncherTheme& th) {
+#if defined(IMGUI_HAS_RECOMP_NAV_RECT)
+    ImVec2 mn, mx, cmn, cmx;
+    const bool visible = ImGui::RecompNavRect(&mn, &mx, &cmn, &cmx);
+    static ImVec2 last_mn(0, 0), last_mx(0, 0), last_cmn(0, 0), last_cmx(0, 0);
+    const ImGuiID key = ImGui::GetID("##launcher-focus-ring");
+    const float shown = ui_motion::fade(key, visible, ui_motion::kFast);
+    if (!visible && shown <= 0.0f) return;
+    // Jump (rather than glide) onto the first item after the ring was gone.
+    const bool snap = shown < 0.05f;
+    if (visible) { last_mn = mn; last_mx = mx; last_cmn = cmn; last_cmx = cmx; }
+    const float rate = ui_motion::kMed * 1.35f;
+    const ImVec2 a(ui_motion::glide(key + 1, last_mn.x, snap, rate), ui_motion::glide(key + 2, last_mn.y, snap, rate));
+    const ImVec2 b(ui_motion::glide(key + 3, last_mx.x, snap, rate), ui_motion::glide(key + 4, last_mx.y, snap, rate));
+    const float grow = px(3.0f);
+    const ImVec2 ra(a.x - grow, a.y - grow), rb(b.x + grow, b.y + grow);
+    const float rounding = ImGui::GetStyle().FrameRounding + grow;
+    ImDrawList* fg = ImGui::GetForegroundDrawList();
+    // The ring may leave the window's box by its own thickness, no further.
+    fg->PushClipRect(ImVec2(last_cmn.x - px(6), last_cmn.y - px(6)),
+                     ImVec2(last_cmx.x + px(6), last_cmx.y + px(6)), false);
+    fg->AddRect(ImVec2(ra.x - px(2), ra.y - px(2)), ImVec2(rb.x + px(2), rb.y + px(2)),
+                imcol(th.focus_ring, 0.22f * shown), rounding + px(2), 0, px(4.0f));
+    fg->AddRect(ra, rb, imcol(th.focus_ring, shown), rounding, 0, px(th.focus_ring_width));
+    fg->PopClipRect();
+#else
+    (void)th;
+#endif
+}
+
+/* The launcher's sound cues, read from what ImGui saw this frame: the pointer
+ * reaching a new item plays a note (higher up the screen, higher the note),
+ * keyboard or gamepad focus moving plays one too, and a press confirms. */
+static void launcher_sound_cues() {
+#if defined(IMGUI_HAS_RECOMP_UI_STATE)
+    static ImGuiID last_hovered = 0, last_nav = 0;
+    ImGuiID hovered = 0, nav = 0, activated = 0;
+    bool nav_visible = false;
+    float nav_y = -1.0f;
+    ImGui::RecompUiState(&hovered, &nav, &nav_visible, &nav_y, &activated);
+    const ImGuiIO& io = ImGui::GetIO();
+    const float h = io.DisplaySize.y > 1.0f ? io.DisplaySize.y : 1.0f;
+    if (s_launch_fx_start >= 0.0) {   // the scene is fading into the game: hush
+        last_hovered = hovered;
+        last_nav = nav_visible ? nav : 0;
+        return;
+    }
+    if (hovered && hovered != last_hovered && ImGui::IsMousePosValid() && !nav_visible)
+        ui_sound::emit(ui_sound::Cue::Hover, 1.0f - io.MousePos.y / h);
+    if (nav_visible && nav && nav != last_nav && nav_y >= 0.0f)
+        ui_sound::emit(ui_sound::Cue::Nav, 1.0f - nav_y / h);
+    if (activated && s_play_cue_frame != ImGui::GetFrameCount())
+        ui_sound::emit(ui_sound::Cue::Select);
+    last_hovered = hovered;
+    last_nav = nav_visible ? nav : 0;
+#endif
+}
+
+static bool launch_fx_holding(const LauncherModel* m) {
+    if (s_launch_fx_start < 0.0 || ui_motion::reduced()) return false;
+    if (!launcher_model_launch_announced(m)) { s_launch_fx_start = -1.0; return false; }
+    return ImGui::GetTime() - s_launch_fx_start < kLaunchFxSeconds;
+}
+
+static void draw_launch_fx(const LauncherModel* m, const LauncherTheme& th, ImVec2 origin, ImVec2 size) {
+    if (s_launch_fx_start < 0.0 || ui_motion::reduced()) return;
+    if (!launcher_model_launch_announced(m)) { s_launch_fx_start = -1.0; return; }
+    const float t = (float)std::min(1.0, (ImGui::GetTime() - s_launch_fx_start) / kLaunchFxSeconds);
+    ImDrawList* fg = ImGui::GetForegroundDrawList();
+    ui_ambient::launcher_field().attract(s_launch_fx_at, 1.0f);
+    // The bloom: a soft disc of the accent that opens from the button.
+    const float reach = std::sqrt(size.x * size.x + size.y * size.y);
+    const float r = reach * (0.04f + 0.9f * (1.0f - (1.0f - t) * (1.0f - t)));
+    const float bloom = std::sin(std::min(t / 0.7f, 1.0f) * 3.14159265f) * 0.38f;
+    if (bloom > 0.0f) {
+        const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+        const int segs = 48;
+        fg->PrimReserve(segs * 3, segs + 1);
+        const ImDrawIdx base = (ImDrawIdx)fg->_VtxCurrentIdx;
+        fg->PrimWriteVtx(s_launch_fx_at, uv, imcol(th.accent, bloom));
+        for (int i = 0; i < segs; ++i) {
+            const float a = (float)i / segs * 6.2831853f;
+            fg->PrimWriteVtx(ImVec2(s_launch_fx_at.x + std::cos(a) * r, s_launch_fx_at.y + std::sin(a) * r),
+                             uv, imcol(th.accent, 0.0f));
+        }
+        for (int i = 0; i < segs; ++i) {
+            fg->PrimWriteIdx(base);
+            fg->PrimWriteIdx((ImDrawIdx)(base + 1 + i));
+            fg->PrimWriteIdx((ImDrawIdx)(base + 1 + (i + 1) % segs));
+        }
+    }
+    // Then the scene settles into black.
+    const float fade = std::clamp((t - 0.25f) / 0.7f, 0.0f, 1.0f);
+    const float dark = fade * fade * (3.0f - 2.0f * fade);
+    fg->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y),
+                      IM_COL32(0, 0, 0, (int)(255.0f * dark)));
+    ui_motion::mark_busy();
+}
+
 static void launch_play_if_due(LauncherModel* m) {
+    if (launch_fx_holding(m)) return;   // PLAY's transition has its moment first
     if (!launcher_model_launch_due(m)) return;
     launcher_model_launch_finish(m, launch_play_now(m));
 }
@@ -14447,8 +14811,76 @@ static bool draw_mod_binding_option(const RecompLauncherCModOption& option,
     return changed;
 }
 
+/* A whole-number setting whose label lists the only values it takes, as in
+ * "Rewind buffer (50, 100, 150 or 200)" or "Rewind capture interval (1, 4,
+ * 8, 12 or 15 frames)": the values (each inside the option's range), the
+ * label without the list, and the unit after the last value, if any. Returns
+ * the number of values; 0 when the label lists none (a range such as
+ * "(0-32767)" is not a list). */
+static int psx_listed_values(const RecompLauncherCModOption& option, int64_t* values, int max_values,
+                             char* base, size_t base_size, char* unit, size_t unit_size) {
+    const char* label = option.label;
+    const size_t len = std::strlen(label);
+    if (len < 4 || label[len - 1] != ')') return 0;
+    const char* open = std::strrchr(label, '(');
+    if (!open || open == label || open[-1] != ' ') return 0;
+    int count = 0;
+    const char* q = open + 1;
+    unit[0] = 0;
+    for (;;) {
+        while (*q == ' ') ++q;
+        if (*q < '0' || *q > '9') return 0;
+        char* end = nullptr;
+        const long long v = std::strtoll(q, &end, 10);
+        if (count >= max_values || v < option.min_value || v > option.max_value) return 0;
+        values[count++] = v;
+        q = end;
+        if (*q == ',') { ++q; continue; }
+        while (*q == ' ') ++q;
+        if (!std::strncmp(q, "or ", 3)) { q += 3; continue; }
+        if (*q == ')') break;
+        // A unit after the last value: letters and spaces up to the ')'.
+        const char* unit_start = q;
+        while (*q && *q != ')' && (std::isalpha((unsigned char)*q) || *q == ' ')) ++q;
+        if (*q != ')' || q == unit_start) return 0;
+        std::snprintf(unit, unit_size, "%.*s", (int)(q - unit_start), unit_start);
+        break;
+    }
+    if (q[1] != 0 || count < 2) return 0;
+    std::snprintf(base, base_size, "%.*s", (int)(open - 1 - label), label);
+    return count;
+}
+
 static bool draw_mod_integer_option(const RecompLauncherCModOption& option,
                                     char* next, size_t next_size, bool audio_buffer = false) {
+    if (g_psx_compact_settings) {
+        // PSX Settings: a setting that takes only a few listed values is a
+        // dropdown of those values, not a number field that refuses the rest.
+        int64_t values[16];
+        char base[RECOMP_LAUNCHER_MOD_VALUE_MAX], unit[32];
+        const int count = psx_listed_values(option, values, 16, base, sizeof base, unit, sizeof unit);
+        if (count > 0) {
+            mod_option_control(base);
+            const long long current = std::strtoll(option.value, nullptr, 10);
+            char preview[64];
+            std::snprintf(preview, sizeof preview, "%lld%s%s", current, unit[0] ? " " : "", unit);
+            bool changed = false;
+            if (ImGui::BeginCombo("##listed", preview)) {
+                for (int i = 0; i < count; ++i) {
+                    char item[64];
+                    std::snprintf(item, sizeof item, "%lld%s%s", (long long)values[i], unit[0] ? " " : "", unit);
+                    const bool selected = values[i] == current;
+                    if (ImGui::Selectable(item, selected)) {
+                        std::snprintf(next, next_size, "%lld", (long long)values[i]);
+                        changed = true;
+                    }
+                    if (selected) ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+            return changed;
+        }
+    }
     mod_option_control(option.label);
 
     errno = 0;
@@ -15344,8 +15776,8 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
                 RecompLauncherCModOption option{};
                 if (!mods->feature_option_get(
                         mods->ctx, feature.package_id, feature.id,
-                        index, &option)) {
-                    continue;
+                        index, &option) || option.device_option) {
+                    continue;   /* device options live on the Controller page */
                 }
                 if (last_group != option.group) {
                     last_group = option.group;
@@ -16040,6 +16472,99 @@ const LauncherPanel kPanelRegistry[] = {
     { nullptr,              LNG_VIEW_DASHBOARD,  0,             nullptr,      nullptr },   // sentinel
 };
 
+/* PLAY, with everything that rides on it: what it is called, whether it is
+ * enabled, why not (its tooltip), the setup wizard a refused click opens, and
+ * the launch itself. The footer draws it; so does the shell's Play page
+ * (launcher_shell.inc), there `shaped`. Drawn at the cursor. */
+bool shell_play_cta(const char* id, const char* label, ImVec2 size, bool enabled);   // launcher_shell.inc
+void rui_play_cta(LauncherModel* m, ImVec2 size, bool shaped) {
+    const bool can_play = launcher_model_can_launch(m);
+    const int blocked_tpak = launcher_model_tpak_blocking_port(m);
+    const int blocked_card = launcher_model_host_card_blocking_slot(m);
+    const bool bios_block = launcher_model_bios_blocks_play(m);
+    /* From the click until the window closes the button is greyed and reads
+     * "Launching...": the launch work runs two frames later, in the frame
+     * loop (launch_play_if_due), and can take seconds. A greyed button takes
+     * no second click. */
+    const bool launching = launcher_model_launch_announced(m);
+    const bool play_enabled = (can_play || bios_block) && launcher_model_rom_sources_ready(m) && launcher_model_system_files_ready(m) &&
+        !launching && !launcher_model_custom_content_busy(m);
+    const char* play_label = launching ? "Launching..."
+                           : m->in_session ? "RESUME" : m->system_media_title && !m->system_media_keys_required ? "LAUNCH" : "PLAY";
+    const bool pressed = shaped ? shell_play_cta("##play", ui_text(play_label), size, play_enabled)
+                                : neon_cta("##play", ui_text(play_label), size, play_enabled);
+    if (pressed) {
+        const ImVec2 at((ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) * 0.5f,
+                        (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f);
+        const bool resume = m->in_session;
+        if (press_play(m)) {
+            ui_sound::emit(ui_sound::Cue::Play);
+            s_play_cue_frame = ImGui::GetFrameCount();
+            if (!resume && launcher_model_launch_announced(m)) {
+                s_launch_fx_start = ImGui::GetTime();
+                s_launch_fx_at = at;
+            }
+        }
+    } else if (launching) {
+        /* No tooltip and no setup wizard while the launch is under way. */
+    } else if (!play_enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        const char* noun = m->rom_noun ? m->rom_noun : "ROM";
+        if(m->system_media_keys_required && !m->system_media_keys_ready) {
+            ImGui::SetTooltip("Select the common key in Settings first.");
+        } else if (!launcher_model_rom_sources_ready(m)) {
+            ImGui::SetTooltip("Select and verify every required game image on Home first.");
+        } else if (!launcher_model_system_files_ready(m)) {
+            ImGui::SetTooltip("Select and verify the required system files in Settings first.");
+        } else if (launcher_model_custom_content_busy(m)) {
+            ImGui::SetTooltip("%s", m->content_status.state == RECOMP_CONTENT_NEEDS_INPUT
+                ? ui_text("Complete or cancel the content review first.")
+                : ui_text("Wait for the current import to finish."));
+        } else if (m->bios_name && launcher_model_bios_missing(m)) {
+            ImGui::SetTooltip("Select the %s first", m->bios_name);
+        } else if (m->has_bios && !m->setup_bios_ok &&
+                   launcher_model_bundled_bios_offered(m)) {
+            ImGui::SetTooltip(
+                "Select a valid BIOS first (or Use OpenBIOS when this build "
+                "allows it).");
+        } else if (m->has_bios && !m->setup_bios_ok) {
+            ImGui::SetTooltip("Select a valid BIOS first.");
+        } else if (!m->rom_present || strcmp(m->rom_size, "--") == 0) {
+            ImGui::SetTooltip("Select a valid %s first", noun);
+        } else if (m->profile && m->profile->verify.mode == 1 &&
+                   (m->verify.verdict == 0 || m->verify.verdict == 3)) {
+            ImGui::SetTooltip("Select a verified %s first", noun);
+        } else if (blocked_tpak >= 0) {
+            ImGui::SetTooltip("Select a cartridge and battery save for Player %d's Transfer Pak",
+                              blocked_tpak + 1);
+        } else if (blocked_card >= 0) {
+            const RecompLauncherCCardPathSlot& spec = m->card_paths->slots[blocked_card];
+            const RecompLauncherCCardInfo& info = m->host_card_info[blocked_card];
+            char fallback[32];
+            snprintf(fallback, sizeof(fallback), "%s %d", ui_text("Card"), blocked_card + 1);
+            ImGui::SetTooltip("%s: %s", spec.label ? spec.label : fallback,
+                              info.status[0] ? info.status
+                                             : ui_text("This memory card cannot be used."));
+        } else if (m->setup_preparing) {
+            ImGui::SetTooltip("Wait for the current setup job to finish");
+        } else if (m->rom_detail[0]) {
+            char headline[64];
+            launcher_model_rom_headline(m, headline, sizeof(headline));
+            ImGui::BeginTooltip();
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
+            ImGui::TextUnformatted(headline);
+            ImGui::TextUnformatted(m->rom_detail);
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
+        } else {
+            ImGui::SetTooltip("Select a valid %s first", noun);
+        }
+    }
+    if (!play_enabled && !launching && ImGui::IsItemClicked() &&
+        m->setup_wizard_supported)
+        m->setup_wizard_open = true;
+    ImGui::SetItemDefaultFocus();   // gamepad/keyboard start on the primary action
+}
+
 // Footer: a fixed-height band with the neon divider pinned to its TOP and the
 // CTA vertically centred inside it. Laid out from an explicit origin (not the
 // running cursor) so it is pixel-identical on every view and the CTA's glow
@@ -16343,80 +16868,7 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
     if (m->view == LNG_VIEW_NETPLAY_MODE) return;
 
     ImGui::SetCursorScreenPos(ImVec2(play_x, cta_y));
-    const bool can_play = launcher_model_can_launch(m);
-    const int blocked_tpak = launcher_model_tpak_blocking_port(m);
-    const int blocked_card = launcher_model_host_card_blocking_slot(m);
-    const bool bios_block = launcher_model_bios_blocks_play(m);
-    /* From the click until the window closes the button is greyed and reads
-     * "Launching...": the launch work runs two frames later, in the frame
-     * loop (launch_play_if_due), and can take seconds. A greyed button takes
-     * no second click. */
-    const bool launching = launcher_model_launch_announced(m);
-    const bool play_enabled = (can_play || bios_block) && launcher_model_rom_sources_ready(m) && launcher_model_system_files_ready(m) &&
-        !launching && !launcher_model_custom_content_busy(m);
-    const char* play_label = launching ? "Launching..."
-                           : m->in_session ? "RESUME" : m->system_media_title && !m->system_media_keys_required ? "LAUNCH" : "PLAY";
-    if (neon_cta("##play", ui_text(play_label),
-                 ImVec2(play_w, play_h), play_enabled)) {
-        press_play(m);
-    } else if (launching) {
-        /* No tooltip and no setup wizard while the launch is under way. */
-    } else if (!play_enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        const char* noun = m->rom_noun ? m->rom_noun : "ROM";
-        if(m->system_media_keys_required && !m->system_media_keys_ready) {
-            ImGui::SetTooltip("Select the common key in Settings first.");
-        } else if (!launcher_model_rom_sources_ready(m)) {
-            ImGui::SetTooltip("Select and verify every required game image on Home first.");
-        } else if (!launcher_model_system_files_ready(m)) {
-            ImGui::SetTooltip("Select and verify the required system files in Settings first.");
-        } else if (launcher_model_custom_content_busy(m)) {
-            ImGui::SetTooltip("%s", m->content_status.state == RECOMP_CONTENT_NEEDS_INPUT
-                ? ui_text("Complete or cancel the content review first.")
-                : ui_text("Wait for the current import to finish."));
-        } else if (m->bios_name && launcher_model_bios_missing(m)) {
-            ImGui::SetTooltip("Select the %s first", m->bios_name);
-        } else if (m->has_bios && !m->setup_bios_ok &&
-                   launcher_model_bundled_bios_offered(m)) {
-            ImGui::SetTooltip(
-                "Select a valid BIOS first (or Use OpenBIOS when this build "
-                "allows it).");
-        } else if (m->has_bios && !m->setup_bios_ok) {
-            ImGui::SetTooltip("Select a valid BIOS first.");
-        } else if (!m->rom_present || strcmp(m->rom_size, "--") == 0) {
-            ImGui::SetTooltip("Select a valid %s first", noun);
-        } else if (m->profile && m->profile->verify.mode == 1 &&
-                   (m->verify.verdict == 0 || m->verify.verdict == 3)) {
-            ImGui::SetTooltip("Select a verified %s first", noun);
-        } else if (blocked_tpak >= 0) {
-            ImGui::SetTooltip("Select a cartridge and battery save for Player %d's Transfer Pak",
-                              blocked_tpak + 1);
-        } else if (blocked_card >= 0) {
-            const RecompLauncherCCardPathSlot& spec = m->card_paths->slots[blocked_card];
-            const RecompLauncherCCardInfo& info = m->host_card_info[blocked_card];
-            char fallback[32];
-            snprintf(fallback, sizeof(fallback), "%s %d", ui_text("Card"), blocked_card + 1);
-            ImGui::SetTooltip("%s: %s", spec.label ? spec.label : fallback,
-                              info.status[0] ? info.status
-                                             : ui_text("This memory card cannot be used."));
-        } else if (m->setup_preparing) {
-            ImGui::SetTooltip("Wait for the current setup job to finish");
-        } else if (m->rom_detail[0]) {
-            char headline[64];
-            launcher_model_rom_headline(m, headline, sizeof(headline));
-            ImGui::BeginTooltip();
-            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
-            ImGui::TextUnformatted(headline);
-            ImGui::TextUnformatted(m->rom_detail);
-            ImGui::PopTextWrapPos();
-            ImGui::EndTooltip();
-        } else {
-            ImGui::SetTooltip("Select a valid %s first", noun);
-        }
-    }
-    if (!play_enabled && !launching && ImGui::IsItemClicked() &&
-        m->setup_wizard_supported)
-        m->setup_wizard_open = true;
-    ImGui::SetItemDefaultFocus();   // gamepad/keyboard start on the primary action
+    rui_play_cta(m, ImVec2(play_w, play_h), false);
     (void)win;
 }
 
@@ -17516,6 +17968,8 @@ static void draw_provider_job_progress(const LauncherTheme& th, const char* titl
     ImGui::PopStyleColor();
 }
 
+#include "launcher_shell.inc"   // the opt-in [shell] layout
+
 void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logical_h) {
     launcher_model_custom_content_poll(m);
     ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -17523,6 +17977,37 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     ImGui::SetNextWindowSize(vp->Size);
     // CRT ground + scanlines behind everything.
     draw_crt_background(vp->Pos, vp->Size);
+    if (shell_on()) shell_draw_scene(th, vp->Pos, vp->Size);
+    {   // Sound: the title's palette (theme_game.ini [sound]), opened once.
+        static bool sound_ready = false;
+        if (!sound_ready) {
+            sound_ready = true;
+            const LauncherSound* snd = launcher_theme_game_sound();
+            ui_sound::install(ui_sound::palette_from_name(snd->palette), snd->volume);
+        }
+    }
+    // Reduced motion: the player's [ambient] motion or the OS's animation switch.
+    ui_motion::set_reduced(launcher_reduced_motion() != 0);
+    {   // The living background (ui_ambient.h): behind the page, and a few
+        // motes and fireflies in front of it (not over an open popup).
+        ui_ambient::Field& field = ui_ambient::launcher_field();
+        const ImGuiIO& io = ImGui::GetIO();
+        const ImVec2 pointer = ImGui::IsMousePosValid() ? io.MousePos : ImVec2(-FLT_MAX, -FLT_MAX);
+        field.step(vp->Pos, vp->Size, ambient_style(th), pointer, io.DeltaTime);
+        if (field.active()) {
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::IsMousePosValid())
+                field.ripple(io.MousePos, 0.8f);
+            // A touch richer than over a game: the launcher is all atmosphere.
+            field.draw_back(ImGui::GetBackgroundDrawList(), 1.3f, 1.4f);
+            if (!ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+                field.draw_front(ImGui::GetForegroundDrawList(), 0.5f);
+            ui_ambient::vignette(ImGui::GetBackgroundDrawList(), vp->Pos,
+                                 ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), 0.28f);
+            // Alive while the window has the focus (and motion is wanted);
+            // idle otherwise.
+            if (!io.AppFocusLost && !ui_motion::reduced()) ui_motion::mark_busy();
+        }
+    }
 
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));   // let CRT show
     ImGui::Begin("##launcher", nullptr,
@@ -17552,6 +18037,9 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
         }
     }
 
+    if (shell_on()) {
+        shell_draw_header(m, th);
+    } else {   // the stock marquee header
     // ---- Marquee header: brand · GAME TITLE · subtitle .......... [nav] ----
     ImVec2 hp = ImGui::GetCursorScreenPos();
     // Vertically center the brand mark against the two-line title block (game
@@ -17723,17 +18211,44 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
             imcol(th.accent2, 0.9f), imcol(th.accent2, 0.15f),
             imcol(th.accent2, 0.15f), imcol(th.accent2, 0.9f));
         glow_rect(dl, u, ImVec2(u.x + fw*0.5f, u.y + px(2.0f)), 0, th.accent2, 0.5f, 3);
+        // A spark of light runs along the rule now and then.
+        if (ui_ambient::launcher_field().active() && !ui_motion::reduced()) {
+            const float period = 9.0f, run = 2.4f;
+            const float t = std::fmod((float)ImGui::GetTime(), period) / run;
+            if (t < 1.0f) {
+                ui_motion::mark_busy();
+                const float e = t * t * (3.0f - 2.0f * t);
+                const float x = u.x + fw * e, half = px(70.0f);
+                const float a = std::sin(t * 3.14159265f);
+                dl->AddRectFilledMultiColor(ImVec2(x - half, u.y - px(0.5f)), ImVec2(x, u.y + px(2.5f)),
+                    imcol(th.text, 0.0f), imcol(th.text, 0.85f * a), imcol(th.text, 0.85f * a), imcol(th.text, 0.0f));
+                dl->AddRectFilledMultiColor(ImVec2(x, u.y - px(0.5f)), ImVec2(x + half * 0.4f, u.y + px(2.5f)),
+                    imcol(th.text, 0.85f * a), imcol(th.text, 0.0f), imcol(th.text, 0.0f), imcol(th.text, 0.85f * a));
+                glow_rect(dl, ImVec2(x - px(10), u.y), ImVec2(x + px(4), u.y + px(2.0f)), 0, th.accent2, 0.9f * a, 3);
+            }
+        }
     }
     ImGui::Dummy(ImVec2(0, px(12.0f)));
     (void)hp;
+    }   // stock header
 
     // Body: fixed-height child that scrolls when content overflows, so nothing
     // is ever clipped out of reach. The footer below stays fixed (in the fold).
-    const float footer_h = px(92.0f);   // divider + clearance + CTA + its glow
+    // The shell's Play page carries its own PLAY, so it has no footer.
+    const bool shell_play = shell_play_page(m);
+    const float footer_h = shell_play ? 0.0f : px(92.0f);   // divider + clearance + CTA + its glow
     float body_h = ImGui::GetContentRegionAvail().y - footer_h;
     if (body_h < px(80.0f)) body_h = px(80.0f);
     begin_container("body", ImVec2(0, body_h));
-    switch (m->view) {
+    // A new view eases in, a short fade and rise, rather than cutting.
+    const float view_in = ui_motion::ease_out(
+        ui_motion::intro(ImGui::GetID("##view-intro"),
+                         (ImGuiID)m->view + (shell_on() ? (ImGuiID)g_shell_dash_tab * 64u : 0u)));
+    if (view_in < 1.0f) ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (1.0f - view_in) * px(10.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (0.15f + 0.85f * view_in));
+    if (shell_on() && (m->view == LNG_VIEW_DASHBOARD || m->view == LNG_VIEW_MODS))
+        shell_draw_body(m, th, logical_w);
+    else switch (m->view) {
         case LNG_VIEW_DASHBOARD:  draw_dashboard(m, th, logical_w); break;
         case LNG_VIEW_SETTINGS:   draw_settings(m, th);             break;
         case LNG_VIEW_CONTROLLER: draw_controller(m, th);           break;
@@ -17746,10 +18261,14 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
         case LNG_VIEW_CREDITS:      draw_credits(m, th);             break;
         case LNG_VIEW_LOBBY:        draw_lobby(m, th);               break;
     }
+    ImGui::PopStyleVar();
     reveal_disc_note_in_body();
     end_container();
 
-    draw_footer(m, th, footer_h);
+    if (!shell_play) draw_footer(m, th, footer_h);
+    launcher_sound_cues();
+    draw_focus_ring(th);
+    draw_launch_fx(m, th, vp->Pos, vp->Size);
     if (launch_commit_pending()) {
         /* PLAY queued a job in the footer. Finish this drawing stack without
          * any later modal/provider/model callbacks; start only after return. */
@@ -18516,7 +19035,26 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         }
 
         SDL_Event ev;
-        if (SDL_WaitEventTimeout(&ev, 16)) do {
+        /* Idle between events, but while anything is still easing (a hover,
+         * a slide, a scroll) take the next frame at once: vsync paces it, so
+         * motion runs at the display's rate instead of stepping at the 16 ms
+         * timeout, which can miss every other refresh. A driver that forces
+         * vsync off would let that spin, so frames in motion are held to
+         * about 144 a second at most. */
+        const bool in_motion = ui_motion::moving();
+        if (in_motion) {
+            static Uint64 last_frame = 0;
+            const Uint64 freq = SDL_GetPerformanceFrequency();
+            const Uint64 min_gap = freq / 144;
+            Uint64 now = SDL_GetPerformanceCounter();
+            if (last_frame && now - last_frame < min_gap) {
+                const Uint64 wait_ms = (min_gap - (now - last_frame)) * 1000 / freq;
+                if (wait_ms > 0) SDL_Delay((Uint32)wait_ms);
+                now = SDL_GetPerformanceCounter();
+            }
+            last_frame = now;
+        }
+        if (SDL_WaitEventTimeout(&ev, in_motion ? 0 : 16)) do {
             /* Window coordinates -> logical units, before anything reads the
              * event. No-op unless the platform layer synthesized the split. */
             scale_mouse_event(ev, p->input_scale);
@@ -18708,6 +19246,8 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         LNG_ImplSDL_NewFrame();
         apply_logical_display(p);   // logical DisplaySize + pixel-density frame
         ImGui::NewFrame();
+        ui_motion::begin_frame();
+        ui_motion::smooth_wheel_scroll();
         if (!provider_job_pending() && m->fixed_controller && m->fixed_controller->test_input &&
             (m->view != LNG_VIEW_DASHBOARD ||
              launcher_model_controller_port(m, launcher_model_player_tab(m)) != m->fixed_controller->port)) {
