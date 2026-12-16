@@ -257,11 +257,12 @@ void shell_firefly(ImDrawList* dl, ImVec2 c, const LauncherTheme& th, float puls
 LauncherPlatform* shell_platform();   // launcher_imgui.cpp: the running window
 
 // Minimize, maximize/restore and close, flush in the window's top-right
-// corner like a caption bar's. Returns the x where they begin.
-float shell_window_buttons(LauncherPlatform* plat, const LauncherTheme& th) {
+// corner like a caption bar's, as tall as the strip. Returns the x where
+// they begin.
+float shell_window_buttons(LauncherPlatform* plat, const LauncherTheme& th, float strip_h) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    const float bw = px(44.0f), bh = px(30.0f), gap = 0.0f;
+    const float bw = px(46.0f), bh = strip_h, gap = 0.0f;
     const float x0 = vp->Pos.x + vp->Size.x - bw * 3.0f;
     const float y0 = vp->Pos.y;
     const bool maxed = launcher_platform_maximized(plat);
@@ -309,38 +310,48 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
     const LauncherShell* s = launcher_theme_game_shell();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     // Frameless window ([shell] frame = borderless): the header is the title
-    // bar. It rides up into the window's top padding and slims down, the
-    // window buttons sit in the top-right corner, and the rest drags.
+    // bar. It rides up to the window's top edge as one slim strip: brand,
+    // tabs, pill and the window buttons all on one line, and the rest drags.
     LauncherPlatform* plat = shell_platform();
     const bool frameless = plat && launcher_platform_frameless(plat);
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImVec2 o = ImGui::GetCursorScreenPos();
     if (frameless) {
-        o.y = std::min(o.y, vp->Pos.y + px(8.0f));
+        o.y = std::min(o.y, vp->Pos.y);
         ImGui::PushClipRect(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), false);
     }
     const float w = ImGui::GetContentRegionAvail().x;
-    const float h = px(frameless ? 52.0f : 64.0f);
+    const float h = px(frameless ? 46.0f : 64.0f);
     const float mid = o.y + h * 0.5f;
 
-    // Brand: icon, name, and the handwritten line under it.
+    // Brand: icon, name, and the handwritten line under it (beside it in
+    // the slim strip).
     float x = o.x;
     if (g_shell_art.icon.id) {
-        const float side = px(frameless ? 38.0f : 44.0f);
+        const float side = px(frameless ? 30.0f : 44.0f);
         dl->AddImageRounded(tid(g_shell_art.icon), ImVec2(x, mid - side * 0.5f),
                             ImVec2(x + side, mid + side * 0.5f), ImVec2(0, 0), ImVec2(1, 1),
-                            IM_COL32_WHITE, px(10.0f));
-        x += side + px(12.0f);
+                            IM_COL32_WHITE, px(frameless ? 7.0f : 10.0f));
+        x += side + px(frameless ? 10.0f : 12.0f);
     }
     const char* brand = s->brand[0] ? s->brand : (m->game_name ? m->game_name : "");
-    const ImVec2 bsz = shell_text_size(g_shell_brand, brand);
+    const float bscale = frameless ? 0.78f : 1.0f;
+    const ImVec2 bsz = shell_text_size(g_shell_brand, brand, nullptr, bscale);
     const ImVec2 ksz = s->kicker[0] ? shell_text_size(g_shell_kicker_sm, s->kicker) : ImVec2(0, 0);
-    const float block = bsz.y + (s->kicker[0] ? ksz.y - px(4.0f) : 0.0f);
-    float y = mid - block * 0.5f;
-    shell_text(dl, g_shell_brand, ImVec2(x, y), imcol(th.accent), brand);
-    if (s->kicker[0])
-        shell_text(dl, g_shell_kicker_sm, ImVec2(x, y + bsz.y - px(4.0f)), imcol(th.text_muted), s->kicker);
-    x += std::max(bsz.x, ksz.x) + px(40.0f);
+    if (frameless) {
+        shell_text(dl, g_shell_brand, ImVec2(x, mid - bsz.y * 0.5f), imcol(th.accent), brand, nullptr, bscale);
+        if (s->kicker[0])
+            shell_text(dl, g_shell_kicker_sm, ImVec2(x + bsz.x + px(10.0f), mid - ksz.y * 0.5f + px(2.0f)),
+                       imcol(th.text_muted), s->kicker);
+        x += bsz.x + (s->kicker[0] ? px(10.0f) + ksz.x : 0.0f) + px(36.0f);
+    } else {
+        const float block = bsz.y + (s->kicker[0] ? ksz.y - px(4.0f) : 0.0f);
+        const float y = mid - block * 0.5f;
+        shell_text(dl, g_shell_brand, ImVec2(x, y), imcol(th.accent), brand);
+        if (s->kicker[0])
+            shell_text(dl, g_shell_kicker_sm, ImVec2(x, y + bsz.y - px(4.0f)), imcol(th.text_muted), s->kicker);
+        x += std::max(bsz.x, ksz.x) + px(40.0f);
+    }
 
     // Status pill, measured first so the tabs know where to stop.
     const int verdict = m->profile && m->profile->verify.mode == 1 ? m->verify.verdict : -1;
@@ -359,12 +370,12 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
     if (frameless) {
         launcher_platform_clear_no_drag(plat);
         launcher_platform_set_drag_band(plat, o.y + h);
-        right_edge = std::min(right_edge, shell_window_buttons(plat, th) - px(16.0f));
+        right_edge = std::min(right_edge, shell_window_buttons(plat, th, h) - px(16.0f));
     }
     float pill_x = right_edge;
     if (pill[0]) {
         const ImVec2 psz = ImGui::CalcTextSize(pill);
-        const float ph = px(32.0f), pad = px(14.0f), dot_w = disc ? px(14.0f) : 0.0f;
+        const float ph = px(frameless ? 28.0f : 32.0f), pad = px(14.0f), dot_w = disc ? px(14.0f) : 0.0f;
         const float pw = psz.x + pad * 2.0f + dot_w;
         pill_x = right_edge - pw;
         const ImVec2 a(pill_x, mid - ph * 0.5f), b(right_edge, mid + ph * 0.5f);
@@ -408,7 +419,7 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
             c.b += (th.text.b - c.b) * lift;
         }
         shell_text(dl, tf, ImVec2(x + pad, mid - tsz.y * 0.5f), imcol(c), label);
-        if (on) shell_firefly(dl, ImVec2(x + tw * 0.5f, mid + tsz.y * 0.5f + px(9.0f)), th, pulse);
+        if (on) shell_firefly(dl, ImVec2(x + tw * 0.5f, mid + tsz.y * 0.5f + px(frameless ? 6.0f : 9.0f)), th, pulse);
         if (on && !ui_motion::reduced()) ui_motion::mark_busy();
         x += tw;
     }
