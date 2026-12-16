@@ -11,6 +11,8 @@ static bool s_quit_sdl = true;
 static bool s_hidden_window = false;
 
 void launcher_platform_set_hidden_window(bool hidden) { s_hidden_window = hidden; }
+static bool s_want_frameless = false;
+void launcher_platform_request_frameless(bool on) { s_want_frameless = on; }
 
 static void release_sdl(void) {
     if (s_quit_sdl) SDL_Quit();
@@ -224,6 +226,10 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
     /* Automated launcher checks (LNG_SCRIPT + LNG_TEST_HIDDEN, as on SDL2)
      * must not steal the user's desktop/focus. */
     if (s_hidden_window || (getenv("LNG_SCRIPT") && getenv("LNG_TEST_HIDDEN"))) flags |= SDL_WINDOW_HIDDEN;
+    // One window per request: a later window (the loading window, say) must
+    // not inherit a frameless request it can't draw a title strip for.
+    if (s_want_frameless) flags |= SDL_WINDOW_BORDERLESS;   // see launcher_platform_request_frameless
+    s_want_frameless = false;
 
     int win_w = logical_w;
     int win_h = logical_h;
@@ -325,8 +331,11 @@ void launcher_platform_present(LauncherPlatform* p) {
     if (p && p->window) SDL_GL_SwapWindow(p->window);
 }
 
+static void frameless_release(LauncherPlatform* p);
+
 void launcher_platform_close(LauncherPlatform* p) {
     if (!p) return;
+    frameless_release(p);
     if (p->borrowed_window) {
         if (p->previous_gl)
             SDL_GL_MakeCurrent(p->previous_gl_window, p->previous_gl);
@@ -344,4 +353,117 @@ void launcher_platform_close(LauncherPlatform* p) {
      * MUST re-SDL_Init (video+audio+gamecontroller) before recreating the game
      * window — see docs/HOST_NETPLAY.md. */
     release_sdl();
+}
+
+// ---- frameless window -------------------------------------------------------
+// One launcher window per process, so the drag state lives here rather than in
+// LauncherPlatform (whose layout hosts may already depend on).
+#define LNG_NO_DRAG_MAX 32
+static struct {
+    bool on;
+    bool was_bordered;                // a borrowed (host) window's frame, put back on close
+    float band;                       // logical units
+    int count;
+    float r[LNG_NO_DRAG_MAX][4];      // x0 y0 x1 y1, logical units
+} s_frame;
+
+static SDL_HitTestResult SDLCALL frameless_hit(SDL_Window* win, const SDL_Point* pt, void* data) {
+    const LauncherPlatform* p = (const LauncherPlatform*)data;
+    int w = 0, h = 0;
+    SDL_GetWindowSize(win, &w, &h);
+    const bool maxed = (SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED) != 0;
+    const float k = (p && p->input_scale > 0.0f) ? p->input_scale : 1.0f;
+    if (!maxed) {
+        const int e = (int)(6.0f * k + 0.5f);   // resize border, window coordinates
+        const bool l = pt->x < e, r = pt->x >= w - e, t = pt->y < e, b = pt->y >= h - e;
+        if (t && l) return SDL_HITTEST_RESIZE_TOPLEFT;
+        if (t && r) return SDL_HITTEST_RESIZE_TOPRIGHT;
+        if (b && l) return SDL_HITTEST_RESIZE_BOTTOMLEFT;
+        if (b && r) return SDL_HITTEST_RESIZE_BOTTOMRIGHT;
+        if (t) return SDL_HITTEST_RESIZE_TOP;
+        if (b) return SDL_HITTEST_RESIZE_BOTTOM;
+        if (l) return SDL_HITTEST_RESIZE_LEFT;
+        if (r) return SDL_HITTEST_RESIZE_RIGHT;
+    }
+    const float x = (float)pt->x / k, y = (float)pt->y / k;
+    if (y >= s_frame.band) return SDL_HITTEST_NORMAL;
+    for (int i = 0; i < s_frame.count; ++i)
+        if (x >= s_frame.r[i][0] && x < s_frame.r[i][2] && y >= s_frame.r[i][1] && y < s_frame.r[i][3])
+            return SDL_HITTEST_NORMAL;
+    return SDL_HITTEST_DRAGGABLE;
+}
+
+/* A borrowed window is the game's own: it gets its frame and normal hit
+ * testing back when the launcher closes, so the game plays in the window the
+ * player is used to. */
+/* Windows keeps a maximized window's geometry from when it was maximized, so
+ * giving a host's window its frame back while maximized would leave the client
+ * area shifted. Restore, add the frame, then maximize again. Only the hand-back
+ * of a borrowed window can reach this; a launcher window never changes frame. */
+static bool set_bordered_keeping_max(SDL_Window* w, bool bordered) {
+    const bool maxed = (SDL_GetWindowFlags(w) & SDL_WINDOW_MAXIMIZED) != 0;
+    if (maxed) { SDL_RestoreWindow(w); SDL_SyncWindow(w); }
+    const bool ok = SDL_SetWindowBordered(w, bordered);
+    if (maxed) { SDL_MaximizeWindow(w); SDL_SyncWindow(w); }
+    return ok;
+}
+
+static void frameless_release(LauncherPlatform* p) {
+    if (!s_frame.on || !p || !p->window) return;
+    SDL_SetWindowHitTest(p->window, NULL, NULL);
+    if (s_frame.was_bordered) set_bordered_keeping_max(p->window, true);
+    s_frame.on = false;
+    s_frame.count = 0;
+    s_frame.band = 0.0f;
+}
+
+bool launcher_platform_set_frameless(LauncherPlatform* p, bool on) {
+    if (!p || !p->window) return false;
+    if (!on) { frameless_release(p); return true; }
+    if (s_frame.on) return true;
+    const SDL_WindowFlags flags = SDL_GetWindowFlags(p->window);
+    if (flags & SDL_WINDOW_FULLSCREEN) return false;   // nothing to remove
+    const bool bordered = !(flags & SDL_WINDOW_BORDERLESS);
+    // A launcher window is born frameless (launcher_platform_request_frameless).
+    // A host's window that is already maximized keeps its frame: dropping it
+    // there leaves Windows' maximized layout stale.
+    if (bordered && (flags & SDL_WINDOW_MAXIMIZED)) return false;
+    if (bordered && !SDL_SetWindowBordered(p->window, false)) return false;
+    s_frame.was_bordered = bordered;
+    if (!SDL_SetWindowHitTest(p->window, frameless_hit, p)) {
+        if (bordered) SDL_SetWindowBordered(p->window, true);
+        return false;
+    }
+    s_frame.on = true;
+    s_frame.band = 0.0f;
+    s_frame.count = 0;
+    return true;
+}
+
+bool launcher_platform_frameless(const LauncherPlatform* p) { return p && s_frame.on; }
+
+void launcher_platform_set_drag_band(LauncherPlatform* p, float height) {
+    (void)p;
+    s_frame.band = height > 0.0f ? height : 0.0f;
+}
+
+void launcher_platform_clear_no_drag(LauncherPlatform* p) { (void)p; s_frame.count = 0; }
+
+void launcher_platform_add_no_drag(LauncherPlatform* p, float x0, float y0, float x1, float y1) {
+    (void)p;
+    if (s_frame.count >= LNG_NO_DRAG_MAX) return;
+    float* r = s_frame.r[s_frame.count++];
+    r[0] = x0; r[1] = y0; r[2] = x1; r[3] = y1;
+}
+
+void launcher_platform_minimize(LauncherPlatform* p) { if (p && p->window) SDL_MinimizeWindow(p->window); }
+
+void launcher_platform_toggle_maximize(LauncherPlatform* p) {
+    if (!p || !p->window) return;
+    if (SDL_GetWindowFlags(p->window) & SDL_WINDOW_MAXIMIZED) SDL_RestoreWindow(p->window);
+    else SDL_MaximizeWindow(p->window);
+}
+
+bool launcher_platform_maximized(const LauncherPlatform* p) {
+    return p && p->window && (SDL_GetWindowFlags(p->window) & SDL_WINDOW_MAXIMIZED) != 0;
 }

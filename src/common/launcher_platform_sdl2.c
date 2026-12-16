@@ -521,3 +521,23 @@ void launcher_platform_close(LauncherPlatform* p) {
     if (s_quit_sdl)
         SDL_Quit();
 }
+
+// ---- frameless window: SDL3 only; the system title bar stays on SDL2 builds.
+void launcher_platform_request_frameless(bool on) { (void)on; }   // SDL2: unsupported
+
+bool launcher_platform_set_frameless(LauncherPlatform* p, bool on) { (void)p; return !on; }
+bool launcher_platform_frameless(const LauncherPlatform* p) { (void)p; return false; }
+void launcher_platform_set_drag_band(LauncherPlatform* p, float height) { (void)p; (void)height; }
+void launcher_platform_clear_no_drag(LauncherPlatform* p) { (void)p; }
+void launcher_platform_add_no_drag(LauncherPlatform* p, float x0, float y0, float x1, float y1) {
+    (void)p; (void)x0; (void)y0; (void)x1; (void)y1;
+}
+void launcher_platform_minimize(LauncherPlatform* p) { if (p && p->window) SDL_MinimizeWindow(p->window); }
+void launcher_platform_toggle_maximize(LauncherPlatform* p) {
+    if (!p || !p->window) return;
+    if (SDL_GetWindowFlags(p->window) & SDL_WINDOW_MAXIMIZED) SDL_RestoreWindow(p->window);
+    else SDL_MaximizeWindow(p->window);
+}
+bool launcher_platform_maximized(const LauncherPlatform* p) {
+    return p && p->window && (SDL_GetWindowFlags(p->window) & SDL_WINDOW_MAXIMIZED) != 0;
+}
