@@ -390,10 +390,22 @@ static SDL_HitTestResult SDLCALL frameless_hit(SDL_Window* win, const SDL_Point*
 /* A borrowed window is the game's own: it gets its frame and normal hit
  * testing back when the launcher closes, so the game plays in the window the
  * player is used to. */
+/* Windows keeps a maximized window's geometry from when it was maximized, so
+ * adding or dropping the frame while maximized leaves the client area shifted
+ * (the header slid under the top of the screen). Restore, change the frame,
+ * then maximize again so the system lays the window out afresh. */
+static bool set_bordered_keeping_max(SDL_Window* w, bool bordered) {
+    const bool maxed = (SDL_GetWindowFlags(w) & SDL_WINDOW_MAXIMIZED) != 0;
+    if (maxed) { SDL_RestoreWindow(w); SDL_SyncWindow(w); }
+    const bool ok = SDL_SetWindowBordered(w, bordered);
+    if (maxed) { SDL_MaximizeWindow(w); SDL_SyncWindow(w); }
+    return ok;
+}
+
 static void frameless_release(LauncherPlatform* p) {
     if (!s_frame.on || !p || !p->window) return;
     SDL_SetWindowHitTest(p->window, NULL, NULL);
-    if (s_frame.was_bordered) SDL_SetWindowBordered(p->window, true);
+    if (s_frame.was_bordered) set_bordered_keeping_max(p->window, true);
     s_frame.on = false;
     s_frame.count = 0;
     s_frame.band = 0.0f;
@@ -406,9 +418,9 @@ bool launcher_platform_set_frameless(LauncherPlatform* p, bool on) {
     const SDL_WindowFlags flags = SDL_GetWindowFlags(p->window);
     if (flags & SDL_WINDOW_FULLSCREEN) return false;   // nothing to remove
     s_frame.was_bordered = !(flags & SDL_WINDOW_BORDERLESS);
-    if (!SDL_SetWindowBordered(p->window, false)) return false;
+    if (!set_bordered_keeping_max(p->window, false)) return false;
     if (!SDL_SetWindowHitTest(p->window, frameless_hit, p)) {
-        SDL_SetWindowBordered(p->window, s_frame.was_bordered);
+        set_bordered_keeping_max(p->window, s_frame.was_bordered);
         return false;
     }
     s_frame.on = true;
