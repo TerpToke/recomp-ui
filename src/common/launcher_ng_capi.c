@@ -208,6 +208,10 @@ static int run_launcher(SDL_Window* borrowed_window,
     if (!borrowed_window && game && launcher_window_size_path(game->config_path, window_size_path,
                                           sizeof(window_size_path)))
         launcher_window_size_load(window_size_path, &window_width, &window_height);
+    /* The title's theme first: it decides whether the launcher's own window
+     * is created without the system frame ([shell] frame = borderless). */
+    load_game_theme_from(assets_dir);
+    launcher_platform_request_frameless(!borrowed_window && launcher_theme_game_wants_frameless());
     LauncherPlatform plat = {0};
     const bool opened = borrowed_window
         ? launcher_platform_open_on_window(&plat, borrowed_window)

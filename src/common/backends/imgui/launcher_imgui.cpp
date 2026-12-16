@@ -18839,8 +18839,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     launcher_boot_timing_mark("rui:backend_run:begin");
     // [shell] frame = borderless: the expedition header stands in for the
     // system title bar (launcher_shell.inc draws the window buttons).
-    if (launcher_theme_game_shell()->style[0] &&
-        std::strcmp(launcher_theme_game_shell()->frame, "borderless") == 0)
+    if (launcher_theme_game_wants_frameless())
         launcher_platform_set_frameless(p, true);
     // [update]: the opt-in update check (launcher_update.h), once per start.
     {
