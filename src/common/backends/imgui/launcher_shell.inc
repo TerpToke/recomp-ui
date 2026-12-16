@@ -1515,6 +1515,8 @@ void shell_draw_update(LauncherModel* m, const LauncherTheme& th, ImVec2 at) {
         ImGui::TextUnformatted(t);
         ImGui::PopStyleColor();
     };
+    // Turned off: say nothing more, unless a download is under way or ready.
+    if (!on && st.state != LAUNCHER_UPDATE_DOWNLOADING && st.state != LAUNCHER_UPDATE_READY) return;
     switch (st.state) {
     case LAUNCHER_UPDATE_IDLE:
         if (on) muted(ui_text("Looking for updates..."));
@@ -1559,10 +1561,9 @@ void shell_draw_update(LauncherModel* m, const LauncherTheme& th, ImVec2 at) {
         ImGui::TextUnformatted(st.error[0] ? st.error : ui_text("The update didn't work."));
         ImGui::PopStyleColor();
         ImGui::SameLine(0, px(12.0f));
-        if (ImGui::SmallButton(ui_text("Try again"))) {
-            if (st.latest[0]) launcher_update_download();
-            else launcher_update_check();
-        }
+        // Back to the start: a fresh check, then Update again. (Retrying the
+        // download directly did nothing when the check itself had failed.)
+        if (ImGui::SmallButton(ui_text("Try again"))) launcher_update_check();
         break;
     }
     // Keep polling while a worker thread may change the line.
