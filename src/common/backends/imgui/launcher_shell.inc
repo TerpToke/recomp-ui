@@ -658,12 +658,28 @@ struct ShellSave {
     uint32_t icon[256] = {};            // RGBA, low byte red; the first frame
     std::vector<unsigned char> block;   // the save's first block
 };
+// Every save on one card, as the Memory Cards page lists them.
+struct ShellCardSave {
+    std::string name;    // the file name in the card's directory
+    std::string title;   // the game's own words for it, from its first block
+    unsigned blocks = 1;
+    int frames = 0;      // icon frames, 0 to 3
+    uint32_t icon[3][256] = {};
+};
+struct ShellCardFile {
+    bool valid = false;   // a 128 KiB "MC" image
+    int used = 0;         // blocks in use, of 15
+    uint16_t occupied = 0;   // which of the 15 blocks are in use
+    std::vector<ShellCardSave> saves;
+};
+
 struct ShellCards {
     std::string path[2];
     long long stamp[2] = {0, 0};
     bool exists[2] = {false, false};
     double next_check = 0.0;
     ShellSave save;
+    ShellCardFile file[2];   // every save on each card (shell_card_list)
 };
 ShellCards g_shell_cards;
 
@@ -711,6 +727,50 @@ std::string shell_card_title(const unsigned char* t, size_t n) {
     return tidy;
 }
 
+// A 16-colour icon frame of a save's first block: palette at 0x60, frame `f`
+// at 0x80 + 0x80 * f. RGBA, low byte red; colour 0 is clear.
+void shell_card_icon(const unsigned char* b, int f, uint32_t* out) {
+    uint32_t pal[16];
+    for (int i = 0; i < 16; ++i) {
+        const unsigned v = b[0x60 + 2 * i] | b[0x61 + 2 * i] << 8;
+        const unsigned r = (v & 31) << 3, g = ((v >> 5) & 31) << 3, bl = ((v >> 10) & 31) << 3;
+        pal[i] = v == 0 ? 0u : (0xFFu << 24 | (bl | bl >> 5) << 16 | (g | g >> 5) << 8 | (r | r >> 5));
+    }
+    const unsigned char* px = b + 0x80 + 0x80 * f;
+    for (int p = 0; p < 256; ++p) out[p] = pal[(p & 1) ? px[p / 2] >> 4 : px[p / 2] & 15];
+}
+
+// Reads the directory of a card image into `out`; false when it is not a card.
+bool shell_card_list(const std::vector<unsigned char>& card, ShellCardFile* out) {
+    *out = ShellCardFile();
+    if (card.size() != 128u * 1024u || card[0] != 'M' || card[1] != 'C') return false;
+    out->valid = true;
+    for (int frame = 1; frame <= 15; ++frame) {
+        const unsigned char* d = card.data() + frame * 128;
+        const uint32_t state = (uint32_t)d[0] | (uint32_t)d[1] << 8 | (uint32_t)d[2] << 16 | (uint32_t)d[3] << 24;
+        if (state == 0x51 || state == 0x52 || state == 0x53) {   // first, middle, last block of a file
+            ++out->used;
+            out->occupied |= (uint16_t)(1u << (frame - 1));
+        }
+        if (state != 0x51) continue;
+        ShellCardSave e;
+        e.name.assign((const char*)d + 0x0A, strnlen((const char*)d + 0x0A, 20));
+        const uint32_t size = (uint32_t)d[4] | (uint32_t)d[5] << 8 | (uint32_t)d[6] << 16 | (uint32_t)d[7] << 24;
+        e.blocks = size / 8192u ? size / 8192u : 1u;
+        const unsigned char* b = card.data() + frame * 8192;
+        if (b[0] == 'S' && b[1] == 'C') {
+            e.title = shell_card_title(b + 4, 64);
+            if (b[2] >= 0x11 && b[2] <= 0x13) {
+                e.frames = b[2] - 0x10;
+                for (int f = 0; f < e.frames; ++f) shell_card_icon(b, f, e.icon[f]);
+            }
+        }
+        if (e.title.empty()) e.title = e.name;
+        out->saves.push_back(std::move(e));
+    }
+    return true;
+}
+
 // Finds the save called `name` in a card image; fills `out` when it is there.
 bool shell_card_find(const std::vector<unsigned char>& card, const char* name, int slot, ShellSave* out) {
     if (card.size() != 128u * 1024u || card[0] != 'M' || card[1] != 'C' || !name || !name[0]) return false;
@@ -728,17 +788,8 @@ bool shell_card_find(const std::vector<unsigned char>& card, const char* name, i
         out->blocks = size / 8192u ? size / 8192u : 1u;
         out->title = shell_card_title(b + 4, 64);
         out->block.assign(b, b + 8192);
-        if (b[2] >= 0x11 && b[2] <= 0x13) {   // a 16-colour icon: palette at 0x60, pixels at 0x80
-            uint32_t pal[16];
-            for (int i = 0; i < 16; ++i) {
-                const unsigned v = b[0x60 + 2 * i] | b[0x61 + 2 * i] << 8;
-                const unsigned r = (v & 31) << 3, g = ((v >> 5) & 31) << 3, bl = ((v >> 10) & 31) << 3;
-                pal[i] = v == 0 ? 0u : (0xFFu << 24 | (bl | bl >> 5) << 16 | (g | g >> 5) << 8 | (r | r >> 5));
-            }
-            for (int p = 0; p < 256; ++p) {
-                const unsigned char px = b[0x80 + p / 2];
-                out->icon[p] = pal[(p & 1) ? px >> 4 : px & 15];
-            }
+        if (b[2] >= 0x11 && b[2] <= 0x13) {   // a 16-colour icon
+            shell_card_icon(b, 0, out->icon);
             out->has_icon = true;
         }
         return true;
@@ -765,13 +816,15 @@ void shell_cards_poll(LauncherModel* m) {
     if (!changed) return;
     c.save = ShellSave();
     const LauncherMap* map = launcher_theme_game_map();
-    for (int slot = 0; slot < 2 && !c.save.found; ++slot) {
+    for (int slot = 0; slot < 2; ++slot) {
+        c.file[slot] = ShellCardFile();
         if (!c.exists[slot]) continue;
         std::ifstream f(std::filesystem::u8path(c.path[slot]), std::ios::binary);
         std::vector<unsigned char> card(128u * 1024u + 1u);
         f.read((char*)card.data(), (std::streamsize)card.size());
         card.resize((size_t)f.gcount());
-        shell_card_find(card, map->save, slot, &c.save);
+        shell_card_list(card, &c.file[slot]);
+        if (!c.save.found) shell_card_find(card, map->save, slot, &c.save);
     }
 }
 
@@ -1692,6 +1745,216 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     ImGui::Dummy(ImVec2(avail.x, bottom_h));
 }
 
+// ---- Memory Cards page ---------------------------------------------------------
+// Both cards side by side, each with every save on it, read from the card
+// file the same way the Play page reads the game's own save. The [map] save is
+// marked, with how far it has got.
+
+// One save's icon at `p`, `side` square; it animates like the console's own
+// card screen does (2 frames at 16/50 s, 3 at 11/50 s).
+void shell_card_save_icon(ImDrawList* dl, const LauncherTheme& th, const ShellCardSave& e, ImVec2 p, float side) {
+    dl->AddRectFilled(p, ImVec2(p.x + side, p.y + side), imcol(th.background, 0.8f), px(6.0f));
+    if (e.frames <= 0) {
+        dl->AddRect(p, ImVec2(p.x + side, p.y + side), imcol(th.border), px(6.0f), 0, px(1.0f));
+        return;
+    }
+    const double dt = e.frames == 2 ? 16.0 / 50.0 : 11.0 / 50.0;
+    const int f = e.frames == 1 ? 0 : (int)(ImGui::GetTime() / dt) % e.frames;
+    const float cell = side / 16.0f;
+    for (int i = 0; i < 256; ++i) {
+        const uint32_t c = e.icon[f][i];
+        if (!(c >> 24)) continue;
+        const ImVec2 a(p.x + (i % 16) * cell, p.y + (i / 16) * cell);
+        dl->AddRectFilled(a, ImVec2(a.x + cell + 0.5f, a.y + cell + 0.5f), c);
+    }
+}
+
+// A card's column above its list: picture, blocks, "On this card".
+float shell_card_head_height() {
+    return px(24.0f) + px(104.0f) + px(18.0f) + px(16.0f) + px(26.0f) + px(36.0f);
+}
+// One row of the list: a save, or a free block. Rows grow to fill the column,
+// as the console's own card screen always shows all 15 places.
+float shell_card_row_height(float h) {
+    const float least = std::max(px(44.0f), ImGui::GetTextLineHeight() * 2.0f + px(16.0f));   // two lines of text
+    return std::clamp((h - shell_card_head_height() - px(24.0f)) / 15.0f, least, std::max(least, px(62.0f)));
+}
+// Height of one card's column: its saves and free blocks at the smallest row.
+float shell_card_column_height(const ShellCardFile& f) {
+    const int rows = f.valid ? 15 : 1;
+    return shell_card_head_height() + rows * shell_card_row_height(0.0f) + px(24.0f);
+}
+
+// One memory card: its picture, name and switch, Browse and New, the 15
+// blocks, then its saves. `h` is the height to fill.
+void shell_draw_card_column(LauncherModel* m, const LauncherTheme& th, int slot, ImVec2 o, float w, float h) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ShellCardFile& file = g_shell_cards.file[slot];
+    const ShellSave& game = g_shell_cards.save;
+    const LauncherMap* map = launcher_theme_game_map();
+    const bool enabled = m->s.memcard_enabled[slot] != 0;
+    const bool has_path = m->s.memcard_path[slot][0] != 0;
+    const float pad = px(24.0f);
+    shell_card_rect(dl, th, o, ImVec2(o.x + w, o.y + h));
+    ImGui::PushID(slot);
+
+    // The card's picture, then its name, what it holds and the switch.
+    const float art_h = px(104.0f);
+    float art_w = art_h * (148.0f / 164.0f);
+    const ImVec2 ap(o.x + pad, o.y + pad);
+    if (g_memcard.id && g_memcard.w > 0 && g_memcard.h > 0) {
+        art_w = g_memcard.w * (art_h / (float)g_memcard.h);
+        dl->AddImage(tid(g_memcard), ap, ImVec2(ap.x + art_w, ap.y + art_h), ImVec2(0, 0), ImVec2(1, 1),
+                     enabled ? IM_COL32_WHITE : IM_COL32(255, 255, 255, 110));
+    }
+    const float tx = ap.x + art_w + px(20.0f);
+    char heading[48];
+    snprintf(heading, sizeof heading, "%s %d", ui_text("Memory Card"), slot + 1);
+    float y = ap.y + px(2.0f);
+    y += shell_text(dl, g_shell_display, ImVec2(tx, y), imcol(th.text), heading, nullptr, 0.52f).y + px(2.0f);
+    const uint16_t bits = file.valid ? file.occupied : 0;   // no card read: nothing to show as used
+    int used = 0;
+    for (int i = 0; i < 15; ++i) used += (bits >> i) & 1;
+    char what[160];
+    char name[40];
+    memcard_slot_name(m, slot, name, sizeof name);
+    if (!has_path) snprintf(what, sizeof what, "%s", ui_text("No card file yet"));
+    else if (!g_shell_cards.exists[slot]) snprintf(what, sizeof what, "%s  \xC2\xB7  %s", name, ui_text("made when the game first saves"));
+    else snprintf(what, sizeof what, "%s  \xC2\xB7  %d %s 15 %s", name, used, ui_text("of"), ui_text("blocks used"));
+    dl->AddText(ImVec2(tx, y), imcol(th.text_muted), shell_fit_text(what, o.x + w - pad - tx).c_str());
+    y += ImGui::GetTextLineHeight() + px(12.0f);
+    ImGui::SetCursorScreenPos(ImVec2(tx, y));
+    bool on = enabled;
+    if (shell_checkbox(th, ui_text("In the console"), &on)) launcher_model_toggle_memcard(m, slot);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+        ImGui::SetTooltip("%s", ui_text("Off: the game finds this slot empty. The file is kept."));
+
+    // Browse and New, top right.
+    const float bw = px(108.0f), bh = px(34.0f);
+    ImGui::SetCursorScreenPos(ImVec2(o.x + w - pad - bw * 2.0f - px(th.spacing_sm), ap.y));
+    ImGui::BeginDisabled(m->in_session);
+    memcard_browse_new(m, th, slot, bw, bh);
+    ImGui::EndDisabled();
+
+    // The 15 blocks, across the card.
+    y = ap.y + art_h + px(18.0f);
+    {
+        const float x0 = o.x + pad, span = w - pad * 2.0f, g = px(5.0f);
+        const float cell = (span - g * 14.0f) / 15.0f, ch = px(16.0f);
+        for (int i = 0; i < 15; ++i) {
+            const ImVec2 a(x0 + i * (cell + g), y), b(a.x + cell, y + ch);
+            const bool full = (bits >> i) & 1;
+            dl->AddRectFilled(a, b, full ? imcol(th.accent, enabled ? 0.9f : 0.4f) : imcol(th.control, 0.8f), px(4.0f));
+            dl->AddRect(a, b, imcol(th.border), px(4.0f), 0, px(1.0f));
+        }
+        y += ch + px(26.0f);
+    }
+
+    // The saves.
+    shell_text(dl, g_shell_kicker_sm, ImVec2(o.x + pad, y - px(4.0f)), imcol(th.accent), ui_text("On this card"));
+    y += px(36.0f);
+    dl->AddLine(ImVec2(o.x + pad, y - px(8.0f)), ImVec2(o.x + w - pad, y - px(8.0f)), imcol(th.border, 0.7f), px(1.0f));
+    const float body_alpha = enabled ? 1.0f : 0.45f;
+    if (!file.valid) {   // a valid card with nothing on it shows 15 free places instead
+        const char* note = !has_path ? "Browse for a card file, or make a new one."
+                         : !g_shell_cards.exists[slot] ? "Nothing on it yet. Save in the game and it shows here."
+                                       : "This file isn't a PlayStation memory card.";
+        dl->AddText(ImVec2(o.x + pad, y + px(14.0f)), imcol(th.text_muted, body_alpha), ui_text(note));
+    }
+    int total = 0, done = 0;
+    for (int i = 0; i < map->stop_count; ++i) {
+        total += map->stops[i].flag_count;
+        done += shell_stop_done(map->stops[i]);
+    }
+    const char* unit = map->unit[0] ? map->unit : "parts";
+    const float row = shell_card_row_height(h), side = std::min(px(40.0f), row - px(12.0f));
+    for (size_t i = 0; i < file.saves.size(); ++i) {
+        const ShellCardSave& e = file.saves[i];
+        const bool ours = map->save[0] && e.name == map->save;
+        // A save takes as many places as it has blocks, as on the console.
+        const float rh = row * (float)std::clamp(e.blocks, 1u, 15u);
+        const ImVec2 ra(o.x + pad - px(8.0f), y), rb(o.x + w - pad + px(8.0f), y + rh - px(6.0f));
+        if (ours) {
+            dl->AddRectFilled(ra, rb, imcol(th.accent, 0.10f * body_alpha), px(10.0f));
+            dl->AddRect(ra, rb, imcol(th.accent, 0.55f * body_alpha), px(10.0f), 0, px(1.0f));
+        }
+        else {
+            dl->AddRectFilled(ra, rb, imcol(th.panel_hovered, 0.45f * body_alpha), px(10.0f));
+            dl->AddRect(ra, rb, imcol(th.border, 0.8f * body_alpha), px(10.0f), 0, px(1.0f));
+        }
+        const ImVec2 ip(o.x + pad, y + (rh - px(6.0f) - side) * 0.5f);
+        const float ty = y + (rh - px(6.0f)) * 0.5f - ImGui::GetTextLineHeight() - px(1.0f);
+        shell_card_save_icon(dl, th, e, ip, side);
+        const float lx = ip.x + side + px(14.0f);
+        float rx = o.x + w - pad;
+        char right[64] = "";
+        if (ours && total > 0 && game.found && game.slot == slot)
+            snprintf(right, sizeof right, "%d %s %d %s", done, ui_text("of"), total, ui_text(unit));
+        if (right[0]) {
+            const ImVec2 rs = shell_text_size(g_shell_bold, right);
+            shell_text(dl, g_shell_bold, ImVec2(rx - rs.x, y + (rh - px(6.0f) - rs.y) * 0.5f), imcol(th.accent, body_alpha), right);
+            rx -= rs.x + px(18.0f);
+        }
+        shell_text(dl, g_shell_bold, ImVec2(lx, ty), imcol(th.text, body_alpha),
+                   shell_fit_text(e.title.c_str(), rx - lx).c_str());
+        char meta[96];
+        snprintf(meta, sizeof meta, "%u %s  \xC2\xB7  %s", e.blocks, ui_text(e.blocks == 1 ? "block" : "blocks"), e.name.c_str());
+        dl->AddText(ImVec2(lx, ty + ImGui::GetTextLineHeight() + px(4.0f)), imcol(th.text_muted, body_alpha), shell_fit_text(meta, rx - lx).c_str());
+        y += rh;
+    }
+    // The free blocks, faint, so the card reads as 15 places like the console shows it.
+    for (int i = file.valid ? used : 15; i < 15; ++i) {   // none when there is no card to show
+        const ImVec2 ra(o.x + pad - px(8.0f), y), rb(o.x + w - pad + px(8.0f), y + row - px(6.0f));
+        dl->AddRect(ra, rb, imcol(th.border, 0.3f * body_alpha), px(10.0f), 0, px(1.0f));
+        const float ty = y + (row - px(6.0f) - ImGui::GetTextLineHeight()) * 0.5f;
+        dl->AddText(ImVec2(o.x + pad + side + px(14.0f), ty), imcol(th.text_muted, 0.45f * body_alpha), ui_text("Free"));
+        y += row;
+    }
+    ImGui::PopID();
+}
+
+void shell_draw_cards_page(LauncherModel* m, const LauncherTheme& th) {
+    shell_cards_poll(m);
+    const ImVec2 title_at = ImGui::GetCursorScreenPos();
+    const float avail_w = ImGui::GetContentRegionAvail().x;
+    shell_page_title(th, ui_text("Where the game keeps your progress"), ui_text("Memory Cards"));
+    const ImVec2 after_title = ImGui::GetCursorScreenPos();
+    // The card manager (copy, delete, import), level with the title.
+    if (card_manager_ui::available(m)) {
+        const char* label = ui_text("Copy and delete saves");
+        const float bw = ImGui::CalcTextSize(label).x + px(36.0f), bh = px(36.0f);
+        ImGui::SetCursorScreenPos(ImVec2(title_at.x + avail_w - bw, after_title.y - px(10.0f) - bh - px(8.0f)));
+        ImGui::BeginDisabled(m->in_session);
+        if (ImGui::Button(label, ImVec2(bw, bh))) card_manager_ui::start(m);
+        ImGui::EndDisabled();
+        if (m->in_session && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", ui_text("Close the game before editing memory cards."));
+        ImGui::SetCursorScreenPos(after_title);
+    }
+    const SystemProfile* prof = (const SystemProfile*)m->profile;
+    const int slots = launcher_model_memcard_slot_count(
+        m, (prof->save.slots > 0 && prof->save.slots <= 2) ? prof->save.slots : 2);
+    const float gap = px(24.0f);
+    const ImVec2 o = ImGui::GetCursorScreenPos();
+    const float avail_h = ImGui::GetContentRegionAvail().y - px(4.0f);
+    const bool side_by_side = slots == 2 && avail_w >= px(440.0f) * 2.0f + gap;
+    const float cw = side_by_side ? (avail_w - gap) * 0.5f : avail_w;
+    float need = 0.0f;
+    for (int slot = 0; slot < slots; ++slot)
+        need = std::max(need, shell_card_column_height(g_shell_cards.file[slot]));
+    float y = o.y;
+    for (int slot = 0; slot < slots; ++slot) {
+        const float x = side_by_side ? o.x + slot * (cw + gap) : o.x;
+        const float h = side_by_side ? std::max(need, avail_h)
+                                     : shell_card_column_height(g_shell_cards.file[slot]);
+        shell_draw_card_column(m, th, slot, ImVec2(x, y), cw, h);
+        if (!side_by_side) y += h + gap;
+        else if (slot == slots - 1) y += h;
+    }
+    ImGui::SetCursorScreenPos(o);
+    ImGui::Dummy(ImVec2(avail_w, y - o.y));
+}
+
 // Controls and Memory Cards: the dashboard's own panels under a page title.
 void shell_draw_dash_tab(LauncherModel* m, const LauncherTheme& th, int tab) {
     const SystemProfile* prof = (const SystemProfile*)m->profile;
@@ -1699,7 +1962,16 @@ void shell_draw_dash_tab(LauncherModel* m, const LauncherTheme& th, int tab) {
     const float gap = px(th.spacing_md);
     if (tab == SHELL_TAB_CONTROLS) {
         shell_page_title(th, ui_text("Who's playing"), ui_text("Controls"));
-        if (const LauncherPanel* p = find_composed(prof->panels_dashboard, "controller", m)) p->draw(m, &th);
+        if (const LauncherPanel* p = find_composed(prof->panels_dashboard, "controller", m)) {
+            if (launcher_model_dashboard_tabbed(m)) {   // the controller card, big
+                draw_controllers_row(m, th, true);
+                draw_peripherals(m, th);
+                ImGui::Dummy(ImVec2(0, gap));
+                draw_hotkeys_summary(m, th);   // the keys that work mid-game
+            } else {
+                p->draw(m, &th);
+            }
+        }
         if (const LauncherPanel* p = find_composed(prof->panels_dashboard, "tpak", m)) {
             ImGui::Dummy(ImVec2(0, gap));
             p->draw(m, &th);
@@ -1709,6 +1981,10 @@ void shell_draw_dash_tab(LauncherModel* m, const LauncherTheme& th, int tab) {
             p->draw(m, &th);
         }
     } else {
+        if (prof->save.kind == SAVE_MEMCARD) {
+            shell_draw_cards_page(m, th);
+            return;
+        }
         shell_page_title(th, ui_text("Where the game keeps your progress"), ui_text("Memory Cards"));
         if (const LauncherPanel* p = find_composed(prof->panels_dashboard, "save", m)) {
             g_save_fill_h = false;

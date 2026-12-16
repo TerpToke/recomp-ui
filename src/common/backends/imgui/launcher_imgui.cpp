@@ -5422,6 +5422,65 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
     end_panel();
 }
 
+// What each of a player's buttons is bound to, read only, for the big
+// controller card (draw_player_card's `big`). PSX shows its 16 pad buttons in
+// the rebind page's groups, a column each (D-pad, face, shoulders, the rest);
+// the stick directions stay on the Configure page. Another console shows its
+// active buttons in order. Labels come from the player's input: the gamepad's
+// when one is chosen, else the keyboard's with its alternate.
+static void draw_player_binds_summary(LauncherModel* m, const LauncherTheme& th, int p, float w) {
+    static double s_next_read = 0.0;
+    if (ImGui::GetTime() >= s_next_read) {   // a pure read of the bind files; the Configure page may change them
+        launcher_binds_refresh(m);
+        s_next_read = ImGui::GetTime() + 1.0;
+    }
+    const SystemProfile* prof = (const SystemProfile*)m->profile;
+    const bool psx = prof && prof->id && !strcmp(prof->id, "psx");
+    const bool pad = m->s.player_src[p] == 2 && (psx ? m->s.player_gamepad_guid[p][0] != 0
+                                                     : prof && prof->controller.has_pad_binds);
+    int order[LNG_MAX_BUTTONS];
+    int count = 0, cols = 4;
+    if (psx) {
+        // kPsxGamepadBindOrder without the stick directions (16..23), regrouped
+        // into four columns of four.
+        static const int kGroups[16] = { 0, 1, 2, 3,  6, 5, 7, 4,  8, 9, 10, 11,  14, 15, 12, 13 };
+        for (int b : kGroups) order[count++] = b;
+    } else {
+        count = std::min(launcher_model_active_button_count(m, p), (int)LNG_MAX_BUTTONS);
+        for (int b = 0; b < count; ++b) order[b] = b;
+    }
+    if (count <= 0) return;
+    const int rows = (count + cols - 1) / cols;
+    const float gap = px(14.0f), col_w = (w - gap * (cols - 1)) / cols;
+    float label_w = 0.0f;
+    for (int i = 0; i < count; ++i)
+        label_w = std::max(label_w, ImGui::CalcTextSize(launcher_model_button_label(m, order[i])).x);
+    label_w += px(12.0f);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 o = ImGui::GetCursorScreenPos();
+    const float row_h = ImGui::GetTextLineHeight() + px(14.0f);
+    for (int i = 0; i < count; ++i) {
+        const int c = i / rows, r = i % rows;   // down a column, then the next: each column is one group
+        const int b = order[i];
+        const ImVec2 a(o.x + c * (col_w + gap), o.y + r * (row_h + px(6.0f)));
+        const ImVec2 z(a.x + col_w, a.y + row_h);
+        dl->AddRectFilled(a, z, imcol(th.control, 0.55f), px(th.radius_sm));
+        const float ty = a.y + (row_h - ImGui::GetTextLineHeight()) * 0.5f;
+        dl->AddText(ImVec2(a.x + px(10.0f), ty), imcol(th.text_muted), launcher_model_button_label(m, b));
+        char text[72];
+        const char* key = pad ? m->pad_binds[p][b] : m->binds[p][b];
+        const char* alt = pad ? "" : m->binds_alt[p][b];
+        if (!key[0] || !strcmp(key, "(unbound)")) key = "-";
+        if (alt[0] && strcmp(alt, "(unbound)")) snprintf(text, sizeof text, "%s / %s", key, alt);
+        else snprintf(text, sizeof text, "%s", key);
+        const float vx = a.x + px(10.0f) + label_w, vw = z.x - px(10.0f) - vx;
+        dl->PushClipRect(ImVec2(vx, a.y), ImVec2(vx + std::max(0.0f, vw), z.y), true);
+        dl->AddText(ImVec2(vx, ty), imcol(th.text), text);
+        dl->PopClipRect();
+    }
+    ImGui::Dummy(ImVec2(w, rows * (row_h + px(6.0f)) - px(6.0f)));
+}
+
 // The controller card of a tabbed dashboard (ControllerSpec.player_tabs). It
 // has the controls of draw_player_panel with two differences. The pad type is
 // a list (Type) beside the device list (Input), not a row of buttons. And on a
@@ -5429,7 +5488,10 @@ void draw_player_panel(LauncherModel* m, const LauncherTheme& th, int p, float w
 // control is stretched across the card; a narrow card keeps the picture on
 // top. The model calls and the values they store are those of
 // draw_player_panel.
-static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, float w) {
+//
+// `big` (the expedition shell's Controls page) draws the same card larger: a
+// bigger picture, roomier controls, and what each button is bound to.
+static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, float w, bool big = false) {
     char id[24];  snprintf(id, sizeof(id), "player%d", p);
     char eb[40];
     if (p == 0 && m->netplay_supported) {
@@ -5447,14 +5509,16 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
     const float inner = ImGui::GetContentRegionAvail().x;
     const float gap   = px(th.spacing_sm);
     const bool  wide  = inner >= px(kDashWideCard);
+    big = big && wide;
 
     float cw = inner;        // width of the controls
     float art_bottom = 0.0f; // wide: where the picture ends
     if (wide) {
-        const float art_w = px(132.0f), art_gap = px(18.0f);
+        const float art_lw = big ? 330.0f : 132.0f, art_lh = big ? 275.0f : 86.0f;
+        const float art_w = px(art_lw), art_gap = px(big ? 36.0f : 18.0f);
         const ImVec2 at = ImGui::GetCursorPos();
-        image_fit_centered(player_pad_art(m, p), 132, 86, art_w);
-        art_bottom = at.y + px(86.0f);
+        image_fit_centered(player_pad_art(m, p), art_lw, art_lh, art_w);
+        art_bottom = at.y + px(art_lh);
         ImGui::SetCursorPos(ImVec2(at.x + art_w + art_gap, at.y));
         cw = inner - art_w - art_gap;
         ImGui::BeginGroup();
@@ -5487,7 +5551,7 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
         : wide ? std::max(px(150.0f), std::min(type_need, (cw - gap) * 0.5f))
                : (cw - gap) * 0.4f;
     float src_w = show_type ? cw - gap - type_w : cw;
-    if (wide && src_w > px(300.0f)) src_w = px(300.0f);
+    if (wide && src_w > px(big ? 360.0f : 300.0f)) src_w = px(big ? 360.0f : 300.0f);
     {
         const float x0 = ImGui::GetCursorPosX();
         if (show_type) {
@@ -5510,8 +5574,8 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
     // Configure and the connection state on one row. (Analog-stick deadzone
     // lives on the Configure page's per-player Deadzone stepper.)
     {
-        const float btnh = px(32);
-        const float btnw = wide ? px(150.0f) : (cw - gap) * 0.5f;
+        const float btnh = px(big ? 38.0f : 32.0f);
+        const float btnw = wide ? px(big ? 190.0f : 150.0f) : (cw - gap) * 0.5f;
         if (ImGui::Button(ui_text("Configure"), ImVec2(btnw, btnh)))
             launcher_model_open_config(m, p);
         ImGui::SameLine(0, wide ? px(16.0f) : gap);
@@ -5532,6 +5596,14 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
     if (p < launcher_model_pak_ports(m)) {
         ImGui::Dummy(ImVec2(0, px(6)));
         pak_kind_picker(m, p, cw);
+    }
+    if (big && !launcher_model_port_type_pointer(m, p) && m->s.player_src[p] != 0) {
+        ImGui::Dummy(ImVec2(0, px(22.0f)));
+        ImGui::TextColored(col(th.accent2), "%s", ui_text("YOUR BUTTONS"));
+        ImGui::SameLine(0, px(12.0f));
+        ImGui::TextColored(col(th.text_muted), "%s", ui_text("Change them, and more, in Configure"));
+        ImGui::Dummy(ImVec2(0, px(4.0f)));
+        draw_player_binds_summary(m, th, p, cw);
     }
     if (wide) {
         ImGui::EndGroup();
@@ -5629,7 +5701,7 @@ static void draw_fixed_controller(const RecompLauncherCFixedController& device,
 // are side by side. A console whose pads take no accessory (no pak ports)
 // keeps the card at full width. The right half is simply empty while the
 // open player's pak kind is None: the picker on the card is how one is added.
-void draw_controllers_row(LauncherModel* m, const LauncherTheme& th) {
+void draw_controllers_row(LauncherModel* m, const LauncherTheme& th, bool big = false) {
     if (m->lock_device) return;   // fixed pad: hide the player controller cards entirely
     const int p = draw_player_strip(m, th);
     if (const auto* device = launcher_model_fixed_controller(m, p)) {
@@ -5644,7 +5716,7 @@ void draw_controllers_row(LauncherModel* m, const LauncherTheme& th) {
     if (launcher_model_dashboard_tabbed(m)) {
         const float availw = ImGui::GetContentRegionAvail().x;
         begin_container("pc_tab", ImVec2(availw, 0), ImGuiChildFlags_AutoResizeY);
-        draw_player_card(m, th, p, availw);
+        draw_player_card(m, th, p, availw, big);
         end_container();
         return;
     }
@@ -7360,6 +7432,56 @@ void panel_solar_draw(LauncherModel* m, const LauncherTheme* th) {
 // catalog, grid byte-identical to the original hardcoded panel. PSX opts into
 // a narrower everyday-transport subset (launcher_system.h), so its grid packs
 // only the set bits — no holes, columns re-wrap around the smaller count.
+// The hotkeys this console offers and what they are bound to, read only: the
+// expedition shell's Controls page shows them under the controller card, so
+// the keys that work mid-game are on the same page as the buttons. They are
+// changed in Settings (draw_hotkeys_controls). Nothing is drawn while none
+// has a label yet (a host that never loaded its [KeyMap]).
+void draw_hotkeys_summary(LauncherModel* m, const LauncherTheme& th) {
+    const SystemProfile* prof = (const SystemProfile*)m->profile;
+    uint32_t mask = prof ? prof->hotkeys_mask : LNG_HOTKEYS_ALL;
+    if (m->has_solar_sensor) mask |= LNG_HOTKEYS_SOLAR;
+    if (m->has_open_launcher_hotkey) mask |= 1u << LNG_HK_OPEN_LAUNCHER;
+    if (m->has_screenshot_hotkey) mask |= 1u << LNG_HK_SCREENSHOT;
+    int keys[LNG_HK_COUNT];
+    int count = 0;
+    for (int h = 0; h < LNG_HK_COUNT; ++h)
+        if ((mask & (1u << h)) && m->hotkeys[h][0]) keys[count++] = h;
+    if (!count) return;
+    if (!begin_panel("hotkeys_summary", 0, false)) { end_panel(); return; }
+    eyebrow(ui_text("WHILE YOU PLAY"));
+    const float w = ImGui::GetContentRegionAvail().x;
+    const int cols = w >= px(1000.0f) ? 4 : w >= px(640.0f) ? 3 : 2;
+    const int rows = (count + cols - 1) / cols;
+    const float gap = px(14.0f), col_w = (w - gap * (cols - 1)) / cols;
+    float label_w = 0.0f;
+    for (int i = 0; i < count; ++i)
+        label_w = std::max(label_w, ImGui::CalcTextSize(ui_text(launcher_hotkey_name((LngHotkey)keys[i]))).x);
+    label_w = std::min(label_w + px(14.0f), col_w * 0.62f);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 o = ImGui::GetCursorScreenPos();
+    const float row_h = ImGui::GetTextLineHeight() + px(14.0f);
+    for (int i = 0; i < count; ++i) {
+        const int c = i / rows, r = i % rows;
+        const ImVec2 a(o.x + c * (col_w + gap), o.y + r * (row_h + px(6.0f)));
+        const ImVec2 z(a.x + col_w, a.y + row_h);
+        dl->AddRectFilled(a, z, imcol(th.control, 0.55f), px(th.radius_sm));
+        const float ty = a.y + (row_h - ImGui::GetTextLineHeight()) * 0.5f;
+        dl->PushClipRect(a, ImVec2(a.x + px(10.0f) + label_w - px(8.0f), z.y), true);
+        dl->AddText(ImVec2(a.x + px(10.0f), ty), imcol(th.text_muted), ui_text(launcher_hotkey_name((LngHotkey)keys[i])));
+        dl->PopClipRect();
+        const char* key = m->hotkeys[keys[i]];
+        if (!strcmp(key, "(unbound)")) key = "-";
+        dl->PushClipRect(ImVec2(a.x + px(10.0f) + label_w, a.y), ImVec2(z.x - px(8.0f), z.y), true);
+        dl->AddText(ImVec2(a.x + px(10.0f) + label_w, ty), imcol(th.text), key);
+        dl->PopClipRect();
+    }
+    ImGui::Dummy(ImVec2(w, rows * (row_h + px(6.0f)) - px(6.0f)));
+    ImGui::Dummy(ImVec2(0, px(2.0f)));
+    ImGui::TextColored(col(th.text_muted), "%s", ui_text("Change these in Settings."));
+    end_panel();
+}
+
 void draw_hotkeys_controls(LauncherModel* m, const LauncherTheme& th) {
     eyebrow("HOTKEYS");
     const SystemProfile* prof = (const SystemProfile*)m->profile;

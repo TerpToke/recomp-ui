@@ -958,6 +958,15 @@ int main(int argc, char** argv) {
         }
     }
     const int demo_host_card = demo_host_card_setup(&gi, &s);
+    /* Harness-only: LNG_MEMCARD1 / LNG_MEMCARD2 put a card file in a slot of a
+     * console whose cards the launcher reads itself (PSX), so the Memory Cards
+     * page can be previewed with real saves on it. */
+    if (!demo_host_card) {
+        const char* card[2] = { SDL_getenv("LNG_MEMCARD1"), SDL_getenv("LNG_MEMCARD2") };
+        for (int slot = 0; slot < 2; ++slot)
+            if (card[slot] && card[slot][0])
+                snprintf(s.memcard_path[slot], sizeof(s.memcard_path[slot]), "%s", card[slot]);
+    }
     launcher_model_init(&model, &s, &gi, rom);
     if (demo_host_card) demo_host_card_profile(&model);
     /* Harness-only: LNG_DEMO_SETUP_ERROR=<text> (with LNG_DEMO_SETUP) opens
