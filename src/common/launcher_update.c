@@ -202,6 +202,13 @@ static void delete_tree(const wchar_t* dir) {
             if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
             wchar_t sub[MAX_PATH];
             path_join(sub, MAX_PATH, dir, fd.cFileName);
+            // A link (junction or symlink) is removed itself, never followed:
+            // its target is outside the staging folder.
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) RemoveDirectoryW(sub);
+                else DeleteFileW(sub);
+                continue;
+            }
             if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) delete_tree(sub);
             else { SetFileAttributesW(sub, FILE_ATTRIBUTE_NORMAL); DeleteFileW(sub); }
         } while (FindNextFileW(h, &fd));
@@ -621,6 +628,7 @@ static void apply_dir(Apply* a, const wchar_t* src_root, const wchar_t* rel) {
     do {
         if (a->failed) break;
         if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;   // a release never ships links
         wchar_t r[MAX_PATH];
         if (rel[0]) path_join(r, MAX_PATH, rel, fd.cFileName); else wcscpy(r, fd.cFileName);
         wchar_t src[MAX_PATH], dst[MAX_PATH];

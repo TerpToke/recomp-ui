@@ -226,7 +226,10 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
     /* Automated launcher checks (LNG_SCRIPT + LNG_TEST_HIDDEN, as on SDL2)
      * must not steal the user's desktop/focus. */
     if (s_hidden_window || (getenv("LNG_SCRIPT") && getenv("LNG_TEST_HIDDEN"))) flags |= SDL_WINDOW_HIDDEN;
+    // One window per request: a later window (the loading window, say) must
+    // not inherit a frameless request it can't draw a title strip for.
     if (s_want_frameless) flags |= SDL_WINDOW_BORDERLESS;   // see launcher_platform_request_frameless
+    s_want_frameless = false;
 
     int win_w = logical_w;
     int win_h = logical_h;
