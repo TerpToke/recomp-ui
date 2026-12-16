@@ -523,6 +523,8 @@ void launcher_platform_close(LauncherPlatform* p) {
 }
 
 // ---- frameless window: SDL3 only; the system title bar stays on SDL2 builds.
+void launcher_platform_request_frameless(bool on) { (void)on; }   // SDL2: unsupported
+
 bool launcher_platform_set_frameless(LauncherPlatform* p, bool on) { (void)p; return !on; }
 bool launcher_platform_frameless(const LauncherPlatform* p) { (void)p; return false; }
 void launcher_platform_set_drag_band(LauncherPlatform* p, float height) { (void)p; (void)height; }

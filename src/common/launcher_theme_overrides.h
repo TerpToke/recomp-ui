@@ -105,6 +105,9 @@ typedef struct {
 
 int launcher_shell_parse(const char* text, LauncherShell* out);
 const LauncherShell* launcher_theme_game_shell(void);
+/* [shell] style set and frame = borderless: the launcher draws its own title
+ * strip, so its window is created without the system frame. */
+int launcher_theme_game_wants_frameless(void);
 
 // [update]: where the launcher's opt-in "Check for updates" looks (see
 // launcher_update.h). Off unless both keys are set; the player still turns the

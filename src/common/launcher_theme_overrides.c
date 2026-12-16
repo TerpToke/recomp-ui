@@ -326,6 +326,10 @@ int launcher_shell_parse(const char* text, LauncherShell* out) {
 
 const LauncherShell* launcher_theme_game_shell(void) { return &g_game_shell; }
 
+int launcher_theme_game_wants_frameless(void) {
+    return g_game_shell.style[0] && strcmp(g_game_shell.frame, "borderless") == 0;
+}
+
 // ---- [update]
 static int update_entry(const char* line, const char* end, LauncherUpdateSource* out) {
     const char* eq = memchr(line, '=', (size_t)(end - line));
