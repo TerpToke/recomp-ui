@@ -106,6 +106,8 @@ void launcher_platform_set_quit_sdl(bool quit_sdl);
 // like a title bar), which rectangles inside that band are its own buttons,
 // and asks for minimize / maximize / close through the calls below. The window
 // edges keep resizing. Returns false where unsupported (the system bar stays).
+// On a host's borrowed window (the game's own) the frame comes back when the
+// launcher closes, so the game itself keeps the window it always had.
 bool launcher_platform_set_frameless(LauncherPlatform* p, bool on);
 bool launcher_platform_frameless(const LauncherPlatform* p);
 // Logical units from the window's top: the band that drags the window.
