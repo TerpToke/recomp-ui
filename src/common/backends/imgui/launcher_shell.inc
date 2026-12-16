@@ -256,13 +256,14 @@ void shell_firefly(ImDrawList* dl, ImVec2 c, const LauncherTheme& th, float puls
 // Brand on the left, the tabs after it, and the disc and version on the right.
 LauncherPlatform* shell_platform();   // launcher_imgui.cpp: the running window
 
-// Minimize, maximize/restore and close, right-aligned so they end at `right`
-// and centred on `mid`. Returns the x where they begin.
-float shell_window_buttons(LauncherPlatform* plat, const LauncherTheme& th, ImVec2 right) {
+// Minimize, maximize/restore and close, flush in the window's top-right
+// corner like a caption bar's. Returns the x where they begin.
+float shell_window_buttons(LauncherPlatform* plat, const LauncherTheme& th) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float bw = px(40.0f), bh = px(32.0f), gap = px(4.0f);
-    const float x0 = right.x - (bw * 3.0f + gap * 2.0f);
-    const float y0 = right.y - bh * 0.5f;
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const float bw = px(44.0f), bh = px(30.0f), gap = 0.0f;
+    const float x0 = vp->Pos.x + vp->Size.x - bw * 3.0f;
+    const float y0 = vp->Pos.y;
     const bool maxed = launcher_platform_maximized(plat);
     for (int i = 0; i < 3; ++i) {
         const ImVec2 a(x0 + i * (bw + gap), y0), b(a.x + bw, a.y + bh);
@@ -274,11 +275,11 @@ float shell_window_buttons(LauncherPlatform* plat, const LauncherTheme& th, ImVe
         launcher_platform_add_no_drag(plat, a.x, a.y, b.x, b.y);
         if (hov) {
             const LngColor fill = i == 2 ? lng_rgba(0.77f, 0.17f, 0.15f, 1.0f) : th.panel;   // close: the usual red
-            dl->AddRectFilled(a, b, imcol(fill, 0.9f), px(8.0f));
+            dl->AddRectFilled(a, b, imcol(fill, i == 2 ? 0.95f : 0.8f));
         }
         const ImU32 ink = imcol(hov ? th.text : th.text_muted);
         const ImVec2 c((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
-        const float r = px(5.5f), t = px(1.4f);
+        const float r = px(4.5f), t = px(1.2f);
         if (i == 0) {
             dl->AddLine(ImVec2(c.x - r, c.y + px(1.0f)), ImVec2(c.x + r, c.y + px(1.0f)), ink, t);
         } else if (i == 1) {
@@ -307,15 +308,25 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
     shell_load_art();
     const LauncherShell* s = launcher_theme_game_shell();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 o = ImGui::GetCursorScreenPos();
+    // Frameless window ([shell] frame = borderless): the header is the title
+    // bar. It rides up into the window's top padding and slims down, the
+    // window buttons sit in the top-right corner, and the rest drags.
+    LauncherPlatform* plat = shell_platform();
+    const bool frameless = plat && launcher_platform_frameless(plat);
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImVec2 o = ImGui::GetCursorScreenPos();
+    if (frameless) {
+        o.y = std::min(o.y, vp->Pos.y + px(8.0f));
+        ImGui::PushClipRect(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), false);
+    }
     const float w = ImGui::GetContentRegionAvail().x;
-    const float h = px(64.0f);
+    const float h = px(frameless ? 52.0f : 64.0f);
     const float mid = o.y + h * 0.5f;
 
     // Brand: icon, name, and the handwritten line under it.
     float x = o.x;
     if (g_shell_art.icon.id) {
-        const float side = px(44.0f);
+        const float side = px(frameless ? 38.0f : 44.0f);
         dl->AddImageRounded(tid(g_shell_art.icon), ImVec2(x, mid - side * 0.5f),
                             ImVec2(x + side, mid + side * 0.5f), ImVec2(0, 0), ImVec2(1, 1),
                             IM_COL32_WHITE, px(10.0f));
@@ -344,15 +355,11 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
     else if (disc) snprintf(pill, sizeof pill, "%s", ui_text(disc));
     else if (ver && ver[0]) snprintf(pill, sizeof pill, "v%s", ver);
     else pill[0] = '\0';
-    // Frameless window ([shell] frame = borderless): minimize, maximize and
-    // close sit at the far right, and the rest of the header drags the window.
-    LauncherPlatform* plat = shell_platform();
-    const bool frameless = plat && launcher_platform_frameless(plat);
     float right_edge = o.x + w;
     if (frameless) {
         launcher_platform_clear_no_drag(plat);
         launcher_platform_set_drag_band(plat, o.y + h);
-        right_edge = shell_window_buttons(plat, th, ImVec2(o.x + w, mid)) - px(14.0f);
+        right_edge = std::min(right_edge, shell_window_buttons(plat, th) - px(16.0f));
     }
     float pill_x = right_edge;
     if (pill[0]) {
@@ -406,6 +413,7 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
         x += tw;
     }
 
+    if (frameless) ImGui::PopClipRect();
     ImGui::SetCursorScreenPos(o);
     ImGui::Dummy(ImVec2(w, h));
     // A hairline under it, brightest where the brand sits.
@@ -413,7 +421,7 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
     dl->AddRectFilledMultiColor(u, ImVec2(u.x + w, u.y + px(1.0f)),
                                 imcol(th.accent2, 0.55f), imcol(th.border, 0.4f),
                                 imcol(th.border, 0.4f), imcol(th.accent2, 0.55f));
-    ImGui::Dummy(ImVec2(0, px(18.0f)));
+    ImGui::Dummy(ImVec2(0, px(frameless ? 14.0f : 18.0f)));
 }
 
 // ---- page titles ------------------------------------------------------------
