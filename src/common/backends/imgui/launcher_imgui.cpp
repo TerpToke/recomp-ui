@@ -17,6 +17,7 @@
 #include "launcher_backend.h"
 #include "launcher_boot_timing.h"
 #include "launcher_theme_overrides.h"
+#include "launcher_update.h"
 #include "launcher_gl.h"
 #include "launcher_input.h"
 #include "launcher_netplay_delay.h"
@@ -17968,6 +17969,8 @@ static void draw_provider_job_progress(const LauncherTheme& th, const char* titl
     ImGui::PopStyleColor();
 }
 
+static LauncherPlatform* s_shell_platform = nullptr;   // set while launcher_backend_run runs
+LauncherPlatform* shell_platform() { return s_shell_platform; }
 #include "launcher_shell.inc"   // the opt-in [shell] layout
 
 void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logical_h) {
@@ -18817,7 +18820,24 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
         }
         ~CommitBinding() { s_launch_commit = nullptr; s_save_import = nullptr; }
     } commit_binding(launch_commit, save_import);
+    struct PlatformBinding {
+        explicit PlatformBinding(LauncherPlatform* p) { s_shell_platform = p; }
+        ~PlatformBinding() { s_shell_platform = nullptr; }
+    } platform_binding(p);
     launcher_boot_timing_mark("rui:backend_run:begin");
+    // [shell] frame = borderless: the expedition header stands in for the
+    // system title bar (launcher_shell.inc draws the window buttons).
+    if (launcher_theme_game_shell()->style[0] &&
+        std::strcmp(launcher_theme_game_shell()->frame, "borderless") == 0)
+        launcher_platform_set_frameless(p, true);
+    // [update]: the opt-in update check (launcher_update.h), once per start.
+    {
+        const LauncherUpdateSource* src = launcher_theme_game_update();
+        if (src->repo[0] && src->asset[0] && launcher_update_supported()) {
+            launcher_update_configure(src->repo, src->asset, recomp_launcher_get_game_version());
+            if (launcher_update_configured() && launcher_update_enabled()) launcher_update_check();
+        }
+    }
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     s_mod_binding_capture = {};
