@@ -435,6 +435,11 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
     ImGui::Dummy(ImVec2(0, px(frameless ? 14.0f : 18.0f)));
 }
 
+// ---- page column ------------------------------------------------------------
+// Every tab sits in one centred column, at most this wide, so the pages line
+// up with each other on a wide window.
+float shell_page_width(float avail) { return std::min(avail, px(1560.0f)); }
+
 // ---- page titles ------------------------------------------------------------
 // The handwritten kicker over a big title, for every tab but Play.
 void shell_page_title(const LauncherTheme& th, const char* kicker, const char* title) {
@@ -1526,7 +1531,7 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     // than pinning PLAY to the left edge and the map or disc to the right.
     ImVec2 o = ImGui::GetCursorScreenPos();
     ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float page_max = px(1560.0f);
+    const float page_max = shell_page_width(avail.x);
     if (avail.x > page_max) {
         o.x += (avail.x - page_max) * 0.5f;
         avail.x = page_max;
