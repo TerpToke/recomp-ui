@@ -112,6 +112,7 @@ bool launcher_platform_set_frameless(LauncherPlatform* p, bool on);
 // Ask for the NEXT launcher_platform_open window to be created frameless.
 // Changing the frame of a window that is already shown (worst: maximized)
 // leaves Windows' layout stale; a window born without one never has to change.
+// The request is used up by that one window.
 void launcher_platform_request_frameless(bool on);
 bool launcher_platform_frameless(const LauncherPlatform* p);
 // Logical units from the window's top: the band that drags the window.
