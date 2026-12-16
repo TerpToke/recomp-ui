@@ -345,3 +345,82 @@ void launcher_platform_close(LauncherPlatform* p) {
      * window — see docs/HOST_NETPLAY.md. */
     release_sdl();
 }
+
+// ---- frameless window -------------------------------------------------------
+// One launcher window per process, so the drag state lives here rather than in
+// LauncherPlatform (whose layout hosts may already depend on).
+#define LNG_NO_DRAG_MAX 32
+static struct {
+    bool on;
+    float band;                       // logical units
+    int count;
+    float r[LNG_NO_DRAG_MAX][4];      // x0 y0 x1 y1, logical units
+} s_frame;
+
+static SDL_HitTestResult SDLCALL frameless_hit(SDL_Window* win, const SDL_Point* pt, void* data) {
+    const LauncherPlatform* p = (const LauncherPlatform*)data;
+    int w = 0, h = 0;
+    SDL_GetWindowSize(win, &w, &h);
+    const bool maxed = (SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED) != 0;
+    const float k = (p && p->input_scale > 0.0f) ? p->input_scale : 1.0f;
+    if (!maxed) {
+        const int e = (int)(6.0f * k + 0.5f);   // resize border, window coordinates
+        const bool l = pt->x < e, r = pt->x >= w - e, t = pt->y < e, b = pt->y >= h - e;
+        if (t && l) return SDL_HITTEST_RESIZE_TOPLEFT;
+        if (t && r) return SDL_HITTEST_RESIZE_TOPRIGHT;
+        if (b && l) return SDL_HITTEST_RESIZE_BOTTOMLEFT;
+        if (b && r) return SDL_HITTEST_RESIZE_BOTTOMRIGHT;
+        if (t) return SDL_HITTEST_RESIZE_TOP;
+        if (b) return SDL_HITTEST_RESIZE_BOTTOM;
+        if (l) return SDL_HITTEST_RESIZE_LEFT;
+        if (r) return SDL_HITTEST_RESIZE_RIGHT;
+    }
+    const float x = (float)pt->x / k, y = (float)pt->y / k;
+    if (y >= s_frame.band) return SDL_HITTEST_NORMAL;
+    for (int i = 0; i < s_frame.count; ++i)
+        if (x >= s_frame.r[i][0] && x < s_frame.r[i][2] && y >= s_frame.r[i][1] && y < s_frame.r[i][3])
+            return SDL_HITTEST_NORMAL;
+    return SDL_HITTEST_DRAGGABLE;
+}
+
+bool launcher_platform_set_frameless(LauncherPlatform* p, bool on) {
+    if (!p || !p->window || p->borrowed_window) return false;
+    if (!SDL_SetWindowBordered(p->window, !on)) return false;
+    if (on && !SDL_SetWindowHitTest(p->window, frameless_hit, p)) {
+        SDL_SetWindowBordered(p->window, true);
+        return false;
+    }
+    if (!on) SDL_SetWindowHitTest(p->window, NULL, NULL);
+    s_frame.on = on;
+    s_frame.band = 0.0f;
+    s_frame.count = 0;
+    return true;
+}
+
+bool launcher_platform_frameless(const LauncherPlatform* p) { return p && s_frame.on; }
+
+void launcher_platform_set_drag_band(LauncherPlatform* p, float height) {
+    (void)p;
+    s_frame.band = height > 0.0f ? height : 0.0f;
+}
+
+void launcher_platform_clear_no_drag(LauncherPlatform* p) { (void)p; s_frame.count = 0; }
+
+void launcher_platform_add_no_drag(LauncherPlatform* p, float x0, float y0, float x1, float y1) {
+    (void)p;
+    if (s_frame.count >= LNG_NO_DRAG_MAX) return;
+    float* r = s_frame.r[s_frame.count++];
+    r[0] = x0; r[1] = y0; r[2] = x1; r[3] = y1;
+}
+
+void launcher_platform_minimize(LauncherPlatform* p) { if (p && p->window) SDL_MinimizeWindow(p->window); }
+
+void launcher_platform_toggle_maximize(LauncherPlatform* p) {
+    if (!p || !p->window) return;
+    if (SDL_GetWindowFlags(p->window) & SDL_WINDOW_MAXIMIZED) SDL_RestoreWindow(p->window);
+    else SDL_MaximizeWindow(p->window);
+}
+
+bool launcher_platform_maximized(const LauncherPlatform* p) {
+    return p && p->window && (SDL_GetWindowFlags(p->window) & SDL_WINDOW_MAXIMIZED) != 0;
+}

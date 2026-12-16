@@ -93,15 +93,34 @@ const LauncherSound* launcher_theme_game_sound(void);
 //   best_resolution = display, 4k            ; PSX: the internal resolution the Best
 //                                            ; picture preset sets (default 4x); any
 //                                            ; others listed also count as Best
+//   frame        = borderless                ; no system title bar: the header drags
+//                                            ; the window and carries its buttons
 typedef struct {
     char style[16];
     char scene[96], logo[96], icon[96], display_font[96], kicker_font[96];
     char brand[48], kicker[96], headline[128];
     char best_resolution[64];
+    char frame[16];
 } LauncherShell;
 
 int launcher_shell_parse(const char* text, LauncherShell* out);
 const LauncherShell* launcher_theme_game_shell(void);
+
+// [update]: where the launcher's opt-in "Check for updates" looks (see
+// launcher_update.h). Off unless both keys are set; the player still turns the
+// check on themselves.
+//
+//   [update]
+//   repo  = TerpToke/SmashingRecomp     ; GitHub owner/name with the releases
+//   asset = -windows-x64.zip            ; the release file's name ends with this;
+//                                       ; its checksum is that name + ".sha256"
+typedef struct {
+    char repo[128];
+    char asset[64];
+} LauncherUpdateSource;
+
+int launcher_update_source_parse(const char* text, LauncherUpdateSource* out);
+const LauncherUpdateSource* launcher_theme_game_update(void);
 
 // [map]: a progress map on the shell's Play page, read from the game's own
 // save. Each stop is a place on the map image with the save bits that mark

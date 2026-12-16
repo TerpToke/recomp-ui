@@ -46,6 +46,7 @@ static int g_game_overrides_loaded;
 static LauncherAmbient g_game_ambient = {"motes", 1.0f, 0u, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, -1.0f, 0};
 static LauncherSound g_game_sound = {"soft", 0.5f};
 static LauncherShell g_game_shell;
+static LauncherUpdateSource g_game_update;
 static LauncherMap g_game_map;
 
 static void trim(const char** begin, const char** end) {
@@ -293,6 +294,7 @@ static int shell_entry(const char* line, const char* end, LauncherShell* out) {
         {"kicker", out->kicker, sizeof out->kicker, 0},
         {"headline", out->headline, sizeof out->headline, 0},
         {"best_resolution", out->best_resolution, sizeof out->best_resolution, 0},
+        {"frame", out->frame, sizeof out->frame, 0},
     };
     for (size_t i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
         if (klen != strlen(keys[i].key) || strncmp(kb, keys[i].key, klen) != 0) continue;
@@ -323,6 +325,57 @@ int launcher_shell_parse(const char* text, LauncherShell* out) {
 }
 
 const LauncherShell* launcher_theme_game_shell(void) { return &g_game_shell; }
+
+// ---- [update]
+static int update_entry(const char* line, const char* end, LauncherUpdateSource* out) {
+    const char* eq = memchr(line, '=', (size_t)(end - line));
+    if (!eq) return 0;
+    const char *kb = line, *ke = eq, *vb = eq + 1, *ve = end;
+    trim(&kb, &ke);
+    trim(&vb, &ve);
+    strip_inline_comment(vb, &ve);
+    const size_t klen = (size_t)(ke - kb), vlen = (size_t)(ve - vb);
+    char* dst = NULL;
+    size_t cap = 0;
+    if (klen == 4 && strncmp(kb, "repo", 4) == 0) { dst = out->repo; cap = sizeof out->repo; }
+    else if (klen == 5 && strncmp(kb, "asset", 5) == 0) { dst = out->asset; cap = sizeof out->asset; }
+    // owner/name only: one slash, no spaces, nothing that could leave the API path.
+    if (dst == out->repo) {
+        int slashes = 0;
+        for (size_t i = 0; i < vlen; ++i) {
+            const char c = vb[i];
+            if (c == '/') ++slashes;
+            else if (!(isalnum((unsigned char)c) || c == '-' || c == '_' || c == '.')) { dst = NULL; break; }
+        }
+        if (slashes != 1) dst = NULL;
+    }
+    if (!dst || vlen == 0 || vlen >= cap) {
+        fprintf(stderr, OVERRIDE_WARN_PREFIX "skipped \"%.*s\"\n", (int)(end - line), line);
+        return 0;
+    }
+    memcpy(dst, vb, vlen);
+    dst[vlen] = '\0';
+    return 1;
+}
+
+int launcher_update_source_parse(const char* text, LauncherUpdateSource* out) {
+    memset(out, 0, sizeof *out);
+    int count = 0, in_section = 0;
+    for (const char* p = text; p && *p;) {
+        const char* nl = strchr(p, '\n');
+        const char* end = nl ? nl : p + strlen(p);
+        const char *b = p, *e = end;
+        trim(&b, &e);
+        if (b < e && *b == '[')
+            in_section = (size_t)(e - b) == 8 && strncmp(b, "[update]", 8) == 0;
+        else if (b < e && *b != ';' && in_section)
+            count += update_entry(b, e, out);
+        p = nl ? nl + 1 : end;
+    }
+    return count;
+}
+
+const LauncherUpdateSource* launcher_theme_game_update(void) { return &g_game_update; }
 
 // ---- [map]
 static void copy_field(char* dst, size_t cap, const char* b, const char* e) {
@@ -569,6 +622,7 @@ int launcher_theme_load_game_overrides(const char* path) {
     launcher_ambient_parse(text, &g_game_ambient);
     launcher_sound_parse(text, &g_game_sound);
     launcher_shell_parse(text, &g_game_shell);
+    launcher_update_source_parse(text, &g_game_update);
     launcher_map_parse(text, &g_game_map);
     free(text);
     g_game_overrides_loaded = 1;

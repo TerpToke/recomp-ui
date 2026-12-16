@@ -102,8 +102,31 @@ static int test_load_file_applies(void) {
     return expect(near(t.accent.r, 0xEC / 255.0f), "loaded file applies");
 }
 
+static int test_update_section(void) {
+    LauncherUpdateSource u;
+    const int n = launcher_update_source_parse(
+        "[shell]\nrepo = nope/nope\n[update]\nrepo = TerpToke/SmashingRecomp ; where releases live\n"
+        "asset = -windows-x64.zip\n", &u);
+    int ok = expect(n == 2, "[update] reads two keys");
+    ok &= expect(strcmp(u.repo, "TerpToke/SmashingRecomp") == 0, "[update] repo");
+    ok &= expect(strcmp(u.asset, "-windows-x64.zip") == 0, "[update] asset");
+    launcher_update_source_parse("[update]\nrepo = a/b/../c\nasset = x.zip\n", &u);
+    ok &= expect(u.repo[0] == '\0', "[update] repo must be owner/name");
+    launcher_update_source_parse("[update]\nrepo = evil repo/x\n", &u);
+    ok &= expect(u.repo[0] == '\0', "[update] repo without spaces");
+    return ok;
+}
+
+static int test_shell_frame(void) {
+    LauncherShell s;
+    launcher_shell_parse("[shell]\nstyle = expedition\nframe = borderless\n", &s);
+    return expect(strcmp(s.frame, "borderless") == 0, "[shell] frame");
+}
+
 int main(void) {
     int ok = 1;
+    ok &= test_update_section();
+    ok &= test_shell_frame();
     ok &= test_accent_hex_applies();
     ok &= test_alpha_suffix_applies();
     ok &= test_unset_token_keeps_scheme();
