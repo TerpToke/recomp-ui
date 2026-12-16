@@ -14,6 +14,7 @@
 #include "launcher_platform.h"
 #include "launcher_profile.h"
 #include "launcher_theme.h"
+#include "launcher_theme_overrides.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -974,7 +975,17 @@ int main(int argc, char** argv) {
             launcher_model_rom_verified(&model), model.rom_size);
     if (model.rom_detail[0]) fprintf(stderr, "[proto] rom: %s\n", model.rom_detail);
 
-    LauncherTheme theme = launcher_theme_by_name(gi.theme);
+    /* Harness-only: LNG_ASSETS=<assets folder> previews a title's own
+     * theme_game.ini (colors, [shell], [map], [update]) and art, the way
+     * recomp_launcher_run_window() loads them for a real host. */
+    const char* assets = SDL_getenv("LNG_ASSETS");
+    if (assets && assets[0]) {
+        char theme_path[4200];
+        snprintf(theme_path, sizeof theme_path, "%s/theme_game.ini", assets);
+        launcher_theme_load_game_overrides(theme_path);
+        launcher_backend_set_assets_directory(assets);
+    }
+    LauncherTheme theme = launcher_theme_for_game(gi.theme);
 
     char title[128];
     snprintf(title, sizeof(title), "Recomp UI — Launcher [%s]", launcher_backend_name());
