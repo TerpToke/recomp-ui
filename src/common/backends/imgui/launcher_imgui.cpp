@@ -16571,9 +16571,10 @@ void rui_play_cta(LauncherModel* m, ImVec2 size, bool shaped) {
 // running cursor) so it is pixel-identical on every view and the CTA's glow
 // always has clearance below the divider — Settings has less body content, and
 // a cursor-relative footer let the glow ride up into the rule.
-void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h) {
+// `width` > 0 narrows the band (the shell's centred page column).
+void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h, float width = 0.0f) {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
-    const float  fullw  = ImGui::GetContentRegionAvail().x;
+    const float  fullw  = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
     const float  play_w = px(210), play_h = px(46);
 
     // divider at the very top of the band
@@ -18242,7 +18243,15 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     const float footer_h = shell_play ? 0.0f : px(92.0f);   // divider + clearance + CTA + its glow
     float body_h = ImGui::GetContentRegionAvail().y - footer_h;
     if (body_h < px(80.0f)) body_h = px(80.0f);
-    begin_container("body", ImVec2(0, body_h));
+    // The shell keeps every page in the same centred column as Play, so the
+    // tabs line up with each other on a wide window instead of hugging the
+    // left edge. (Play centres itself, inside the full-width body.)
+    const float page_full_w = ImGui::GetContentRegionAvail().x;
+    const float page_w = shell_on() ? shell_page_width(page_full_w) : page_full_w;
+    const float page_inset = (page_full_w - page_w) * 0.5f;
+    const float page_x = ImGui::GetCursorPosX();
+    if (!shell_play && page_inset > 0.0f) ImGui::SetCursorPosX(page_x + page_inset);
+    begin_container("body", ImVec2(shell_play || page_inset <= 0.0f ? 0.0f : page_w, body_h));
     // A new view eases in, a short fade and rise, rather than cutting.
     const float view_in = ui_motion::ease_out(
         ui_motion::intro(ImGui::GetID("##view-intro"),
@@ -18268,7 +18277,10 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     reveal_disc_note_in_body();
     end_container();
 
-    if (!shell_play) draw_footer(m, th, footer_h);
+    if (!shell_play) {
+        if (page_inset > 0.0f) ImGui::SetCursorPosX(page_x + page_inset);
+        draw_footer(m, th, footer_h, page_inset > 0.0f ? page_w : 0.0f);
+    }
     launcher_sound_cues();
     draw_focus_ring(th);
     draw_launch_fx(m, th, vp->Pos, vp->Size);
