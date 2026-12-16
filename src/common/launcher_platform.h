@@ -99,6 +99,31 @@ void launcher_platform_close(LauncherPlatform* p);
 // window/GL context and leaves SDL initialized for the host. Default is true
 // (standalone launcher harnesses expect a full teardown).
 void launcher_platform_set_quit_sdl(bool quit_sdl);
+
+// Frameless window (SDL3 only): no system title bar, so a launcher can draw its
+// own header flush to the window's edge. The header then tells the platform
+// which band of the window drags it (and double-clicks to maximize, and snaps,
+// like a title bar), which rectangles inside that band are its own buttons,
+// and asks for minimize / maximize / close through the calls below. The window
+// edges keep resizing. Returns false where unsupported (the system bar stays).
+// On a host's borrowed window (the game's own) the frame comes back when the
+// launcher closes, so the game itself keeps the window it always had.
+bool launcher_platform_set_frameless(LauncherPlatform* p, bool on);
+// Ask for the NEXT launcher_platform_open window to be created frameless.
+// Changing the frame of a window that is already shown (worst: maximized)
+// leaves Windows' layout stale; a window born without one never has to change.
+// The request is used up by that one window.
+void launcher_platform_request_frameless(bool on);
+bool launcher_platform_frameless(const LauncherPlatform* p);
+// Logical units from the window's top: the band that drags the window.
+void launcher_platform_set_drag_band(LauncherPlatform* p, float height);
+// Rectangles (logical units) inside the band that are buttons, not the bar.
+// Cleared and re-added every frame by whoever draws the header.
+void launcher_platform_clear_no_drag(LauncherPlatform* p);
+void launcher_platform_add_no_drag(LauncherPlatform* p, float x0, float y0, float x1, float y1);
+void launcher_platform_minimize(LauncherPlatform* p);
+void launcher_platform_toggle_maximize(LauncherPlatform* p);
+bool launcher_platform_maximized(const LauncherPlatform* p);
 void launcher_platform_set_hidden_window(bool hidden);
 
 #ifdef __cplusplus
