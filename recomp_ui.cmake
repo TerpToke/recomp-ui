@@ -228,6 +228,7 @@ function(recomp_target_launcher_ui TGT)
         ${RUI_SRC}/common/launcher_boot_timing.c  # PSX_LAUNCHER_BOOT_TIMING / LNG_BOOT_TIMING
         ${RUI_SRC}/common/launcher_ng_capi.c   # implements recomp_launcher_run_window()
         ${RUI_SRC}/common/launcher_theme_overrides.c # per-game colors (THEME)
+        ${RUI_SRC}/common/launcher_update.c   # opt-in self-update from GitHub releases ([update])
         ${RUI_SRC}/common/launcher_assets_dir.c # assets_dir contract: base dir vs assets folder
         ${RUI_SRC}/common/launcher_launch_options.c
         ${RUI_SRC}/common/launcher_mod_text_path.c
@@ -330,7 +331,8 @@ function(recomp_target_launcher_ui TGT)
             ${RUI_GLES2_LIBRARY} ${RUI_EGL_LIBRARY} ${RUI_LOG_LIBRARY})
     elseif(WIN32)
         # ws2_32: launcher_udp_port.c exclusive UDP bind probes for host lobby.
-        target_link_libraries(${TGT} PRIVATE opengl32 ws2_32)
+        # winhttp + bcrypt: launcher_update.c (HTTPS fetch, SHA-256 check).
+        target_link_libraries(${TGT} PRIVATE opengl32 ws2_32 winhttp bcrypt)
     else()
         # OpenGL::GL is absent on GLVND hosts without legacy libGL/glx.h
         # (Steam Deck) even though the package is found — see cmake/recomp_gl.cmake.
