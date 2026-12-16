@@ -109,6 +109,10 @@ void launcher_platform_set_quit_sdl(bool quit_sdl);
 // On a host's borrowed window (the game's own) the frame comes back when the
 // launcher closes, so the game itself keeps the window it always had.
 bool launcher_platform_set_frameless(LauncherPlatform* p, bool on);
+// Ask for the NEXT launcher_platform_open window to be created frameless.
+// Changing the frame of a window that is already shown (worst: maximized)
+// leaves Windows' layout stale; a window born without one never has to change.
+void launcher_platform_request_frameless(bool on);
 bool launcher_platform_frameless(const LauncherPlatform* p);
 // Logical units from the window's top: the band that drags the window.
 void launcher_platform_set_drag_band(LauncherPlatform* p, float height);

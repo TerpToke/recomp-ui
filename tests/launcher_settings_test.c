@@ -37,6 +37,7 @@ bool launcher_platform_open_on_window(LauncherPlatform* p, SDL_Window* window) {
 void launcher_platform_set_icon(LauncherPlatform* p, const char* icon) { (void)p; (void)icon; }
 void launcher_platform_set_quit_sdl(bool value) { (void)value; }
 void launcher_platform_set_hidden_window(bool value) { (void)value; }
+void launcher_platform_request_frameless(bool value) { (void)value; }
 void launcher_backend_set_assets_directory(const char* directory) { (void)directory; }
 void launcher_boot_timing_mark(const char* phase) { (void)phase; }
 int launcher_file_picker_selftest(void) { return 0; }

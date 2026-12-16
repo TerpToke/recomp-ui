@@ -11,6 +11,8 @@ static bool s_quit_sdl = true;
 static bool s_hidden_window = false;
 
 void launcher_platform_set_hidden_window(bool hidden) { s_hidden_window = hidden; }
+static bool s_want_frameless = false;
+void launcher_platform_request_frameless(bool on) { s_want_frameless = on; }
 
 static void release_sdl(void) {
     if (s_quit_sdl) SDL_Quit();
@@ -224,6 +226,7 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
     /* Automated launcher checks (LNG_SCRIPT + LNG_TEST_HIDDEN, as on SDL2)
      * must not steal the user's desktop/focus. */
     if (s_hidden_window || (getenv("LNG_SCRIPT") && getenv("LNG_TEST_HIDDEN"))) flags |= SDL_WINDOW_HIDDEN;
+    if (s_want_frameless) flags |= SDL_WINDOW_BORDERLESS;   // see launcher_platform_request_frameless
 
     int win_w = logical_w;
     int win_h = logical_h;
@@ -391,9 +394,9 @@ static SDL_HitTestResult SDLCALL frameless_hit(SDL_Window* win, const SDL_Point*
  * testing back when the launcher closes, so the game plays in the window the
  * player is used to. */
 /* Windows keeps a maximized window's geometry from when it was maximized, so
- * adding or dropping the frame while maximized leaves the client area shifted
- * (the header slid under the top of the screen). Restore, change the frame,
- * then maximize again so the system lays the window out afresh. */
+ * giving a host's window its frame back while maximized would leave the client
+ * area shifted. Restore, add the frame, then maximize again. Only the hand-back
+ * of a borrowed window can reach this; a launcher window never changes frame. */
 static bool set_bordered_keeping_max(SDL_Window* w, bool bordered) {
     const bool maxed = (SDL_GetWindowFlags(w) & SDL_WINDOW_MAXIMIZED) != 0;
     if (maxed) { SDL_RestoreWindow(w); SDL_SyncWindow(w); }
@@ -417,10 +420,15 @@ bool launcher_platform_set_frameless(LauncherPlatform* p, bool on) {
     if (s_frame.on) return true;
     const SDL_WindowFlags flags = SDL_GetWindowFlags(p->window);
     if (flags & SDL_WINDOW_FULLSCREEN) return false;   // nothing to remove
-    s_frame.was_bordered = !(flags & SDL_WINDOW_BORDERLESS);
-    if (!set_bordered_keeping_max(p->window, false)) return false;
+    const bool bordered = !(flags & SDL_WINDOW_BORDERLESS);
+    // A launcher window is born frameless (launcher_platform_request_frameless).
+    // A host's window that is already maximized keeps its frame: dropping it
+    // there leaves Windows' maximized layout stale.
+    if (bordered && (flags & SDL_WINDOW_MAXIMIZED)) return false;
+    if (bordered && !SDL_SetWindowBordered(p->window, false)) return false;
+    s_frame.was_bordered = bordered;
     if (!SDL_SetWindowHitTest(p->window, frameless_hit, p)) {
-        set_bordered_keeping_max(p->window, s_frame.was_bordered);
+        if (bordered) SDL_SetWindowBordered(p->window, true);
         return false;
     }
     s_frame.on = true;
