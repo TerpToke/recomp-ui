@@ -49,7 +49,10 @@ int launcher_update_supported(void);
 void launcher_update_configure(const char* repo, const char* asset_suffix,
                                const char* current_version);
 
-// 1 when launcher_update_configure got a repo, an asset suffix and a version.
+// 1 when launcher_update_configure got a repo, an asset suffix and a version,
+// and the program is an installed release (RELEASE_MANIFEST.json beside it).
+// A development build folder never offers updates, so a release can't be
+// swapped over it.
 int launcher_update_configured(void);
 
 // The player's switch, kept in update.ini beside the program. Off by default.
