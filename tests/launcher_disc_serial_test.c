@@ -140,6 +140,26 @@ int main(void) {
     expect(!note[0] && !wrong, "the same in a title without netplay: no line");
     m->netplay_supported = true;
 
+    /* The host refuses the disc and says why (a .cue without its .bin). That
+     * line shows for every title, red, ahead of the online-play note. */
+#define MISSING_BIN "\"Game.bin\" is missing: it must sit beside this .cue."
+    answer("", RECOMP_SERIAL_UNSAID, "", 3, 0, MISSING_BIN);
+    safe_copy(host.refusal, sizeof(host.refusal), MISSING_BIN);
+    run_verify(m);
+    note = launcher_model_disc_note(m, buf, sizeof(buf), &wrong);
+    expect(wrong && !strcmp(note, MISSING_BIN), "a refusal shows its reason, in red");
+    m->netplay_supported = false;
+    note = launcher_model_disc_note(m, buf, sizeof(buf), &wrong);
+    expect(wrong && !strcmp(note, MISSING_BIN), "a refusal shows in a title without netplay too");
+    m->netplay_supported = true;
+    /* A refusal the host has withdrawn (not verdict 3) is not shown. */
+    host.verdict = 2;
+    run_verify(m);
+    m->netplay_supported = false;
+    note = launcher_model_disc_note(m, buf, sizeof(buf), &wrong);
+    expect(!wrong && !note[0], "a reason only stands with the refusal");
+    m->netplay_supported = true;
+
     /* A set, and an image its disc list does not know (another file name,
      * another folder). The host compares the image's serial with every serial
      * of the set and gives the whole list. Another game's disc: */

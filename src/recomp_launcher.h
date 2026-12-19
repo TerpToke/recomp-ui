@@ -1923,6 +1923,8 @@ enum { RECOMP_SBI_NA = 0, RECOMP_SBI_MISSING = 1, RECOMP_SBI_OK = 2 };
  * that does not say (0) gets the old Serial row: a tick for any serial read. */
 #define RECOMP_LAUNCHER_HAS_SERIAL_STATUS 1
 enum { RECOMP_SERIAL_UNSAID = 0, RECOMP_SERIAL_LISTED = 1, RECOMP_SERIAL_NOT_LISTED = 2 };
+/* RecompLauncherCDiscVerify.refusal exists. Hosts #ifdef on this. */
+#define RECOMP_LAUNCHER_HAS_DISC_REFUSAL 1
 typedef struct RecompLauncherCDiscVerify {
     char serial[16];   // e.g. "SCUS-94423"; "" = unknown/unread
     char region[8];    // e.g. "NTSC-U"; "" = unknown
@@ -1940,6 +1942,11 @@ typedef struct RecompLauncherCDiscVerify {
      * ("" when nothing was read), never the serial the build expects. */
     int  serial_status;         // RECOMP_SERIAL_*
     char expected_serials[96];  // what this build lists, e.g. "SLES-03396"; "" if unknown
+    /* Appended for ABI (RECOMP_LAUNCHER_HAS_DISC_REFUSAL; memset 0 = a host
+     * that does not say). With verdict 3: the host's own sentence on why it
+     * refuses this disc, e.g. a .cue whose .bin is missing. Shown under the
+     * checklist for every title; netplay_detail stays the online-play note. */
+    char refusal[192];
 } RecompLauncherCDiscVerify;
 
 /* Host BIOS check for the first-run setup wizard (has_bios games). */

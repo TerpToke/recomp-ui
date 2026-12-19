@@ -2186,6 +2186,7 @@ static void run_verify(LauncherModel* m) {
             safe_copy(m->verify.disc_fp, sizeof(m->verify.disc_fp), dv.disc_fp);
             safe_copy(m->verify.netplay_detail, sizeof(m->verify.netplay_detail),
                       dv.netplay_detail);
+            safe_copy(m->verify.refusal, sizeof(m->verify.refusal), dv.refusal);
             return;
         }
     }
@@ -2241,6 +2242,15 @@ const char* launcher_model_disc_note(const LauncherModel* m, char* buf, size_t c
         else
             snprintf(buf, cap, "No serial was found on this disc. This build needs %s.",
                      v->expected_serials);
+        return buf;
+    }
+    /* The host's own reason for refusing the disc (a .cue without its .bin,
+     * an image that is not the original): every title, online play or not.
+     * Without it an offline title showed a red headline over rows that do
+     * not say why. */
+    if (v->verdict == 3 && v->refusal[0]) {
+        if (wrong_disc) *wrong_disc = true;
+        safe_copy(buf, cap, v->refusal);
         return buf;
     }
     if (m->netplay_supported && v->netplay_detail[0] && !v->netplay_ok)
