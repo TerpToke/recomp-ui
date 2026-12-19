@@ -125,6 +125,7 @@ static char g_repo[128], g_suffix[64], g_current[32];
 static char g_zip_url[512], g_sha_url[512];
 static wchar_t g_exe_path[MAX_PATH], g_exe_dir[MAX_PATH], g_exe_name[MAX_PATH];
 static wchar_t g_payload[MAX_PATH];   // unpacked release root, once READY
+static int g_release_install;         // RELEASE_MANIFEST.json sits beside the program
 static volatile LONG g_busy;
 
 int launcher_update_supported(void) { return 1; }
@@ -256,10 +257,17 @@ void launcher_update_configure(const char* repo, const char* asset_suffix,
     wcscpy(g_exe_name, slash + 1);
     *slash = 0;
     finish_previous_update();
+    // Only an installed release updates itself. Every release zip carries
+    // RELEASE_MANIFEST.json beside the program; a developer's build folder does
+    // not, and swapping a release over it would replace their own build.
+    wchar_t manifest[MAX_PATH];
+    path_join(manifest, MAX_PATH, g_exe_dir, L"RELEASE_MANIFEST.json");
+    const DWORD attrs = GetFileAttributesW(manifest);
+    g_release_install = attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
 }
 
 int launcher_update_configured(void) {
-    return g_repo[0] && g_suffix[0] && g_current[0] && g_exe_dir[0];
+    return g_repo[0] && g_suffix[0] && g_current[0] && g_exe_dir[0] && g_release_install;
 }
 
 // ---- HTTPS via WinHTTP
