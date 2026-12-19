@@ -17,9 +17,18 @@
 #include <windows.h>
 #endif
 
+// A host that links recomp-image-core (psxrecomp does, for the game itself)
+// gets CHD through the same reader the engine plays the disc with.
+#if defined(RECOMP_UI_HAVE_RECOMP_IMAGE)
+#include <recomp_image/image.h>
+#endif
+
 // ---- the disc image --------------------------------------------------------
 
 struct PsxDisc {
+#if defined(RECOMP_UI_HAVE_RECOMP_IMAGE)
+    recomp_image_handle* image;   // a CHD; NULL for the files read below
+#endif
     FILE* f;
     long sector_size;   // 2352 raw or 2048 cooked
     long data_offset;   // where the 2048 bytes of user data start in a sector
@@ -93,12 +102,35 @@ static int seek_to(FILE* f, long long at) {
 }
 
 static int read_sector(PsxDisc* d, uint32_t lba, uint8_t* out) {
+#if defined(RECOMP_UI_HAVE_RECOMP_IMAGE)
+    if (d->image) return recomp_image_read(d->image, lba, RECOMP_IMAGE_USER_2048, out, 2048) != 0;
+#endif
     if (seek_to(d->f, (long long)lba * d->sector_size + d->data_offset) != 0) return 0;
     return fread(out, 1, 2048, d->f) == 2048;
 }
 
+// Sector 16 must be an ISO 9660 primary volume descriptor.
+static int has_volume(PsxDisc* d) {
+    uint8_t pvd[2048];
+    return read_sector(d, 16, pvd) && pvd[0] == 1 && memcmp(pvd + 1, "CD001", 5) == 0;
+}
+
 PsxDisc* psx_disc_open(const char* path) {
-    if (!path || !path[0] || ends_with_ci(path, ".chd")) return NULL;
+    if (!path || !path[0]) return NULL;
+    if (ends_with_ci(path, ".chd")) {
+#if defined(RECOMP_UI_HAVE_RECOMP_IMAGE)
+        PsxDisc* d = (PsxDisc*)calloc(1, sizeof *d);
+        if (!d) return NULL;
+        d->image = recomp_image_open(path);
+        if (!d->image || !has_volume(d)) {
+            psx_disc_close(d);
+            return NULL;
+        }
+        return d;
+#else
+        return NULL;
+#endif
+    }
     char data[1024];
     if (ends_with_ci(path, ".cue")) {
         if (!cue_first_file(path, data, sizeof data)) return NULL;
@@ -120,8 +152,7 @@ PsxDisc* psx_disc_open(const char* path) {
         d->sector_size = 2048;
         d->data_offset = 0;
     }
-    uint8_t pvd[2048];
-    if (!read_sector(d, 16, pvd) || pvd[0] != 1 || memcmp(pvd + 1, "CD001", 5) != 0) {
+    if (!has_volume(d)) {
         psx_disc_close(d);
         return NULL;
     }
@@ -130,6 +161,9 @@ PsxDisc* psx_disc_open(const char* path) {
 
 void psx_disc_close(PsxDisc* d) {
     if (!d) return;
+#if defined(RECOMP_UI_HAVE_RECOMP_IMAGE)
+    if (d->image) recomp_image_close(d->image);
+#endif
     if (d->f) fclose(d->f);
     free(d);
 }

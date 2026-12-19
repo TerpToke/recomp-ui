@@ -318,6 +318,14 @@ function(recomp_target_launcher_ui TGT)
     find_package(Threads REQUIRED)
     target_link_libraries(${TGT} PRIVATE Threads::Threads)
 
+    # A host that already builds recomp-image-core (psxrecomp does, to play
+    # the disc) lends it to psx_disc_art.c, so pictures on the disc also
+    # show when the player's disc is a CHD. Without it CHD simply doesn't show.
+    if(TARGET recomp-image-core::core)
+        target_link_libraries(${TGT} PRIVATE recomp-image-core::core)
+        target_compile_definitions(${TGT} PRIVATE RECOMP_UI_HAVE_RECOMP_IMAGE=1)
+    endif()
+
     # OpenGL: the ImGui GL3 backend + launcher_gl.c need the system GL library.
     # Link it here so a host gets it from this ONE call (self-contained) rather
     # than having to remember to link OpenGL itself — mirrors the standalone
