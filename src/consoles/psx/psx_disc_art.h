@@ -7,7 +7,8 @@
 //
 // Disc images: a .cue (its first FILE is the data track), or a raw .bin/.img
 // (2352-byte sectors, Mode 1 or Mode 2 Form 1) or a cooked .iso (2048-byte
-// sectors). CHD is not read here; the image just doesn't show.
+// sectors), or a .chd when the host links recomp-image-core (psxrecomp does);
+// without it a CHD just doesn't show.
 //
 // Image formats: PS1 MDEC still frames ("BS", versions 1 and 2), the format
 // most games use for full-screen pictures and FMV frames.
