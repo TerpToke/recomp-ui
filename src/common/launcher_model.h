@@ -217,6 +217,7 @@ typedef struct {
     int sbi_status; // RECOMP_SBI_* for the selected disc; zero for legacy hosts.
     int serial_status;          // RECOMP_SERIAL_*; zero for a host that does not say
     char expected_serials[96];  // what the build lists; "" if the host did not say
+    char refusal[192];          // with verdict 3: the host's reason; "" if it did not say
 } VerifyResult;
 
 typedef struct {
