@@ -324,65 +324,105 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
     const float h = px(frameless ? 46.0f : 64.0f);
     const float mid = o.y + h * 0.5f;
 
-    // Brand: icon, name, and the handwritten line under it (beside it in
-    // the slim strip).
-    float x = o.x;
-    if (g_shell_art.icon.id) {
-        const float side = px(frameless ? 30.0f : 44.0f);
-        dl->AddImageRounded(tid(g_shell_art.icon), ImVec2(x, mid - side * 0.5f),
-                            ImVec2(x + side, mid + side * 0.5f), ImVec2(0, 0), ImVec2(1, 1),
-                            IM_COL32_WHITE, px(frameless ? 7.0f : 10.0f));
-        x += side + px(frameless ? 10.0f : 12.0f);
-    }
+    // Everything on the strip is measured first, so a narrow window can give
+    // up the extras in order, rather than the tabs: first the handwritten
+    // line beside the brand, then the words in the status pill (its dot and
+    // the version stay, and hovering it says the rest), then some padding
+    // between the tabs. Only a window narrower than all of that cuts tabs.
     const char* brand = s->brand[0] ? s->brand : (m->game_name ? m->game_name : "");
     const float bscale = frameless ? 0.78f : 1.0f;
     const ImVec2 bsz = shell_text_size(g_shell_brand, brand, nullptr, bscale);
     const ImVec2 ksz = s->kicker[0] ? shell_text_size(g_shell_kicker_sm, s->kicker) : ImVec2(0, 0);
-    if (frameless) {
-        shell_text(dl, g_shell_brand, ImVec2(x, mid - bsz.y * 0.5f), imcol(th.accent), brand, nullptr, bscale);
-        if (s->kicker[0])
-            shell_text(dl, g_shell_kicker_sm, ImVec2(x + bsz.x + px(10.0f), mid - ksz.y * 0.5f + px(2.0f)),
-                       imcol(th.text_muted), s->kicker);
-        x += bsz.x + (s->kicker[0] ? px(10.0f) + ksz.x : 0.0f) + px(36.0f);
-    } else {
-        const float block = bsz.y + (s->kicker[0] ? ksz.y - px(4.0f) : 0.0f);
-        const float y = mid - block * 0.5f;
-        shell_text(dl, g_shell_brand, ImVec2(x, y), imcol(th.accent), brand);
-        if (s->kicker[0])
-            shell_text(dl, g_shell_kicker_sm, ImVec2(x, y + bsz.y - px(4.0f)), imcol(th.text_muted), s->kicker);
-        x += std::max(bsz.x, ksz.x) + px(40.0f);
-    }
+    const float icon_side = g_shell_art.icon.id ? px(frameless ? 30.0f : 44.0f) : 0.0f;
+    const float icon_w = g_shell_art.icon.id ? icon_side + px(frameless ? 10.0f : 12.0f) : 0.0f;
+    auto brand_width = [&](bool kicker) {
+        if (frameless) return icon_w + bsz.x + (kicker && s->kicker[0] ? px(10.0f) + ksz.x : 0.0f) + px(36.0f);
+        return icon_w + std::max(bsz.x, kicker ? ksz.x : 0.0f) + px(40.0f);
+    };
 
-    // Status pill, measured first so the tabs know where to stop.
     const int verdict = m->profile && m->profile->verify.mode == 1 ? m->verify.verdict : -1;
     const char* disc = verdict == 1 ? "Disc verified"
                      : verdict == 2 ? "Disc: check details"
                      : verdict == 3 ? "Disc not verified"
                      : verdict == 0 ? "No disc yet" : nullptr;
     const LngColor& dot = verdict == 1 ? th.good : verdict == 0 ? th.text_muted : th.warn;
-    char pill[96];
+    char pill[96], pill_short[48];
     const char* ver = recomp_launcher_get_game_version();
     if (disc && ver && ver[0]) snprintf(pill, sizeof pill, "%s  \xC2\xB7  v%s", ui_text(disc), ver);
     else if (disc) snprintf(pill, sizeof pill, "%s", ui_text(disc));
     else if (ver && ver[0]) snprintf(pill, sizeof pill, "v%s", ver);
     else pill[0] = '\0';
+    if (ver && ver[0]) snprintf(pill_short, sizeof pill_short, "v%s", ver);
+    else snprintf(pill_short, sizeof pill_short, "%s", pill);
+    const float pill_h = px(frameless ? 28.0f : 32.0f), pill_pad = px(14.0f), dot_w = disc ? px(14.0f) : 0.0f;
+    auto pill_width = [&](const char* text) {
+        return text[0] ? ImGui::CalcTextSize(text).x + pill_pad * 2.0f + dot_w : 0.0f;
+    };
+
+    ImFont* tf = g_shell_bold;
+    float tabs_text = 0.0f;
+    int tabs_n = 0;
+    for (int tab = 0; tab < SHELL_TAB__COUNT; ++tab) {
+        if (!shell_tab_offered(m, tab)) continue;
+        tabs_text += shell_text_size(tf, ui_text(shell_tab_label(tab))).x;
+        ++tabs_n;
+    }
+
     float right_edge = o.x + w;
     if (frameless) {
         launcher_platform_clear_no_drag(plat);
         launcher_platform_set_drag_band(plat, o.y + h);
         right_edge = std::min(right_edge, shell_window_buttons(plat, th, h) - px(16.0f));
     }
+    bool show_kicker = true, short_pill = false;
+    float tab_pad = px(14.0f);
+    auto tabs_fit = [&] {
+        const float pw = pill_width(short_pill ? pill_short : pill);
+        return o.x + brand_width(show_kicker) + tabs_text + tabs_n * tab_pad * 2.0f <= right_edge - pw - px(16.0f);
+    };
+    if (!tabs_fit()) show_kicker = false;
+    if (!tabs_fit()) short_pill = true;
+    if (!tabs_fit()) tab_pad = px(8.0f);
+
+    // Brand: icon, name, and the handwritten line under it (beside it in
+    // the slim strip).
+    float x = o.x;
+    if (g_shell_art.icon.id) {
+        dl->AddImageRounded(tid(g_shell_art.icon), ImVec2(x, mid - icon_side * 0.5f),
+                            ImVec2(x + icon_side, mid + icon_side * 0.5f), ImVec2(0, 0), ImVec2(1, 1),
+                            IM_COL32_WHITE, px(frameless ? 7.0f : 10.0f));
+    }
+    const float brand_x = x + icon_w;
+    if (frameless) {
+        shell_text(dl, g_shell_brand, ImVec2(brand_x, mid - bsz.y * 0.5f), imcol(th.accent), brand, nullptr, bscale);
+        if (show_kicker && s->kicker[0])
+            shell_text(dl, g_shell_kicker_sm, ImVec2(brand_x + bsz.x + px(10.0f), mid - ksz.y * 0.5f + px(2.0f)),
+                       imcol(th.text_muted), s->kicker);
+    } else {
+        const bool kick = show_kicker && s->kicker[0];
+        const float block = bsz.y + (kick ? ksz.y - px(4.0f) : 0.0f);
+        const float y = mid - block * 0.5f;
+        shell_text(dl, g_shell_brand, ImVec2(brand_x, y), imcol(th.accent), brand);
+        if (kick)
+            shell_text(dl, g_shell_kicker_sm, ImVec2(brand_x, y + bsz.y - px(4.0f)), imcol(th.text_muted), s->kicker);
+    }
+    x += brand_width(show_kicker);
+
+    // Status pill, at the right, before the tabs so they know where to stop.
+    const char* pill_text = short_pill ? pill_short : pill;
     float pill_x = right_edge;
-    if (pill[0]) {
-        const ImVec2 psz = ImGui::CalcTextSize(pill);
-        const float ph = px(frameless ? 28.0f : 32.0f), pad = px(14.0f), dot_w = disc ? px(14.0f) : 0.0f;
-        const float pw = psz.x + pad * 2.0f + dot_w;
-        pill_x = right_edge - pw;
-        const ImVec2 a(pill_x, mid - ph * 0.5f), b(right_edge, mid + ph * 0.5f);
-        dl->AddRectFilled(a, b, imcol(th.panel, 0.75f), ph * 0.5f);
-        dl->AddRect(a, b, imcol(th.border), ph * 0.5f, 0, px(1.0f));
-        if (disc) dl->AddCircleFilled(ImVec2(a.x + pad + px(3.0f), mid), px(3.5f), imcol(dot), 12);
-        dl->AddText(ImVec2(a.x + pad + dot_w, mid - psz.y * 0.5f), imcol(th.text_muted), pill);
+    if (pill_text[0]) {
+        const ImVec2 psz = ImGui::CalcTextSize(pill_text);
+        pill_x = right_edge - pill_width(pill_text);
+        const ImVec2 a(pill_x, mid - pill_h * 0.5f), b(right_edge, mid + pill_h * 0.5f);
+        dl->AddRectFilled(a, b, imcol(th.panel, 0.75f), pill_h * 0.5f);
+        dl->AddRect(a, b, imcol(th.border), pill_h * 0.5f, 0, px(1.0f));
+        if (disc) dl->AddCircleFilled(ImVec2(a.x + pill_pad + px(3.0f), mid), px(3.5f), imcol(dot), 12);
+        dl->AddText(ImVec2(a.x + pill_pad + dot_w, mid - psz.y * 0.5f), imcol(th.text_muted), pill_text);
+        if (short_pill && strcmp(pill_text, pill) != 0) {   // the words it gave up, on hover
+            if (frameless) launcher_platform_add_no_drag(plat, a.x, a.y, b.x, b.y);
+            if (ImGui::IsMouseHoveringRect(a, b)) ImGui::SetTooltip("%s", pill);
+        }
     }
 
     // Tabs. Each is a button in the nav order, so a pad or the keyboard walks
@@ -391,12 +431,11 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
     const bool locked = m->view == LNG_VIEW_LOBBY;   // a seat is left from the footer
     const float now = (float)ImGui::GetTime();
     const float pulse = ui_motion::reduced() ? 1.0f : 0.75f + 0.25f * std::sin(now * 2.2f);
-    ImFont* tf = g_shell_bold;
     for (int tab = 0; tab < SHELL_TAB__COUNT; ++tab) {
         if (!shell_tab_offered(m, tab)) continue;
         const char* label = ui_text(shell_tab_label(tab));
         const ImVec2 tsz = shell_text_size(tf, label);
-        const float pad = px(14.0f);
+        const float pad = tab_pad;
         const float tw = tsz.x + pad * 2.0f;
         if (x + tw > pill_x - px(16.0f)) break;   // narrow window: the rest are cut
         ImGui::SetCursorScreenPos(ImVec2(x, o.y));
@@ -606,11 +645,30 @@ void shell_draw_picture_card(LauncherModel* m, const LauncherTheme& th, float w)
     const char* note = cur == 0 ? "Native resolution, as the PlayStation drew it."
                      : cur == 1 ? "High resolution, corrected geometry and filtering."
                                 : "Custom: set in Settings.";
-    shell_text(dl, nullptr, ImVec2(o.x + pad, o.y + pad + px(22.0f)), imcol(th.text_muted), ui_text(note));
     // Faithful | Best, a segmented control on the right.
     const char* names[2] = {ui_text("Faithful"), ui_text("Best")};
     bool tip = false;
     const float seg_w = px(104.0f), seg_h = px(36.0f);
+    // The note keeps clear of the control: it wraps onto a second line where
+    // the card is narrow, and only then is cut short.
+    const float note_w = std::max(px(40.0f), w - pad * 2.0f - seg_w * 2.0f - px(16.0f));
+    const float note_y = o.y + pad + px(22.0f);
+    const std::string text = ui_text(note);
+    if (ImGui::CalcTextSize(text.c_str()).x <= note_w) {
+        shell_text(dl, nullptr, ImVec2(o.x + pad, note_y), imcol(th.text_muted), text.c_str());
+    } else {
+        size_t cut = 0;   // the last space that still fits on the first line
+        for (size_t at = text.find(' '); at != std::string::npos; at = text.find(' ', at + 1)) {
+            if (ImGui::CalcTextSize(text.c_str(), text.c_str() + at).x > note_w) break;
+            cut = at;
+        }
+        const std::string first = cut ? text.substr(0, cut) : shell_fit_text(text.c_str(), note_w);
+        const std::string rest = cut ? shell_fit_text(text.c_str() + cut + 1, note_w) : std::string();
+        shell_text(dl, nullptr, ImVec2(o.x + pad, note_y - px(8.0f)), imcol(th.text_muted), first.c_str());
+        if (!rest.empty())
+            shell_text(dl, nullptr, ImVec2(o.x + pad, note_y - px(8.0f) + ImGui::GetTextLineHeight()),
+                       imcol(th.text_muted), rest.c_str());
+    }
     const ImVec2 sa(o.x + w - pad - seg_w * 2.0f, o.y + (h - seg_h) * 0.5f);
     dl->AddRectFilled(sa, ImVec2(sa.x + seg_w * 2.0f, sa.y + seg_h), imcol(th.background, 0.6f), seg_h * 0.5f);
     for (int i = 0; i < 2; ++i) {

@@ -1001,7 +1001,10 @@ int main(int argc, char** argv) {
 
     LauncherPlatform plat;
     launcher_platform_request_frameless(launcher_theme_game_wants_frameless());
-    if (!launcher_platform_open(&plat, title, 1100, 880)) {
+    int open_w = 1100, open_h = 880, min_w = 0, min_h = 0, fill = 0;
+    launcher_theme_game_window_policy(&open_w, &open_h, &min_w, &min_h, &fill);
+    launcher_platform_request_window_policy(min_w, min_h, fill);
+    if (!launcher_platform_open(&plat, title, open_w, open_h)) {
         fprintf(stderr, "[proto] platform init failed; a real host would boot as if skipped.\n");
         return 2;
     }

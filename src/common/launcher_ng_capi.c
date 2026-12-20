@@ -203,15 +203,28 @@ static int run_launcher(SDL_Window* borrowed_window,
 
     launcher_boot_timing_mark("rui:run_window:enter");
 
+    /* The title's theme first: it decides whether the launcher's own window
+     * is created without the system frame ([shell] frame = borderless), and
+     * the size it opens at ([shell] window, window_min, window_fill). */
+    load_game_theme_from(assets_dir);
     char window_size_path[1024] = {0};
     int window_width = 1100, window_height = 880;
+    int window_min_w = 0, window_min_h = 0, window_fill = 0;
+    launcher_theme_game_window_policy(&window_width, &window_height,
+                                      &window_min_w, &window_min_h, &window_fill);
     if (!borrowed_window && game && launcher_window_size_path(game->config_path, window_size_path,
-                                          sizeof(window_size_path)))
-        launcher_window_size_load(window_size_path, &window_width, &window_height);
-    /* The title's theme first: it decides whether the launcher's own window
-     * is created without the system frame ([shell] frame = borderless). */
-    load_game_theme_from(assets_dir);
+                                          sizeof(window_size_path))) {
+        int saved_w = 0, saved_h = 0;
+        launcher_window_size_load(window_size_path, &saved_w, &saved_h);
+        if (saved_w && saved_h) {   /* the player's own size wins over the opening one */
+            window_width = saved_w;
+            window_height = saved_h;
+            window_fill = 0;
+        }
+    }
     launcher_platform_request_frameless(!borrowed_window && launcher_theme_game_wants_frameless());
+    if (!borrowed_window)
+        launcher_platform_request_window_policy(window_min_w, window_min_h, window_fill);
     LauncherPlatform plat = {0};
     const bool opened = borrowed_window
         ? launcher_platform_open_on_window(&plat, borrowed_window)
