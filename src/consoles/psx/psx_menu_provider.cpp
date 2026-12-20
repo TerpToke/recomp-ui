@@ -254,7 +254,10 @@ int cb_action(void *, const RecompRuntimeUiItem *item) {
     if (!g_host) return 0;
     if (const RecompRuntimeUiItem *t = title_item(item)) {
         g_restart_armed = false;
-        return g_title.run_action ? g_title.run_action(g_title.context, t) : 0;
+        const int ran = g_title.run_action ? g_title.run_action(g_title.context, t) : 0;
+        if (ran != RECOMP_UI_PSX_TITLE_ACTION_CLOSE) return ran;
+        close_menu();
+        return 0;
     }
 #if defined(PSX_MENU_HOST_HAS_LOOK_ROWS)
     if (is(item, "system.restart_game")) {
