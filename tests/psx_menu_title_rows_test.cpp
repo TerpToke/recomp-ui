@@ -148,10 +148,12 @@ static const RecompRuntimeUiItem kRows[] = {
     {RECOMP_RUNTIME_UI_KEY_PAUSE_IN_MENU, "Smashing", "Hijack", "x", RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, nullptr, 0, nullptr},
     // Same key twice: only the first is kept.
     {"title.discord", "Smashing", "Discord again", "y", RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, nullptr, 0, nullptr},
+    // An action that acts in the game: closes the menu (RECOMP_UI_PSX_TITLE_ACTION_CLOSE).
+    {"title.go", "Smashing", "Go there", "g", RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr},
 };
-static int g_discord = 1, g_perf = 0, g_hello = 0, g_ctx_ok = 1, g_wrong_item = 0;
+static int g_discord = 1, g_perf = 0, g_hello = 0, g_went = 0, g_ctx_ok = 1, g_wrong_item = 0;
 static int g_ctx_tag;
-static bool mine(const RecompRuntimeUiItem *it) { return it >= kRows && it < kRows + 6; }
+static bool mine(const RecompRuntimeUiItem *it) { return it >= kRows && it < kRows + 7; }
 static int t_get(void *c, const RecompRuntimeUiItem *it, int *o) {
     if (c != &g_ctx_tag) g_ctx_ok = 0;
     if (!mine(it)) ++g_wrong_item;
@@ -165,13 +167,17 @@ static int t_set(void *c, const RecompRuntimeUiItem *it, int v) {
     if (it == &kRows[1]) { g_perf = v; return 1; }
     return 0;
 }
-static int t_run(void *, const RecompRuntimeUiItem *it) { if (it == &kRows[2]) ++g_hello; return 1; }
+static int t_run(void *, const RecompRuntimeUiItem *it) {
+    if (it == &kRows[6]) { ++g_went; return RECOMP_UI_PSX_TITLE_ACTION_CLOSE; }
+    if (it == &kRows[2]) ++g_hello;
+    return 1;
+}
 static int t_enabled(void *, const RecompRuntimeUiItem *it) { return it != &kRows[3]; }
 
 int main() {
     const PsxMenuProvider *p = recomp_ui_psx_menu_provider();
     RecompUiPsxTitleRows rows{};
-    rows.items = kRows; rows.count = 6; rows.context = &g_ctx_tag;
+    rows.items = kRows; rows.count = 7; rows.context = &g_ctx_tag;
     rows.get_value = t_get; rows.set_value = t_set; rows.run_action = t_run; rows.is_enabled = t_enabled;
     recomp_ui_psx_menu_set_title_rows(&rows);
 
@@ -221,6 +227,14 @@ int main() {
     }
     CHECK(g_ctx_ok && g_wrong_item == 0);
     (void)v;
+
+    // A closing action runs once and returns to the game.
+    CHECK(go("Smashing", "title.go"));
+    in(A);
+    CHECK(g_went == 1);
+    CHECK(!p->is_open(p->ctx));
+    in(T);
+    CHECK(p->is_open(p->ctx));
 
     // Clearing the rows: the next attach has no Smashing section.
     in(T);

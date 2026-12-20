@@ -47,7 +47,9 @@ void recomp_ui_psx_menu_input(int recomp_runtime_ui_input);
  * called with the title's own item (a pointer into `items`), from the main
  * thread or the GL thread, so they must be thread-safe (atomics are enough).
  * set_value returns non-zero when it accepted the value; run_action returns
- * non-zero for the generic "Done" status. is_enabled may be NULL (always on).
+ * non-zero for the generic "Done" status, or RECOMP_UI_PSX_TITLE_ACTION_CLOSE
+ * to close the menu and return to the game (an action that acts in the game,
+ * such as a level select). is_enabled may be NULL (always on).
  *
  * Register before the game window opens -- the provider reads the table when
  * it attaches -- for example from a static initializer in the title's code.
@@ -57,7 +59,8 @@ void recomp_ui_psx_menu_input(int recomp_runtime_ui_input);
  * rows past RECOMP_UI_PSX_MENU_MAX_TITLE_ROWS are left out. The section may
  * be the title's own or an existing one. */
 #define RECOMP_UI_PSX_MENU_HAS_TITLE_ROWS 1
-#define RECOMP_UI_PSX_MENU_MAX_TITLE_ROWS 16
+#define RECOMP_UI_PSX_MENU_MAX_TITLE_ROWS 96
+#define RECOMP_UI_PSX_TITLE_ACTION_CLOSE 2
 typedef struct RecompUiPsxTitleRows {
     const struct RecompRuntimeUiItem *items;
     size_t count;
