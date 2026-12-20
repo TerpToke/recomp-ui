@@ -295,6 +295,9 @@ static int shell_entry(const char* line, const char* end, LauncherShell* out) {
         {"headline", out->headline, sizeof out->headline, 0},
         {"best_resolution", out->best_resolution, sizeof out->best_resolution, 0},
         {"frame", out->frame, sizeof out->frame, 0},
+        {"window", out->window, sizeof out->window, 0},
+        {"window_min", out->window_min, sizeof out->window_min, 0},
+        {"window_fill", out->window_fill, sizeof out->window_fill, 0},
     };
     for (size_t i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
         if (klen != strlen(keys[i].key) || strncmp(kb, keys[i].key, klen) != 0) continue;
@@ -328,6 +331,30 @@ const LauncherShell* launcher_theme_game_shell(void) { return &g_game_shell; }
 
 int launcher_theme_game_wants_frameless(void) {
     return g_game_shell.style[0] && strcmp(g_game_shell.frame, "borderless") == 0;
+}
+
+static int shell_size(const char* text, int* w, int* h) {
+    int a = 0, b = 0;
+    char tail = 0;
+    if (!text[0] || sscanf(text, "%dx%d%c", &a, &b, &tail) != 2) return 0;
+    if (a < 320 || b < 240 || a > 16384 || b > 16384) return 0;
+    *w = a;
+    *h = b;
+    return 1;
+}
+
+int launcher_theme_game_window_policy(int* w, int* h, int* min_w, int* min_h, int* fill_percent) {
+    int any = 0, f = 0;
+    char tail = 0;
+    if (!g_game_shell.style[0]) return 0;
+    if (w && h) any |= shell_size(g_game_shell.window, w, h);
+    if (min_w && min_h) any |= shell_size(g_game_shell.window_min, min_w, min_h);
+    if (fill_percent && g_game_shell.window_fill[0] &&
+        sscanf(g_game_shell.window_fill, "%d%c", &f, &tail) == 1 && f >= 0 && f <= 100) {
+        *fill_percent = f;
+        any = 1;
+    }
+    return any;
 }
 
 // ---- [update]

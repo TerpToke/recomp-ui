@@ -123,10 +123,19 @@ static int test_shell_frame(void) {
     return expect(strcmp(s.frame, "borderless") == 0, "[shell] frame");
 }
 
+static int test_shell_window(void) {
+    LauncherShell s;
+    launcher_shell_parse("[shell]\nstyle = expedition\nwindow = 1440x900\n"
+                         "window_min = 1100x700 ; floor\nwindow_fill = 75\n", &s);
+    return expect(strcmp(s.window, "1440x900") == 0 && strcmp(s.window_min, "1100x700") == 0 &&
+                  strcmp(s.window_fill, "75") == 0, "[shell] window, window_min, window_fill");
+}
+
 int main(void) {
     int ok = 1;
     ok &= test_update_section();
     ok &= test_shell_frame();
+    ok &= test_shell_window();
     ok &= test_accent_hex_applies();
     ok &= test_alpha_suffix_applies();
     ok &= test_unset_token_keeps_scheme();

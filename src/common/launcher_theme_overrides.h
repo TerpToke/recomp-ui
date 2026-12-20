@@ -95,12 +95,21 @@ const LauncherSound* launcher_theme_game_sound(void);
 //                                            ; others listed also count as Best
 //   frame        = borderless                ; no system title bar: the header drags
 //                                            ; the window and carries its buttons
+//   window       = 1440x900                  ; logical size the launcher first opens
+//                                            ; at (default 1100x880); a size the
+//                                            ; player left it at wins from then on
+//   window_min   = 1180x720                  ; smallest it can be resized to, for a
+//                                            ; layout that needs the room
+//   window_fill  = 72                        ; first open on a roomy display: grow,
+//                                            ; keeping the shape, to this percent of
+//                                            ; the work area (default: don't grow)
 typedef struct {
     char style[16];
     char scene[96], logo[96], icon[96], display_font[96], kicker_font[96];
     char brand[48], kicker[96], headline[128];
     char best_resolution[64];
     char frame[16];
+    char window[24], window_min[24], window_fill[8];
 } LauncherShell;
 
 int launcher_shell_parse(const char* text, LauncherShell* out);
@@ -108,6 +117,10 @@ const LauncherShell* launcher_theme_game_shell(void);
 /* [shell] style set and frame = borderless: the launcher draws its own title
  * strip, so its window is created without the system frame. */
 int launcher_theme_game_wants_frameless(void);
+/* [shell] window, window_min and window_fill, each left unchanged when absent
+ * or malformed (sizes are WxH in logical units, fill a percent). Returns
+ * nonzero when the title set any of them. */
+int launcher_theme_game_window_policy(int* w, int* h, int* min_w, int* min_h, int* fill_percent);
 
 // [update]: where the launcher's opt-in "Check for updates" looks (see
 // launcher_update.h). Off unless both keys are set; the player still turns the
