@@ -38,6 +38,7 @@ void launcher_platform_set_icon(LauncherPlatform* p, const char* icon) { (void)p
 void launcher_platform_set_quit_sdl(bool value) { (void)value; }
 void launcher_platform_set_hidden_window(bool value) { (void)value; }
 void launcher_platform_request_frameless(bool value) { (void)value; }
+void launcher_platform_request_window_policy(int min_w, int min_h, int fill) { (void)min_w; (void)min_h; (void)fill; }
 void launcher_backend_set_assets_directory(const char* directory) { (void)directory; }
 void launcher_boot_timing_mark(const char* phase) { (void)phase; }
 int launcher_file_picker_selftest(void) { return 0; }

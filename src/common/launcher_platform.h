@@ -56,6 +56,12 @@ typedef struct LauncherPlatform {
     bool  scale_changed;   // set for one frame after a DPI/monitor change
     bool  size_changed;    // set for one frame after a resize
     bool  should_quit;     // window close requested
+
+    // Smallest size the window may be dragged to, in logical units (0 = no
+    // floor beyond the system's). Set from launcher_platform_request_window_policy;
+    // kept in window coordinates for the scale it was last applied at.
+    int   min_logical_w, min_logical_h;
+    float min_applied_scale;
 } LauncherPlatform;
 
 // Create the window (RESIZABLE + HIGH_PIXEL_DENSITY) and a GL 3.3 core context.
@@ -115,6 +121,16 @@ bool launcher_platform_set_frameless(LauncherPlatform* p, bool on);
 // The request is used up by that one window.
 void launcher_platform_request_frameless(bool on);
 bool launcher_platform_frameless(const LauncherPlatform* p);
+// Size policy for the NEXT launcher_platform_open window; used up by it, like
+// the frameless request. All zero (the default) changes nothing.
+//   min_w, min_h   the smallest logical size the window can be resized to,
+//                  for a layout that cannot hold together below it. Never
+//                  more than the work area, and kept across monitor changes.
+//   fill_percent   open bigger than the size asked for on a roomy display:
+//                  grow it, keeping its shape, until it fills this share of
+//                  the work area. Pass 0 to restore a size the player chose.
+// The size asked for is still the starting point and is raised to the minimum.
+void launcher_platform_request_window_policy(int min_w, int min_h, int fill_percent);
 // Logical units from the window's top: the band that drags the window.
 void launcher_platform_set_drag_band(LauncherPlatform* p, float height);
 // Rectangles (logical units) inside the band that are buttons, not the bar.

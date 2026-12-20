@@ -83,6 +83,19 @@ static bool window_usable_bounds(SDL_Window* window, SDL_Rect* out) {
     return out->w > 0 && out->h > 0;
 }
 
+#include "launcher_window_policy.h"
+
+// The work area and the frame the window's own decorations take from it, for
+// the size policy (launcher_window_policy.h).
+static bool policy_bounds(LauncherPlatform* p, SDL_Rect* usable, int* frame_w, int* frame_h) {
+    int t = 0, l = 0, b = 0, r = 0;
+    if (!window_usable_bounds(p->window, usable)) return false;
+    SDL_GetWindowBordersSize(p->window, &t, &l, &b, &r);
+    *frame_w = l + r;
+    *frame_h = t + b;
+    return true;
+}
+
 // Centre the whole FRAME in the work area, never letting the caption cross the
 // top edge. Called before a maximize too, so Restore lands somewhere sane.
 static void place_window(SDL_Window* window, const SDL_Rect* usable, int w, int h,
@@ -257,6 +270,21 @@ bool launcher_platform_open(LauncherPlatform* p, const char* title,
 
     launcher_platform_refresh_metrics(p);
 
+    // The title's size policy (launcher_platform_request_window_policy): a
+    // bigger opening size on a roomy display, and a floor under resizing.
+    p->min_logical_w = s_policy_min_w;
+    p->min_logical_h = s_policy_min_h;
+    {
+        const int fill = s_policy_fill;
+        SDL_Rect usable = {0};
+        int frame_w = 0, frame_h = 0;
+        const bool have = policy_bounds(p, &usable, &frame_w, &frame_h);
+        s_policy_min_w = s_policy_min_h = s_policy_fill = 0;
+        lng_policy_opening_size(&logical_w, &logical_h, fill, p->min_logical_w, p->min_logical_h,
+                                have ? &usable : NULL, frame_w, frame_h, p->input_scale);
+        lng_policy_apply_min(p, have ? &usable : NULL, frame_w, frame_h);
+    }
+
     // The window was created `logical_w` PIXELS wide. Where the point/pixel
     // split is synthesized (Windows, X11) that is only logical_w/scale logical
     // units — a 1100-unit layout arriving in 733 of them drops straight to the
@@ -325,6 +353,15 @@ void launcher_platform_refresh_metrics(LauncherPlatform* p) {
     }
     if (p->logical_w > 0)
         p->input_scale = (float)win_w / (float)p->logical_w;
+    // A move to a monitor with another scale: the floor is in window
+    // coordinates, so it is set again for the new one.
+    if ((p->min_logical_w > 0 || p->min_logical_h > 0) &&
+        (p->input_scale > p->min_applied_scale + 0.01f || p->input_scale < p->min_applied_scale - 0.01f)) {
+        SDL_Rect usable = {0};
+        int frame_w = 0, frame_h = 0;
+        const bool have = policy_bounds(p, &usable, &frame_w, &frame_h);
+        lng_policy_apply_min(p, have ? &usable : NULL, frame_w, frame_h);
+    }
 }
 
 void launcher_platform_present(LauncherPlatform* p) {
