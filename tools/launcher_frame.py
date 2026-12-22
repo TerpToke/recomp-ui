@@ -35,14 +35,17 @@ def key_out(rgb: np.ndarray) -> np.ndarray:
     share[share > 0.93] = 1.0
     alpha = 1.0 - share
     colour = np.clip((rgb - share[..., None] * back) / np.maximum(alpha, 1e-3)[..., None], 0.0, 1.0)
-    # The art's own outline is often tinted by the backdrop: along the edges,
-    # nothing may lean towards it.
+    # The art's own outline is often tinted by the backdrop. The third channel
+    # isn't, so along the edges it keeps the shading and the hue comes from
+    # just inside.
     edge = share > 0.5
-    for _ in range(max(3, min(h, w) // 300)):
+    reach = max(3, min(h, w) // 300)
+    for _ in range(reach):
         edge = edge | np.roll(edge, 1, 0) | np.roll(edge, -1, 0) | np.roll(edge, 1, 1) | np.roll(edge, -1, 1)
-    lean = np.maximum(colour[..., high].min(axis=2) - colour[..., low] * 0.9, 0.0) * edge
-    for c in high:
-        colour[..., c] -= lean
+    inside = spread_colour(np.dstack([colour, ~edge]), reach * 3)[..., :3]
+    hue = inside / np.maximum(inside[..., low], 0.02)[..., None]
+    fixed = np.minimum(colour, hue * colour[..., low, None])
+    colour = np.where(edge[..., None], fixed, colour)
     return np.dstack([colour, alpha])
 
 

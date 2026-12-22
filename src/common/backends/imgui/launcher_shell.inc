@@ -2814,7 +2814,7 @@ void shell_draw_finds_page(LauncherModel* m, const LauncherTheme& th) {
     }
 
     const float gap = px(24.0f), list_w = std::min(px(360.0f), w * 0.34f);
-    const float pad = px(shell_find_framed() ? 16.0f : 22.0f);   // a frame sets it off enough
+    const float pad = px(22.0f);
     const float h = f.list == SHELL_FINDS_MODELS   ? shell_draw_find_models(th, o, w, list_w, gap, pad)
                     : f.list == SHELL_FINDS_PICTURES ? shell_draw_find_pictures(th, o, w, list_w, gap, pad)
                     : f.list == SHELL_FINDS_SOUNDS ? shell_draw_find_sounds(th, o, w, list_w, gap, pad)
