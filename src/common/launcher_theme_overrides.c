@@ -657,24 +657,39 @@ int launcher_map_parse(const char* text, LauncherMap* out) {
 const LauncherMap* launcher_theme_game_map(void) { return &g_game_map; }
 
 // ---- [finds]
-// "name, file, offset, size, first-last[, about]"; `about` may hold commas.
-static int find_model(const char* b, const char* e, LauncherFind* f) {
-    memset(f, 0, sizeof *f);
-    const char *fb[5], *fe[5];
+// Splits "a, b, c[, the rest]" into `n` fields and the rest, which may hold
+// commas; NULL there when nothing follows. 0 if there are fewer fields.
+static int find_fields(const char* b, const char* e, int n, const char** fb, const char** fe, const char** rest) {
     const char* p = b;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < n; ++i) {
         const char* c = p ? memchr(p, ',', (size_t)(e - p)) : NULL;
-        if (!p || (!c && i < 4)) return 0;
+        if (!p || (!c && i < n - 1)) return 0;
         fb[i] = p;
         fe[i] = c ? c : e;
         p = c ? c + 1 : NULL;
     }
+    *rest = p;
+    return 1;
+}
+
+// "name, file, offset, size, first-last[, about]"
+static int find_model(const char* b, const char* e, LauncherFind* f) {
+    memset(f, 0, sizeof *f);
+    const char *fb[5], *fe[5], *p;
+    if (!find_fields(b, e, 5, fb, fe, &p)) return 0;
     copy_field(f->name, sizeof f->name, fb[0], fe[0]);
     copy_field(f->file, sizeof f->file, fb[1], fe[1]);
     if (p) copy_field(f->about, sizeof f->about, p, e);
     unsigned long offset = 0, size = 0, first = 0, last = 0;
     if (!f->name[0] || !f->file[0] || !parse_uint(fb[2], fe[2], 0xFFFFFFFFul, &offset) ||
         !parse_uint(fb[3], fe[3], 16ul * 1024 * 1024, &size) || size == 0) return 0;
+    trim(&fb[4], &fe[4]);
+    static const char stay[] = " in place";
+    const size_t stay_len = sizeof stay - 1;
+    if ((size_t)(fe[4] - fb[4]) > stay_len && memcmp(fe[4] - stay_len, stay, stay_len) == 0) {
+        fe[4] -= stay_len;
+        f->in_place = 1;
+    }
     const char* dash = memchr(fb[4], '-', (size_t)(fe[4] - fb[4]));
     if (!parse_uint(fb[4], dash ? dash : fe[4], 1023, &first)) return 0;
     last = first;
@@ -683,6 +698,85 @@ static int find_model(const char* b, const char* e, LauncherFind* f) {
     f->size = (unsigned)size;
     f->first = (int)first;
     f->last = (int)last;
+    return 1;
+}
+
+// "name, file, channel[, about]"
+static int find_sound(const char* b, const char* e, LauncherFindSound* s) {
+    memset(s, 0, sizeof *s);
+    const char *fb[3], *fe[3], *p;
+    unsigned long channel = 0;
+    if (!find_fields(b, e, 3, fb, fe, &p)) return 0;
+    copy_field(s->name, sizeof s->name, fb[0], fe[0]);
+    copy_field(s->file, sizeof s->file, fb[1], fe[1]);
+    if (p) copy_field(s->about, sizeof s->about, p, e);
+    if (!s->name[0] || !s->file[0] || !parse_uint(fb[2], fe[2], 255, &channel)) return 0;
+    s->channel = (int)channel;
+    return 1;
+}
+
+// "name, file, tune, header, sounds[, about]", or without the tune for a kit.
+static int find_bank(const char* b, const char* e, int kind, LauncherFindSound* s) {
+    memset(s, 0, sizeof *s);
+    s->kind = kind;
+    const char *fb[5], *fe[5], *p;
+    const int n = kind == LAUNCHER_FIND_TUNE ? 5 : 4;
+    unsigned long seq = 0, vh = 0, vb = 0;
+    if (!find_fields(b, e, n, fb, fe, &p)) return 0;
+    copy_field(s->name, sizeof s->name, fb[0], fe[0]);
+    copy_field(s->file, sizeof s->file, fb[1], fe[1]);
+    if (p) copy_field(s->about, sizeof s->about, p, e);
+    if (!s->name[0] || !s->file[0] || (n == 5 && !parse_uint(fb[2], fe[2], 0xFFFFFFFFul, &seq)) ||
+        !parse_uint(fb[n - 2], fe[n - 2], 0xFFFFFFFFul, &vh) || !parse_uint(fb[n - 1], fe[n - 1], 0xFFFFFFFFul, &vb)) return 0;
+    s->seq = (unsigned)seq;
+    s->vh = (unsigned)vh;
+    s->vb = (unsigned)vb;
+    return 1;
+}
+
+// "name, file, offset, size, WxH[, about]"
+static int find_picture(const char* b, const char* e, LauncherFindPicture* f) {
+    memset(f, 0, sizeof *f);
+    const char *fb[5], *fe[5], *p;
+    unsigned long offset = 0, size = 0, w = 0, h = 0;
+    if (!find_fields(b, e, 5, fb, fe, &p)) return 0;
+    copy_field(f->name, sizeof f->name, fb[0], fe[0]);
+    copy_field(f->file, sizeof f->file, fb[1], fe[1]);
+    if (p) copy_field(f->about, sizeof f->about, p, e);
+    const char* x = memchr(fb[4], 'x', (size_t)(fe[4] - fb[4]));
+    if (!f->name[0] || !f->file[0] || !x || !parse_uint(fb[2], fe[2], 0xFFFFFFFFul, &offset) ||
+        !parse_uint(fb[3], fe[3], 4ul * 1024 * 1024, &size) || !parse_uint(fb[4], x, 1024, &w) ||
+        !parse_uint(x + 1, fe[4], 1024, &h) || !size || !w || !h || w % 16 || h % 16) return 0;
+    f->offset = (unsigned)offset;
+    f->size = (unsigned)size;
+    f->w = (int)w;
+    f->h = (int)h;
+    return 1;
+}
+
+// "title, text"; the text may hold commas.
+static int find_note(const char* b, const char* e, LauncherFindNote* n) {
+    memset(n, 0, sizeof *n);
+    const char* c = memchr(b, ',', (size_t)(e - b));
+    if (!c) return 0;
+    copy_field(n->title, sizeof n->title, b, c);
+    copy_field(n->text, sizeof n->text, c + 1, e);
+    return n->title[0] && n->text[0];
+}
+
+// "picture, corner, side, shown"
+static int find_frame(const char* b, const char* e, LauncherFinds* out) {
+    const char *fb[4], *fe[4], *p;
+    unsigned long corner = 0, side = 0, shown = 0;
+    char file[sizeof out->frame];
+    if (!find_fields(b, e, 4, fb, fe, &p) || p) return 0;
+    copy_field(file, sizeof file, fb[0], fe[0]);
+    if (!file[0] || !parse_uint(fb[1], fe[1], 4096, &corner) || !parse_uint(fb[2], fe[2], corner, &side) ||
+        !parse_uint(fb[3], fe[3], 64, &shown) || !side || !shown) return 0;
+    memcpy(out->frame, file, sizeof file);
+    out->frame_corner = (int)corner;
+    out->frame_side = (int)side;
+    out->frame_shown = (int)shown;
     return 1;
 }
 
@@ -698,6 +792,9 @@ static int finds_entry(const char* line, const char* end, LauncherFinds* out) {
         {"title", out->title, sizeof out->title},
         {"kicker", out->kicker, sizeof out->kicker},
         {"about", out->about, sizeof out->about},
+        {"pictures_about", out->pictures_about, sizeof out->pictures_about},
+        {"sounds_about", out->sounds_about, sizeof out->sounds_about},
+        {"notes_about", out->notes_about, sizeof out->notes_about},
     };
     for (size_t i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
         if (klen != strlen(keys[i].key) || strncmp(kb, keys[i].key, klen) != 0) continue;
@@ -705,9 +802,30 @@ static int finds_entry(const char* line, const char* end, LauncherFinds* out) {
         copy_field(keys[i].dst, keys[i].cap, vb, ve);
         return 1;
     }
-    if (klen == 5 && strncmp(kb, "model", 5) == 0 && out->count < LAUNCHER_FINDS &&
+    if (klen == 5 && strncmp(kb, "sound", 5) == 0 && out->sounds < LAUNCHER_FIND_SOUNDS && find_sound(vb, ve, &out->sound[out->sounds])) {
+        ++out->sounds;
+        return 1;
+    }
+    if (klen == 5 && strncmp(kb, "frame", 5) == 0 && find_frame(vb, ve, out)) return 1;
+    const int kind = klen == 4 && strncmp(kb, "tune", 4) == 0 ? LAUNCHER_FIND_TUNE
+                     : klen == 3 && strncmp(kb, "kit", 3) == 0 ? LAUNCHER_FIND_KIT : 0;
+    if (kind && out->sounds < LAUNCHER_FIND_SOUNDS && find_bank(vb, ve, kind, &out->sound[out->sounds])) {
+        ++out->sounds;
+        return 1;
+    }
+    if (klen == 7 && strncmp(kb, "picture", 7) == 0 && out->pictures < LAUNCHER_FIND_PICTURES &&
+        find_picture(vb, ve, &out->picture[out->pictures])) {
+        ++out->pictures;
+        return 1;
+    }
+    if (klen == 4 && strncmp(kb, "note", 4) == 0 && out->notes < LAUNCHER_FIND_NOTES && find_note(vb, ve, &out->note[out->notes])) {
+        ++out->notes;
+        return 1;
+    }
+    const int small = klen == 4 && strncmp(kb, "more", 4) == 0;
+    if ((small || (klen == 5 && strncmp(kb, "model", 5) == 0)) && out->count < LAUNCHER_FINDS &&
         find_model(vb, ve, &out->model[out->count])) {
-        ++out->count;
+        out->model[out->count++].small = small;
         return 1;
     }
     fprintf(stderr, OVERRIDE_WARN_PREFIX "skipped \"%.*s\"\n", (int)(end - line), line);

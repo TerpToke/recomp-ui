@@ -1,0 +1,95 @@
+/* psx_xa.c on a disc made here: a volume, one .XA file with two sounds taking
+ * turns, and nothing from any game. */
+#include "psx_xa.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { RAW = 2352, XA_AT = 20, XA_SECTORS = 32, SECTORS = XA_AT + XA_SECTORS };
+
+static int failed;
+static void expect(int ok, const char* what) {
+    if (!ok) { fprintf(stderr, "FAIL psx_xa: %s\n", what); failed = 1; }
+}
+static void w32(uint8_t* p, uint32_t v) { for (int i = 0; i < 4; ++i) p[i] = (uint8_t)(v >> (8 * i)); }
+
+static void build(uint8_t* disc) {
+    memset(disc, 0, SECTORS * RAW);
+    for (int i = 0; i < SECTORS; ++i) {
+        uint8_t* s = disc + i * RAW;
+        memset(s + 1, 0xFF, 10);
+        s[15] = 2;
+        s[18] = 0x08;
+    }
+    uint8_t* pvd = disc + 16 * RAW + 24;
+    pvd[0] = 1;
+    memcpy(pvd + 1, "CD001", 5);
+    w32(pvd + 156 + 2, 18);
+    w32(pvd + 156 + 10, 2048);
+    uint8_t* rec = disc + 18 * RAW + 24;
+    rec[0] = 42;
+    w32(rec + 2, XA_AT);
+    w32(rec + 10, XA_SECTORS * 2048);
+    rec[32] = 6;
+    memcpy(rec + 33, "A.XA;1", 6);
+    for (int i = 8; i < XA_SECTORS; ++i) {   /* channel 5: a sector of sound, silence, a pop, silence */
+        uint8_t* s = disc + (XA_AT + i) * RAW;
+        s[16] = 1;
+        s[17] = 5;
+        s[18] = (uint8_t)(0x64 | (i == XA_SECTORS - 1 ? 0x80 : 0));
+        s[19] = 0x04;
+        if (i == 8) memset(s + 24 + 16, 0x11, 112), memset(s + 24 + 17 * 128 + 16, 0x11, 112);
+        if (i == 30) memset(s + 24 + 16, 0x77, 112);
+    }
+    for (int i = 0; i < 8; ++i) {   /* channels 0 and 1 in turn */
+        uint8_t* s = disc + (XA_AT + i) * RAW;
+        s[16] = 1;
+        s[17] = (uint8_t)(i & 1);
+        s[18] = (uint8_t)(0x64 | (i == 4 || i == 7 ? 0x80 : 0));   /* 0 ends after 3 sectors, 1 after 4 */
+        s[19] = (uint8_t)(i & 1 ? 0x01 : 0x04);                    /* mono 18900; stereo 37800 */
+        for (int g = 0; g < 18; ++g) {
+            uint8_t* group = s + 24 + g * 128;
+            memset(group + 16, i & 1 ? 0x21 : 0x11, 112);          /* stereo: left 1, right 2 */
+        }
+    }
+}
+
+int main(void) {
+    static uint8_t disc[SECTORS * RAW];
+    static const char path[] = "psx_xa_test.bin";
+    build(disc);
+    FILE* f = fopen(path, "wb");
+    if (!f || fwrite(disc, 1, sizeof disc, f) != sizeof disc) return 1;
+    fclose(f);
+    PsxDisc* d = psx_disc_open(path);
+    expect(d != NULL, "opens");
+    PsxXaSound s;
+    expect(psx_xa_read(d, "A.XA", 0, &s) && s.channels == 1 && s.rate == 18900 && s.frames == 3 * 18 * 8 * 28, "a mono sound, to its end mark");
+    expect(s.samples && s.samples[0] == 4096 && s.samples[s.frames - 1] == 4096, "its samples");
+    psx_xa_free(&s);
+    expect(psx_xa_read(d, "A.XA", 1, &s) && s.channels == 2 && s.rate == 37800 && s.frames == 4 * 18 * 4 * 28, "a stereo sound");
+    expect(s.samples && s.samples[0] == 4096 && s.samples[1] == 8192, "left, then right");
+    psx_xa_free(&s);
+    expect(psx_xa_read(d, "A.XA", 5, &s) && s.frames == 18 * 8 * 28 + 18900 / 4, "no silence or pop after the sound");
+    psx_xa_free(&s);
+    expect(!psx_xa_read(d, "A.XA", 2, &s) && !s.samples, "a channel with nothing on it");
+    expect(!psx_xa_read(d, "B.XA", 0, &s), "no such file");
+    expect(!psx_xa_read(d, "A.XA", 99, &s), "no such channel");
+    psx_disc_close(d);
+    remove(path);
+
+    /* Any bytes decode to something, within bounds. */
+    static uint8_t junk[2304];
+    int16_t* out = (int16_t*)malloc(PSX_XA_SECTOR_SAMPLES * sizeof(int16_t));
+    if (!out) return 1;
+    srand(3);
+    for (int n = 0; n < 400; ++n) {
+        int history[2][2] = {{0, 0}, {0, 0}};
+        for (size_t i = 0; i < sizeof junk; ++i) junk[i] = (uint8_t)rand();
+        const int count = psx_xa_decode(junk, (unsigned)rand() & 255, history, out);
+        expect(count > 0 && count <= PSX_XA_SECTOR_SAMPLES, "a full sector");
+    }
+    free(out);
+    return failed;
+}

@@ -212,8 +212,8 @@ typedef struct {
 int launcher_map_parse(const char* text, LauncherMap* out);
 const LauncherMap* launcher_theme_game_map(void);
 
-// [finds]: an extra shell tab showing 3D models that sit unused on the game's
-// disc (PS1: consoles/psx/psx_actor.h), read from the player's own disc when
+// [finds]: an extra shell tab showing what sits unused on the game's
+// disc (PS1: consoles/psx/psx_model.h), read from the player's own disc when
 // the tab is opened and never stored. No model lines, no tab.
 //
 //   [finds]
@@ -222,17 +222,68 @@ const LauncherMap* launcher_theme_game_map(void);
 //   about  = Made for the game, then left out.   ; a line or two beside the list
 //   model  = Nigel, GAME.BAF, 0x507800, 0xF258, 2-21, What it is, in a line.
 //            ; name, file, offset, size, the poses to play (first-last, from 0;
-//            ; one number holds still), then anything to say about it
+//            ; one number holds still), then anything to say about it.
+//            ; "4-21 in place" keeps a run that covers ground on the spot
+//   more   = Throne, ...                     ; the same, as a small tile under
+//            ; the models: they get the big cards and come first
+//   sound  = Clip 1, XA/XA1.XA, 12, What it is, in a line.
+//            ; name, file, channel, then anything to say about it (PS1:
+//            ; consoles/psx/psx_xa.h)
+//   tune   = Title Tune, GAME.BAF, 0x100, 0x2000, 0x1000, What it is.
+//            ; a .SEQ and the bank it is played on: name, file, where the
+//            ; tune, the bank's header and its sounds start (consoles/psx/
+//            ; psx_vab.h). Listed with the sounds.
+//   kit    = Bongo Sounds, GAME.BAF, 0x2000, 0x1000, What it is.
+//            ; a bank on its own: header, sounds. One entry, a pad each.
+//   picture = Old Map, GAME.BAF, 0x3000, 27680, 512x240, What it is.
+//            ; name, file, offset, size, pixels (an MDEC still), shown 4:3
+//   note   = A secret reset, Hold Select, then Start.
+//            ; a find there is nothing to show of: title, then the words
+//   frame  = img/frame.png, 160, 64, 20
+//            ; a picture frame around what is on show, instead of the plain
+//            ; border: a square-on frame with a clear middle and outside, how
+//            ; far its corners reach, how wide its sides are (both in the
+//            ; picture's pixels), and how wide to show the sides
+//            ; (slimmer around a small stage). Corners keep
+//            ; their shape; the sides repeat to fit. tools/launcher_frame.py
+//            ; makes the picture and this line from frame art.
+//   pictures_about, sounds_about, notes_about = ...   ; `about` for those lists
+//
+// The models, pictures, sounds and notes are four lists, with a switch
+// between them once there is more than one.
 #define LAUNCHER_FINDS 24
 typedef struct {
     char name[32], file[64], about[200];
     unsigned offset, size;
-    int first, last;
+    int first, last, in_place;
+    int small;   // a `more` line
 } LauncherFind;
+#define LAUNCHER_FIND_SOUNDS 32
+enum { LAUNCHER_FIND_CHANNEL, LAUNCHER_FIND_TUNE, LAUNCHER_FIND_KIT };
 typedef struct {
-    char title[24], kicker[64], about[240];
-    int count;
+    char name[32], file[64], about[200];
+    int kind, channel;        // `channel` for a `sound` line
+    unsigned seq, vh, vb;     // where a `tune` or a `kit` is
+} LauncherFindSound;
+#define LAUNCHER_FIND_PICTURES 16
+typedef struct {
+    char name[32], file[64], about[200];
+    unsigned offset, size;
+    int w, h;
+} LauncherFindPicture;
+#define LAUNCHER_FIND_NOTES 16
+typedef struct {
+    char title[48], text[480];
+} LauncherFindNote;
+typedef struct {
+    char title[24], kicker[64], about[240], pictures_about[240], sounds_about[240], notes_about[240];
+    char frame[96];   // empty: no frame
+    int frame_corner, frame_side, frame_shown;
+    int count, pictures, sounds, notes;
     LauncherFind model[LAUNCHER_FINDS];
+    LauncherFindPicture picture[LAUNCHER_FIND_PICTURES];
+    LauncherFindSound sound[LAUNCHER_FIND_SOUNDS];
+    LauncherFindNote note[LAUNCHER_FIND_NOTES];
 } LauncherFinds;
 
 int launcher_finds_parse(const char* text, LauncherFinds* out);

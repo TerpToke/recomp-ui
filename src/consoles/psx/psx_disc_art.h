@@ -34,6 +34,14 @@ void psx_disc_close(PsxDisc* d);
 // number of bytes read: less than `len` past the file's end, 0 on error.
 size_t psx_disc_read_file(PsxDisc* d, const char* name, uint32_t offset, void* out, size_t len);
 
+// Where a file is: its first sector and its size in bytes. 1 when found.
+int psx_disc_find_file(PsxDisc* d, const char* name, uint32_t* lba, uint32_t* size);
+
+// One whole sector, 2352 bytes with its sync and headers (sound streams keep
+// data where the 2048 bytes of a file sector don't reach). 0 on an .iso,
+// which doesn't have them.
+int psx_disc_read_raw(PsxDisc* d, uint32_t lba, uint8_t out[2352]);
+
 // Decodes a BS (MDEC still, version 1 or 2) frame of `w` x `h` pixels (both
 // multiples of 16) into `rgba` (w*h*4 bytes, opaque). Returns 1 on success,
 // 0 if the data isn't a frame of that size.

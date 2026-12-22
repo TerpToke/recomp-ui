@@ -1,6 +1,6 @@
-/* psx_actor.c on a model built here: a square card, red on one side and blue
+/* psx_model.c on a model built here: a square card, red on one side and blue
  * on the other, that steps aside in its second pose. No game data. */
-#include "psx_actor.h"
+#include "psx_model.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,38 +49,44 @@ static void build(uint8_t* f) {
 
 static int failed;
 static void expect(int ok, const char* what) {
-    if (!ok) { fprintf(stderr, "FAIL psx_actor: %s\n", what); failed = 1; }
+    if (!ok) { fprintf(stderr, "FAIL psx_model: %s\n", what); failed = 1; }
 }
 static const uint8_t* at(const uint8_t* rgba, int x, int y) { return rgba + (y * W + x) * 4; }
 
 int main(void) {
     static uint8_t file[SIZE], rgba[W * H * 4];
     build(file);
-    PsxActor* a = psx_actor_parse(file, sizeof file);
+    PsxModel* a = psx_model_parse(file, sizeof file);
     expect(a != NULL, "parses");
     if (!a) return 1;
-    expect(psx_actor_triangles(a) == 2 && psx_actor_frames(a) == 2, "two triangles, two poses");
-    PsxActorView v = {0};
+    expect(psx_model_triangles(a) == 2 && psx_model_frames(a) == 2, "two triangles, two poses");
+    PsxModelView v = {0};
     v.zoom = 0.5f;
-    expect(psx_actor_render(a, &v, rgba, W, H), "draws");
+    expect(psx_model_render(a, &v, rgba, W, H), "draws");
     const uint8_t *left = at(rgba, 25, 32), *right = at(rgba, 39, 32);
     expect(left[3] == 255 && left[0] > 150 && left[2] < 60, "red on the viewer's left");
     expect(right[3] == 255 && right[2] > 150 && right[0] < 60, "blue on the viewer's right");
     expect(at(rgba, 2, 2)[3] == 0, "clear around it");
     v.yaw = 3.14159265f;
-    psx_actor_render(a, &v, rgba, W, H);
+    psx_model_render(a, &v, rgba, W, H);
     expect(at(rgba, 25, 32)[2] > 100, "turned round, the sides swap");
     v.yaw = 0.0f;
     v.first = 0; v.last = v.from = v.to = 1;   /* both poses fit; the second is shown */
-    psx_actor_render(a, &v, rgba, W, H);
+    psx_model_render(a, &v, rgba, W, H);
     expect(at(rgba, 25, 32)[3] == 0 && at(rgba, 40, 32)[3] == 255, "the second pose has moved right");
+    v.in_place = 1;
+    psx_model_render(a, &v, rgba, W, H);
+    expect(at(rgba, 25, 32)[3] == 255 && at(rgba, 39, 32)[3] == 255, "in place, it stays in the middle");
+    v.in_place = 0;
+    psx_model_render(a, &v, rgba, W, H);
+    expect(at(rgba, 25, 32)[3] == 0, "and moves again without it");
     v.console = 1;
-    expect(psx_actor_render(a, &v, rgba, W, H), "draws as the console would");
-    psx_actor_free(a);
+    expect(psx_model_render(a, &v, rgba, W, H), "draws as the console would");
+    psx_model_free(a);
 
-    expect(psx_actor_parse(file, 100) == NULL, "too short");
+    expect(psx_model_parse(file, 100) == NULL, "too short");
     file[16] = 'X';
-    expect(psx_actor_parse(file, sizeof file) == NULL, "not an actor");
+    expect(psx_model_parse(file, sizeof file) == NULL, "not an actor");
     /* Damaged files are refused or drawn wrong, never read past their end. */
     srand(7);
     for (int n = 0; n < 4000; ++n) {
@@ -90,12 +96,12 @@ int main(void) {
         uint8_t* exact = (uint8_t*)malloc(len ? len : 1);
         if (!exact) return 1;
         memcpy(exact, file, len);
-        PsxActor* b = psx_actor_parse(exact, len);
+        PsxModel* b = psx_model_parse(exact, len);
         if (b) {
-            PsxActorView w = {0};
-            w.last = 1; w.to = 1; w.blend = 0.5f; w.zoom = 1.0f; w.yaw = 0.4f; w.console = n & 1;
-            psx_actor_render(b, &w, rgba, 24, 24);
-            psx_actor_free(b);
+            PsxModelView w = {0};
+            w.last = 1; w.to = 1; w.blend = 0.5f; w.zoom = 1.0f; w.yaw = 0.4f; w.console = n & 1; w.in_place = n & 2;
+            psx_model_render(b, &w, rgba, 24, 24);
+            psx_model_free(b);
         }
         free(exact);
     }

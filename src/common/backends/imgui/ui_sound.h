@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -68,13 +69,16 @@ class Engine {
 public:
     // Opens the stream on first use; later calls only change palette/volume.
     // Call it from one thread (the UI's); cue() may come from any.
-    bool open(Palette palette, float volume) {
+    // With no palette there are no cues and nothing to open, unless `anyway`:
+    // a clip is wanted.
+    bool open(Palette palette, float volume, bool anyway = false) {
         {
             std::lock_guard<std::mutex> lk(mu_);
             palette_ = palette;
             volume_ = volume < 0.0f ? 0.0f : (volume > 1.0f ? 1.0f : volume);
-            if (opened_ || failed_) return opened_;
-            if (palette_ == Palette::None) return false;
+            // A device that wasn't there may be by the next press of a play button.
+            if (opened_ || (failed_ && !anyway)) return opened_;
+            if (palette_ == Palette::None && !anyway) return false;
         }
         // SDL is called without our lock held: SDL runs the audio callback
         // under its own lock, and the callback takes ours, so holding ours
@@ -180,6 +184,39 @@ public:
 
     bool is_open() const { return opened_; }
 
+    // A recorded clip (16-bit; sides interleaved), one at a time, over the
+    // cues and at its own level: played from `at` seconds. False when there
+    // is no sound device. For the UI thread, like open().
+    using Clip = std::shared_ptr<const std::vector<int16_t>>;
+    bool play_clip(Clip clip, int sides, int rate, double at = 0.0) {
+        if (!clip || sides < 1 || sides > 2 || rate <= 0) return false;
+        Palette palette;
+        float volume;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            palette = palette_;
+            volume = volume_;
+        }
+        if (!open(palette, volume, true)) return false;
+        std::lock_guard<std::mutex> lk(mu_);
+        clip_ = std::move(clip);
+        clip_sides_ = sides;
+        clip_rate_ = rate;
+        clip_at_ = std::max(0.0, at) * rate;
+        clip_level_ = 0.0f;
+        clip_ending_ = false;
+        return true;
+    }
+    void stop_clip() {
+        std::lock_guard<std::mutex> lk(mu_);
+        clip_ending_ = true;   // faded out by the callback, so it doesn't click
+    }
+    // Seconds into the clip, or -1 when none is playing.
+    double clip_position() {
+        std::lock_guard<std::mutex> lk(mu_);
+        return clip_ && !clip_ending_ ? clip_at_ / clip_rate_ : -1.0;
+    }
+
     // Fills `frames` stereo frames (interleaved float). The audio callback
     // calls it; a test can too.
     void render(float *out, int frames);
@@ -205,6 +242,11 @@ private:
     float rate_ = 48000.0f;
     bool opened_ = false, failed_ = false;
     uint64_t clock_ = 0, last_tick_ = 0;
+    Clip clip_;
+    int clip_sides_ = 1, clip_rate_ = 1;
+    double clip_at_ = 0.0;      // in the clip's own samples
+    float clip_level_ = 0.0f;   // fades in and out over a few milliseconds
+    bool clip_ending_ = false;
     uint32_t pan_seed_ = 0x9E3779B9u;
 #if SDL_MAJOR_VERSION >= 3
     SDL_AudioStream *stream_ = nullptr;
@@ -353,6 +395,29 @@ private:
         return out;
     }
 
+    // Adds the clip to a finished frame, resampled with a cubic.
+    void mix_clip(float *frame) {
+        if (!clip_) return;
+        const long count = (long)(clip_->size() / (size_t)clip_sides_), i = (long)clip_at_;
+        clip_level_ += clip_ending_ ? -0.004f : 0.004f;
+        if (i >= count || clip_level_ <= 0.0f) {
+            clip_.reset();
+            return;
+        }
+        clip_level_ = std::min(clip_level_, 1.0f);
+        const float t = (float)(clip_at_ - (double)i);
+        for (int side = 0; side < 2; ++side) {
+            float p[4];
+            for (long k = 0; k < 4; ++k) {
+                const long at = std::min(std::max(i + k - 1, 0L), count - 1);
+                p[k] = (float)(*clip_)[(size_t)(at * clip_sides_ + (clip_sides_ == 2 ? side : 0))] / 32768.0f;
+            }
+            const float s = p[1] + 0.5f * t * (p[2] - p[0] + t * (2.0f * p[0] - 5.0f * p[1] + 4.0f * p[2] - p[3] + t * (3.0f * (p[1] - p[2]) + p[3] - p[0])));
+            frame[side] = std::min(1.0f, std::max(-1.0f, frame[side] + s * 0.85f * clip_level_));
+        }
+        clip_at_ += (double)clip_rate_ / rate_;
+    }
+
     void render_locked(float *out, int frames) {
         if (!opened_ || comb_[0].empty() || ap_[0].empty()) {   // not ready: silence
             std::memset(out, 0, sizeof(float) * 2 * (size_t)(frames > 0 ? frames : 0));
@@ -377,6 +442,7 @@ private:
             r += wr * 0.16f;
             out[n * 2] = std::tanh(l * 1.15f) * master;
             out[n * 2 + 1] = std::tanh(r * 1.15f) * master;
+            mix_clip(out + n * 2);
             ++clock_;
         }
         // Voices that have finished leave.

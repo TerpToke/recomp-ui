@@ -109,6 +109,15 @@ static int read_sector(PsxDisc* d, uint32_t lba, uint8_t* out) {
     return fread(out, 1, 2048, d->f) == 2048;
 }
 
+int psx_disc_read_raw(PsxDisc* d, uint32_t lba, uint8_t out[2352]) {
+    if (!d || !out) return 0;
+#if defined(RECOMP_UI_HAVE_RECOMP_IMAGE)
+    if (d->image) return recomp_image_read(d->image, lba, RECOMP_IMAGE_RAW_2352, out, 2352) != 0;
+#endif
+    if (d->sector_size != 2352 || seek_to(d->f, (long long)lba * 2352) != 0) return 0;
+    return fread(out, 1, 2352, d->f) == 2352;
+}
+
 // Sector 16 must be an ISO 9660 primary volume descriptor.
 static int has_volume(PsxDisc* d) {
     uint8_t pvd[2048];
@@ -205,8 +214,8 @@ static int find_entry(PsxDisc* d, uint32_t lba, uint32_t size, const char* name,
     return 0;
 }
 
-size_t psx_disc_read_file(PsxDisc* d, const char* name, uint32_t offset, void* out, size_t len) {
-    if (!d || !name || !out) return 0;
+int psx_disc_find_file(PsxDisc* d, const char* name, uint32_t* out_lba, uint32_t* out_size) {
+    if (!d || !name) return 0;
     uint8_t pvd[2048];
     if (!read_sector(d, 16, pvd)) return 0;
     uint32_t lba = le32(pvd + 156 + 2), size = le32(pvd + 156 + 10);   // the root directory
@@ -220,7 +229,14 @@ size_t psx_disc_read_file(PsxDisc* d, const char* name, uint32_t offset, void* o
         if (last) break;
         p = slash + 1;
     }
-    if (offset >= size) return 0;
+    *out_lba = lba;
+    *out_size = size;
+    return 1;
+}
+
+size_t psx_disc_read_file(PsxDisc* d, const char* name, uint32_t offset, void* out, size_t len) {
+    uint32_t lba, size;
+    if (!out || !psx_disc_find_file(d, name, &lba, &size) || offset >= size) return 0;
     if (len > size - offset) len = size - offset;
     uint8_t sec[2048];
     uint8_t* dst = (uint8_t*)out;

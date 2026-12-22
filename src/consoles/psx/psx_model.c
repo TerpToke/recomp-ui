@@ -1,0 +1,339 @@
+// psx_model.c — see psx_model.h. Posing, light and drawing; the game formats
+// are read in files of their own (psx_model_format.h).
+
+#include "psx_model_format.h"
+
+#include <float.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+// Every format the launcher can read. A new game's own is one file beside
+// this one, and a line here.
+static const PsxModelFormat* const k_formats[] = {&psx_model_3dactor};
+
+// Baked light evened out, so that every model is shown the same way.
+static void even_light(PsxModel* a) {
+    // Baked dim or bright, every model is shown under the same light: four
+    // faces in five draw their texture no brighter than it is. (Not simply the
+    // brightest face: one glowing lens would leave the rest of a model dark.)
+    // Only up to half as bright again, or pale skin washes out.
+    int seen = 0, level = 31, count[32] = {0};
+    for (int i = 0; i < a->tri_count; ++i) {
+        const float* c = a->tris[i].c;
+        ++count[(int)(fmaxf(c[0], fmaxf(c[1], c[2])) * 31.0f + 0.5f)];
+    }
+    while (level > 1 && (seen += count[level]) * 5 < a->tri_count) --level;
+    const float gain = fminf(1.5f, 31.0f / (float)level);
+    for (int i = 0; i < a->tri_count; ++i)
+        for (int j = 0; j < 3; ++j) a->tris[i].c[j] *= gain;
+}
+
+PsxModel* psx_model_parse(const uint8_t* data, size_t len) {
+    if (!data || len > 16u * 1024 * 1024) return NULL;
+    const PsxModelFormat* format = NULL;
+    for (size_t i = 0; !format && i < sizeof k_formats / sizeof k_formats[0]; ++i)
+        if (k_formats[i]->is(data, len)) format = k_formats[i];
+    PsxModel* a = format ? (PsxModel*)calloc(1, sizeof *a) : NULL;
+    if (!a) return NULL;
+    a->format = format;
+    a->poses = 1;
+    a->fit_first = -1;
+    if (!format->open(a, data, len) || a->vert_count <= 0 || a->tri_count <= 0 || a->part_count <= 0) goto bad;
+    even_light(a);
+    for (int i = 0; i < 2; ++i) {
+        a->pos[i] = (float*)calloc((size_t)a->vert_count * 3, sizeof(float));
+        a->mats[i] = (PsxModelMat*)calloc((size_t)a->part_count, sizeof(PsxModelMat));
+        if (!a->pos[i] || !a->mats[i]) goto bad;
+    }
+    return a;
+bad:
+    psx_model_free(a);
+    return NULL;
+}
+
+void psx_model_free(PsxModel* a) {
+    if (!a) return;
+    if (a->textures)
+        for (int i = 0; i < a->texture_count; ++i) free(a->textures[i].rgba);
+    free(a->textures);
+    free(a->tris);
+    for (int i = 0; i < 2; ++i) { free(a->pos[i]); free(a->mats[i]); }
+    free(a->depth);
+    free(a->color);
+    if (a->file) a->format->close(a);
+    free(a);
+}
+
+int psx_model_triangles(const PsxModel* a) { return a ? a->tri_count : 0; }
+int psx_model_frames(const PsxModel* a) { return a ? a->poses : 0; }
+
+static void pose(PsxModel* a, int f, int slot) { a->format->pose(a, f, slot); }
+
+static int clamp_pose(const PsxModel* a, int f) { return f < 0 ? 0 : f >= a->poses ? a->poses - 1 : f; }
+
+// Where the middle of the pose in slot 0 is on the ground.
+static void middle(const PsxModel* a, float out[2]) {
+    out[0] = out[1] = 0.0f;
+    for (int i = 0; i < a->vert_count; ++i) {
+        out[0] += a->pos[0][3 * i] / (float)a->vert_count;
+        out[1] += a->pos[0][3 * i + 2] / (float)a->vert_count;
+    }
+}
+
+// A pose as `fit` measured it: with in_place, the ground it has covered since
+// the first pose is taken off.
+static void placed_pose(PsxModel* a, int f, int slot) {
+    pose(a, f, slot);
+    const float n = (float)(f - a->fit_first), dx = a->stride[0] * n, dz = a->stride[1] * n;
+    if (dx == 0.0f && dz == 0.0f) return;
+    for (int i = 0; i < a->vert_count; ++i) {
+        a->pos[slot][3 * i] -= dx;
+        a->pos[slot][3 * i + 2] -= dz;
+    }
+}
+
+// The upright cylinder that holds poses first..last.
+static void fit(PsxModel* a, int first, int last, int in_place) {
+    first = clamp_pose(a, first);
+    last = clamp_pose(a, last);
+    if (last < first) last = first;
+    if (a->fit_first == first && a->fit_last == last && a->fit_still == in_place) return;
+    a->fit_first = first;
+    a->fit_last = last;
+    a->fit_still = in_place;
+    a->stride[0] = a->stride[1] = 0.0f;
+    if (in_place && last > first) {
+        float p[2], q[2];
+        pose(a, first, 0);
+        middle(a, p);
+        pose(a, last, 0);
+        middle(a, q);
+        for (int i = 0; i < 2; ++i) a->stride[i] = (q[i] - p[i]) / (float)(last - first);
+    }
+    float lo[3] = {FLT_MAX, FLT_MAX, FLT_MAX}, hi[3] = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+    float r2 = 0.0f;
+    for (int pass = 0; pass < 2; ++pass) {
+        const float cx = (lo[0] + hi[0]) * 0.5f, cz = (lo[2] + hi[2]) * 0.5f;
+        for (int f = first; f <= last; ++f) {
+            placed_pose(a, f, 0);
+            for (int t = 0; t < a->tri_count; ++t)
+                for (int j = 0; j < 3; ++j) {
+                    const float* v = a->pos[0] + 3 * a->tris[t].v[j];
+                    if (pass == 0) {
+                        for (int k = 0; k < 3; ++k) {
+                            if (v[k] < lo[k]) lo[k] = v[k];
+                            if (v[k] > hi[k]) hi[k] = v[k];
+                        }
+                    } else {
+                        const float dx = v[0] - cx, dz = v[2] - cz, d = dx * dx + dz * dz;
+                        if (d > r2) r2 = d;
+                    }
+                }
+        }
+    }
+    a->fit_x = (lo[0] + hi[0]) * 0.5f;
+    a->fit_z = (lo[2] + hi[2]) * 0.5f;
+    a->fit_lo = lo[1];
+    a->fit_hi = hi[1] > lo[1] ? hi[1] : lo[1] + 1.0f;
+    a->fit_radius = r2 > 0.0f ? sqrtf(r2) : 1.0f;
+}
+
+float psx_model_aspect(PsxModel* a, int first, int last) {
+    if (!a) return 1.0f;
+    fit(a, first, last, 0);
+    return 2.0f * a->fit_radius / (a->fit_hi - a->fit_lo);
+}
+
+// ---- drawing ---------------------------------------------------------------
+
+typedef struct { float x, y, iz, u, v; } Corner;
+
+// One triangle into the depth and colour buffers. `console` skips perspective
+// correction on the texture, as the hardware did.
+static void raster(PsxModel* a, int w, int h, const Corner c[3], const PsxModelTexture* tex, const float light[3], int console) {
+    const float area = (c[1].x - c[0].x) * (c[2].y - c[0].y) - (c[2].x - c[0].x) * (c[1].y - c[0].y);
+    if (!(fabsf(area) > 1e-6f)) return;
+    float fx0 = fminf(c[0].x, fminf(c[1].x, c[2].x)), fx1 = fmaxf(c[0].x, fmaxf(c[1].x, c[2].x));
+    float fy0 = fminf(c[0].y, fminf(c[1].y, c[2].y)), fy1 = fmaxf(c[0].y, fmaxf(c[1].y, c[2].y));
+    if (fx1 <= 0.0f || fy1 <= 0.0f || fx0 >= (float)w || fy0 >= (float)h) return;
+    const int x0 = fx0 > 0.0f ? (int)fx0 : 0, x1 = fx1 < (float)(w - 1) ? (int)fx1 : w - 1;
+    const int y0 = fy0 > 0.0f ? (int)fy0 : 0, y1 = fy1 < (float)(h - 1) ? (int)fy1 : h - 1;
+    const float inv = 1.0f / area;
+    // Weights of corners 1 and 2 as planes over the picture; corner 0 has the rest.
+    const float w1x = (c[2].y - c[0].y) * inv, w1y = -(c[2].x - c[0].x) * inv;
+    const float w2x = -(c[1].y - c[0].y) * inv, w2y = (c[1].x - c[0].x) * inv;
+    float q[3], u[3], v[3];
+    for (int i = 0; i < 3; ++i) {
+        q[i] = c[i].iz;
+        u[i] = console ? c[i].u : c[i].u * c[i].iz;
+        v[i] = console ? c[i].v : c[i].v * c[i].iz;
+    }
+    unsigned mul[3];   // light, 256 = 1
+    for (int i = 0; i < 3; ++i) mul[i] = (unsigned)(light[i] * 256.0f + 0.5f);
+    for (int y = y0; y <= y1; ++y) {
+        const float py = (float)y + 0.5f - c[0].y;
+        const float r1 = w1y * py, r2 = w2y * py;
+        float* zrow = a->depth + (size_t)y * (size_t)w;
+        uint8_t* crow = a->color + (size_t)y * (size_t)w * 4;
+        // The stretch of this row inside all three edges, a pixel wide of it.
+        float from = (float)x0, to = (float)x1;
+        const float slope[3] = {-(w1x + w2x), w1x, w2x}, start[3] = {1.0f - r1 - r2, r1, r2};
+        for (int i = 0; i < 3; ++i) {
+            if (fabsf(slope[i]) < 1e-9f) continue;
+            const float at = c[0].x - 0.5f - start[i] / slope[i];
+            if (slope[i] > 0.0f) from = fmaxf(from, at - 1.0f);
+            else to = fminf(to, at + 1.0f);
+        }
+        for (int x = (int)from, last = (int)to; x <= last; ++x) {
+            const float px = (float)x + 0.5f - c[0].x;
+            const float b1 = w1x * px + r1, b2 = w2x * px + r2, b0 = 1.0f - b1 - b2;
+            if (b0 < -1e-5f || b1 < -1e-5f || b2 < -1e-5f) continue;
+            const float iz = b0 * q[0] + b1 * q[1] + b2 * q[2];
+            if (iz <= zrow[x]) continue;   // larger is nearer
+            float tu = b0 * u[0] + b1 * u[1] + b2 * u[2], tv = b0 * v[0] + b1 * v[1] + b2 * v[2];
+            if (!console) { const float z = 1.0f / iz; tu *= z; tv *= z; }
+            int ix = (int)(tu + 0.01f), iy = (int)(tv + 0.01f);
+            ix = ix < 0 ? 0 : ix >= tex->w ? tex->w - 1 : ix;
+            iy = iy < 0 ? 0 : iy >= tex->h ? tex->h - 1 : iy;
+            const uint8_t* s = tex->rgba + ((size_t)iy * (size_t)tex->w + (size_t)ix) * 4;
+            if (!s[3]) continue;
+            zrow[x] = iz;
+            uint8_t* o = crow + 4 * (size_t)x;
+            for (int i = 0; i < 3; ++i) {
+                const unsigned l = (s[i] * mul[i]) >> 8;
+                o[i] = (uint8_t)(l > 255 ? 255 : l);
+            }
+            o[3] = 255;
+        }
+    }
+}
+
+static int grow_scratch(PsxModel* a, size_t pixels) {
+    if (pixels <= a->scratch) return 1;
+    free(a->depth);
+    free(a->color);
+    a->depth = (float*)malloc(pixels * sizeof(float));
+    a->color = (uint8_t*)malloc(pixels * 4);
+    a->scratch = a->depth && a->color ? pixels : 0;
+    return a->scratch != 0;
+}
+
+// The camera stands back far enough that the model barely tapers.
+typedef struct { float half, mid, dist, scale; } Camera;
+
+static Camera camera(const PsxModel* a, const PsxModelView* v, float w, float h) {
+    Camera c;
+    c.half = (a->fit_hi - a->fit_lo) * 0.5f;
+    c.mid = (a->fit_hi + a->fit_lo) * 0.5f + v->rise * c.half;
+    c.dist = 5.0f * sqrtf(c.half * c.half + a->fit_radius * a->fit_radius);
+    const float nearest = c.dist - a->fit_radius;   // the closest any of it comes, seen level
+    c.scale = fmaxf(v->zoom, 0.05f) * 0.97f * fminf(h * 0.5f / c.half, w * 0.5f / a->fit_radius) * nearest;
+    return c;
+}
+
+void psx_model_floor(PsxModel* a, const PsxModelView* view, float w, float h, float out[4]) {
+    memset(out, 0, 4 * sizeof(float));
+    if (!a || !view) return;
+    fit(a, view->first, view->last, view->in_place != 0);
+    const Camera c = camera(a, view, w, h);
+    const float cp = cosf(view->pitch), sp = sinf(view->pitch);
+    const float below = c.mid - a->fit_lo, s = c.scale / (c.dist + sp * below);
+    out[0] = w * 0.5f;
+    out[1] = h * 0.5f + cp * below * s;
+    out[2] = a->fit_radius * s;
+    out[3] = a->fit_radius * s * fabsf(sp);
+}
+
+int psx_model_render(PsxModel* a, const PsxModelView* view, uint8_t* rgba, int w, int h) {
+    if (!a || !view || !rgba || w < 1 || h < 1 || w > 4096 || h > 4096) return 0;
+    fit(a, view->first, view->last, view->in_place != 0);
+    // Drawn at twice the size and averaged down for smooth edges; as the
+    // console would, about 160 lines tall (a close-up on its 240-line screen) and blown up in
+    // whole pixels.
+    const int block = view->console ? ((h + 80) / 160 > 1 ? (h + 80) / 160 : 1) : 1;
+    const int over = view->console ? 1 : 2;
+    const int dw = (w + block - 1) / block * over, dh = (h + block - 1) / block * over;
+    const size_t pixels = (size_t)dw * (size_t)dh;
+    if (!grow_scratch(a, pixels)) return 0;
+    memset(a->depth, 0, pixels * sizeof(float));
+    memset(a->color, 0, pixels * 4);
+
+    const int from = clamp_pose(a, view->from), to = clamp_pose(a, view->to);
+    const float blend = from == to ? 0.0f : fminf(1.0f, fmaxf(0.0f, view->blend));
+    placed_pose(a, from, 0);
+    if (blend > 0.0f) placed_pose(a, to, 1);
+    else memcpy(a->mats[1], a->mats[0], (size_t)a->part_count * sizeof(PsxModelMat));
+
+    const Camera cam = camera(a, view, (float)dw, (float)dh);
+    const float cy = cosf(view->yaw), sy = sinf(view->yaw), cp = cosf(view->pitch), sp = sinf(view->pitch);
+
+    for (int i = 0; i < a->tri_count; ++i) {
+        const PsxModelTri* t = &a->tris[i];
+        Corner c[3];
+        int ok = 1;
+        for (int j = 0; j < 3; ++j) {
+            const float* p0 = a->pos[0] + 3 * t->v[j];
+            float p[3] = {p0[0], p0[1], p0[2]};
+            if (blend > 0.0f) {
+                const float* p1 = a->pos[1] + 3 * t->v[j];
+                for (int k = 0; k < 3; ++k) p[k] += (p1[k] - p[k]) * blend;
+            }
+            const float x = p[0] - a->fit_x, y = p[1] - cam.mid, z = p[2] - a->fit_z;
+            const float rx = cy * x + sy * z, rz = -sy * x + cy * z;
+            const float ry = cp * y - sp * rz, depth = cam.dist - (sp * y + cp * rz);
+            if (depth < cam.dist * 0.02f) { ok = 0; break; }
+            const float s = cam.scale / depth;
+            c[j].x = (float)dw * 0.5f + rx * s;
+            c[j].y = (float)dh * 0.5f - ry * s;
+            if (view->console) { c[j].x = floorf(c[j].x); c[j].y = floorf(c[j].y); }
+            c[j].iz = 1.0f / depth;
+            c[j].u = t->u[j];
+            c[j].v = t->t[j];
+        }
+        if (!ok) continue;
+        // One light per face, over the viewer's shoulder: it stays put as the model turns.
+        const PsxModelMat* m = &a->mats[0][t->part];
+        float n[3];
+        for (int k = 0; k < 3; ++k) n[k] = m->r[k * 3] * t->n[0] + m->r[k * 3 + 1] * t->n[1] + m->r[k * 3 + 2] * t->n[2];
+        const float nx = cy * n[0] + sy * n[2], nz = -sy * n[0] + cy * n[2];
+        const float vy = cp * n[1] - sp * nz, vz = sp * n[1] + cp * nz;
+        const float shade = 0.72f + 0.46f * fmaxf(0.0f, -0.35f * nx + 0.45f * vy + 0.82f * vz);
+        const float light[3] = {t->c[0] * shade, t->c[1] * shade, t->c[2] * shade};
+        raster(a, dw, dh, c, &a->textures[t->texture], light, view->console);
+    }
+
+    if (view->console) {
+        static const int dither[4][4] = {{-4, 0, -3, 1}, {2, -2, 3, -1}, {-3, 1, -4, 0}, {3, -1, 2, -2}};   // the GPU's own
+        for (int y = 0; y < dh; ++y)
+            for (int x = 0; x < dw; ++x) {
+                uint8_t* p = a->color + ((size_t)y * (size_t)dw + (size_t)x) * 4;
+                for (int i = 0; p[3] && i < 3; ++i) {
+                    const int v = p[i] + dither[y & 3][x & 3], k = (v < 0 ? 0 : v > 255 ? 255 : v) >> 3;
+                    p[i] = (uint8_t)(k << 3 | k >> 2);
+                }
+            }
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                memcpy(rgba + ((size_t)y * (size_t)w + (size_t)x) * 4,
+                       a->color + ((size_t)(y / block) * (size_t)dw + (size_t)(x / block)) * 4, 4);
+        return 1;
+    }
+    for (int y = 0; y < h; ++y) {
+        const uint8_t* r0 = a->color + (size_t)(2 * y) * (size_t)dw * 4;
+        const uint8_t* r1 = r0 + (size_t)dw * 4;
+        uint8_t* o = rgba + (size_t)y * (size_t)w * 4;
+        for (int x = 0; x < w; ++x, r0 += 8, r1 += 8, o += 4) {
+            if (r0[3] & r0[7] & r1[3] & r1[7]) {   // inside, as most are
+                for (int i = 0; i < 3; ++i) o[i] = (uint8_t)((r0[i] + r0[4 + i] + r1[i] + r1[4 + i]) >> 2);
+                o[3] = 255;
+                continue;
+            }
+            const unsigned n = (r0[3] + r0[7] + r1[3] + r1[7]) / 255u;   // samples the model covers
+            if (!n) { memset(o, 0, 4); continue; }
+            for (int i = 0; i < 3; ++i) o[i] = (uint8_t)((r0[i] + r0[4 + i] + r1[i] + r1[4 + i]) / n);
+            o[3] = (uint8_t)(n * 255u / 4u);
+        }
+    }
+    return 1;
+}

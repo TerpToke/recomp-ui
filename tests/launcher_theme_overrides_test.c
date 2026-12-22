@@ -155,16 +155,34 @@ static int test_finds_section(void) {
     launcher_finds_parse("[finds]\ntitle = Hidden Finds\nkicker = Still on the disc\n"
                          "model = Nigel, GAME.BAF, 0x507800, 0xF258, 2-21, Tall, and never seen. ; a note\n"
                          "model = Throne, A/B.BIN, 16, 32, 0\n"
+                         "more = Runner, GAME.BAF, 0x20, 16, 4-21 in place, Off it goes.\n"
+                         "sound = Clip 1, XA/XA1.XA, 12\nsound = Clip 2, B.XA, 0, Two words, maybe three.\n"
+                         "sound = No channel, B.XA\nnote = A reset, Hold Select, then Start.\nnote = Only a title\n"
+                         "sounds_about = Unheard.\n"
                          "model = No size, GAME.BAF, 0x10, 0, 0\n"
                          "model = Backwards, GAME.BAF, 0x10, 16, 9-2\n"
                          "model = Too few, GAME.BAF, 0x10\n[map]\nmodel = Elsewhere, A, 1, 1, 0\n", &f);
     int ok = expect(strcmp(f.title, "Hidden Finds") == 0 && strcmp(f.kicker, "Still on the disc") == 0, "[finds] words");
-    ok &= expect(f.count == 2, "[finds] only whole model lines count");
+    ok &= expect(f.count == 3, "[finds] only whole model lines count");
     ok &= expect(strcmp(f.model[0].name, "Nigel") == 0 && strcmp(f.model[0].file, "GAME.BAF") == 0 &&
                  f.model[0].offset == 0x507800 && f.model[0].size == 0xF258, "[finds] where a model is");
     ok &= expect(f.model[0].first == 2 && f.model[0].last == 21, "[finds] poses");
     ok &= expect(strcmp(f.model[0].about, "Tall, and never seen.") == 0, "[finds] about keeps its commas");
     ok &= expect(f.model[1].first == 0 && f.model[1].last == 0 && !f.model[1].about[0], "[finds] one pose, nothing said");
+    ok &= expect(f.model[2].small && f.model[2].in_place && f.model[2].first == 4 && f.model[2].last == 21 &&
+                 !f.model[0].small && !f.model[0].in_place, "[finds] a small one, kept in place");
+    ok &= expect(f.sounds == 2 && strcmp(f.sound[0].file, "XA/XA1.XA") == 0 && f.sound[0].channel == 12 && !f.sound[0].about[0] &&
+                 strcmp(f.sound[1].about, "Two words, maybe three.") == 0 && strcmp(f.sounds_about, "Unheard.") == 0, "[finds] sounds");
+    ok &= expect(f.notes == 1 && strcmp(f.note[0].title, "A reset") == 0 && strcmp(f.note[0].text, "Hold Select, then Start.") == 0, "[finds] notes");
+    launcher_finds_parse("[finds]\ntune = Tune, A.BIN, 0x10, 0x20, 48, Loud, and short.\nkit = Kit, A.BIN, 32, 64\n"
+                         "tune = No body, A.BIN, 1, 2\npicture = Map, A.BIN, 0x100, 99, 512x240, A map.\n"
+                         "picture = Odd, A.BIN, 1, 9, 500x240\n", &f);
+    ok &= expect(f.sounds == 2 && f.sound[0].kind == LAUNCHER_FIND_TUNE && f.sound[0].seq == 16 && f.sound[0].vh == 32 && f.sound[0].vb == 48 &&
+                 strcmp(f.sound[0].about, "Loud, and short.") == 0, "[finds] a tune");
+    ok &= expect(f.sound[1].kind == LAUNCHER_FIND_KIT && f.sound[1].vh == 32 && f.sound[1].vb == 64, "[finds] a kit");
+    ok &= expect(f.pictures == 1 && f.picture[0].offset == 256 && f.picture[0].size == 99 && f.picture[0].w == 512 && f.picture[0].h == 240, "[finds] a picture");
+    launcher_finds_parse("[finds]\nframe = img/frame.png, 160, 64, 20\nframe = img/odd.png, 40, 64, 20\n", &f);
+    ok &= expect(strcmp(f.frame, "img/frame.png") == 0 && f.frame_corner == 160 && f.frame_side == 64 && f.frame_shown == 20, "[finds] a frame");
     launcher_finds_parse(NULL, &f);
     ok &= expect(f.count == 0, "[finds] absent");
     return ok;
