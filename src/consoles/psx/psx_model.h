@@ -41,6 +41,7 @@ typedef struct {
     float rise;          // looks higher up the model: 1 = its top, -1 = its feet
     int in_place;        // for a walk or run that covers ground: keep it on the spot,
                          // so that last runs on into first
+    int texture;         // 1 + the texture to put on every triangle; 0 = each its own
     int console;         // draw it as the console would: coarse pixels, vertices
                          // snapped to them, 15-bit colour, uncorrected textures
 } PsxModelView;

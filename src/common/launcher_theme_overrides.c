@@ -672,7 +672,26 @@ static int find_fields(const char* b, const char* e, int n, const char** fb, con
     return 1;
 }
 
-// "name, file, offset, size, first-last[, about]"
+// "name, file, offset, size, first-last[ in place][ textures first-last][, about]"
+static int find_range(const char* b, const char* e, unsigned long most, int* first, int* last) {
+    const char* dash = memchr(b, '-', (size_t)(e - b));
+    unsigned long from = 0, to = 0;
+    if (!parse_uint(b, dash ? dash : e, most, &from)) return 0;
+    to = from;
+    if (dash && (!parse_uint(dash + 1, e, most, &to) || to < from)) return 0;
+    *first = (int)from;
+    *last = (int)to;
+    return 1;
+}
+
+// Where `word` starts in [b, e), or NULL.
+static const char* find_word(const char* b, const char* e, const char* word) {
+    const size_t len = strlen(word);
+    for (; (size_t)(e - b) >= len; ++b)
+        if (memcmp(b, word, len) == 0) return b;
+    return NULL;
+}
+
 static int find_model(const char* b, const char* e, LauncherFind* f) {
     memset(f, 0, sizeof *f);
     const char *fb[5], *fe[5], *p;
@@ -680,7 +699,7 @@ static int find_model(const char* b, const char* e, LauncherFind* f) {
     copy_field(f->name, sizeof f->name, fb[0], fe[0]);
     copy_field(f->file, sizeof f->file, fb[1], fe[1]);
     if (p) copy_field(f->about, sizeof f->about, p, e);
-    unsigned long offset = 0, size = 0, first = 0, last = 0, item = 0;
+    unsigned long offset = 0, size = 0, item = 0;
     char* hash = strchr(f->file, '#');
     if (hash) {
         if (!parse_uint(hash + 1, hash + strlen(hash), 0xFFFF, &item) || !item) return 0;
@@ -690,20 +709,23 @@ static int find_model(const char* b, const char* e, LauncherFind* f) {
         !parse_uint(fb[3], fe[3], 16ul * 1024 * 1024, &size) || (size == 0 && (!hash || offset))) return 0;
     f->item = (int)item;
     trim(&fb[4], &fe[4]);
+    f->texture_first = f->texture_last = -1;
+    static const char wear[] = " textures ";
+    const char* textures = find_word(fb[4], fe[4], wear);
+    if (textures) {
+        if (!find_range(textures + sizeof wear - 1, fe[4], 255, &f->texture_first, &f->texture_last)) return 0;
+        fe[4] = textures;
+        trim(&fb[4], &fe[4]);
+    }
     static const char stay[] = " in place";
     const size_t stay_len = sizeof stay - 1;
     if ((size_t)(fe[4] - fb[4]) > stay_len && memcmp(fe[4] - stay_len, stay, stay_len) == 0) {
         fe[4] -= stay_len;
         f->in_place = 1;
     }
-    const char* dash = memchr(fb[4], '-', (size_t)(fe[4] - fb[4]));
-    if (!parse_uint(fb[4], dash ? dash : fe[4], 1023, &first)) return 0;
-    last = first;
-    if (dash && (!parse_uint(dash + 1, fe[4], 1023, &last) || last < first)) return 0;
+    if (!find_range(fb[4], fe[4], 1023, &f->first, &f->last)) return 0;
     f->offset = (unsigned)offset;
     f->size = (unsigned)size;
-    f->first = (int)first;
-    f->last = (int)last;
     return 1;
 }
 
@@ -736,7 +758,8 @@ static int find_track(const char* b, const char* e, LauncherFindSound* s) {
     return 1;
 }
 
-// "name, file, tune, header, sounds[, about]", or without the tune for a kit.
+// "name, file, tune, header, sounds[, about]", or without the tune for a kit,
+// whose sounds can end in " only 1 2 3".
 static int find_bank(const char* b, const char* e, int kind, LauncherFindSound* s) {
     memset(s, 0, sizeof *s);
     s->kind = kind;
@@ -747,6 +770,20 @@ static int find_bank(const char* b, const char* e, int kind, LauncherFindSound* 
     copy_field(s->name, sizeof s->name, fb[0], fe[0]);
     copy_field(s->file, sizeof s->file, fb[1], fe[1]);
     if (p) copy_field(s->about, sizeof s->about, p, e);
+    static const char some[] = " only ";
+    const char* only = kind == LAUNCHER_FIND_KIT ? find_word(fb[3], fe[3], some) : NULL;
+    if (only) {
+        const char *q = only + sizeof some - 1, *end = fe[3];
+        fe[3] = only;
+        while (q < end) {
+            const char* stop = q;
+            while (stop < end && *stop != ' ') ++stop;
+            unsigned long which = 0;
+            if (stop > q && (!parse_uint(q, stop, 64, &which) || which == 0)) return 0;
+            if (which) s->only |= 1ull << (which - 1);
+            q = stop + 1;
+        }
+    }
     if (!s->name[0] || !s->file[0] || (n == 5 && !parse_uint(fb[2], fe[2], 0xFFFFFFFFul, &seq)) ||
         !parse_uint(fb[n - 2], fe[n - 2], 0xFFFFFFFFul, &vh) || !parse_uint(fb[n - 1], fe[n - 1], 0xFFFFFFFFul, &vb)) return 0;
     s->seq = (unsigned)seq;
@@ -833,6 +870,7 @@ static int finds_entry(const char* line, const char* end, LauncherFinds* out) {
         {"title", out->title, sizeof out->title},
         {"kicker", out->kicker, sizeof out->kicker},
         {"about", out->about, sizeof out->about},
+        {"moves_about", out->moves_about, sizeof out->moves_about},
         {"pictures_about", out->pictures_about, sizeof out->pictures_about},
         {"sounds_about", out->sounds_about, sizeof out->sounds_about},
         {"notes_about", out->notes_about, sizeof out->notes_about},
@@ -875,9 +913,11 @@ static int finds_entry(const char* line, const char* end, LauncherFinds* out) {
         return 1;
     }
     const int small = klen == 4 && strncmp(kb, "more", 4) == 0;
-    if ((small || (klen == 5 && strncmp(kb, "model", 5) == 0)) && out->count < LAUNCHER_FINDS &&
+    const int move = klen == 4 && strncmp(kb, "move", 4) == 0;
+    if ((small || move || (klen == 5 && strncmp(kb, "model", 5) == 0)) && out->count < LAUNCHER_FINDS &&
         find_model(vb, ve, &out->model[out->count])) {
-        out->model[out->count++].small = small;
+        out->model[out->count].small = small || move;
+        out->model[out->count++].move = move;
         return 1;
     }
     fprintf(stderr, OVERRIDE_WARN_PREFIX "skipped \"%.*s\"\n", (int)(end - line), line);
