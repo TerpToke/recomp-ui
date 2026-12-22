@@ -1211,13 +1211,9 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
         const bool lit = i == hot;
         if (cards[i]) {
             // Its postcards, pinned up and fanned: earned ones in full, a
-            // faint outline where one is still to come.
-            const ImVec2 home(a.x + shell_stop_xy(map, i).x * w, a.y + shell_stop_xy(map, i).y * h);
-            const float moved = std::sqrt((p.x - home.x) * (p.x - home.x) + (p.y - home.y) * (p.y - home.y));
-            if (moved > mp(6.0f)) {
-                dl->AddLine(home, p, IM_COL32(168, 54, 14, 170), mp(1.5f));
-                dl->AddCircleFilled(home, mp(3.5f), kShellStampInk, 12);
-            }
+            // faint outline where one is still to come. Unlike a stamp, cards
+            // pushed off their place get no dot there: it looks just like
+            // their own pins, so it reads as one with its card missing.
             const float ch = card_tall * (lit ? 1.12f : 1.0f);
             int slots = 0;
             for (int k = 0; k < stop.flag_count; ++k) slots += shell_part_card(stop, k) ? 1 : 0;
