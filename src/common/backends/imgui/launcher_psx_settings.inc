@@ -133,6 +133,26 @@ template <typename Fn> static int psx_preset_each(LauncherModel* m, Fn&& fn) {
     }
     return count;
 }
+/* The title's own mods that belong to a preset ([shell] best_mods): Best turns
+ * them on and Faithful turns them off. Calls fn for each; returns how many. */
+template <typename Fn> static int psx_preset_mods(LauncherModel* m, Fn&& fn) {
+    const auto* p=m->mods;
+    if (!p || !p->feature_count || !p->feature_get || !p->feature_enable) return 0;
+    int count=0;
+    for (int i=0,n=p->feature_count(p->ctx); i<n; ++i) {
+        RecompLauncherCModFeature f{};
+        if (!p->feature_get(p->ctx,i,&f) || !launcher_theme_game_best_mod(f.package_id) ||
+            !launcher_mod_feature_listed(p,&f)) continue;
+        ++count; fn(f);
+    }
+    return count;
+}
+// Those mods by name, for the presets' own words: "60 FPS". Empty when none.
+static std::string psx_preset_mod_names(LauncherModel* m) {
+    std::string names;
+    psx_preset_mods(m,[&](const RecompLauncherCModFeature& f) { names+=(names.empty() ? "" : ", ")+std::string(ui_text(f.name)); });
+    return names;
+}
 static bool psx_preset_ready(LauncherModel* m) {
     const auto* p=m->mods;
     return p && p->feature_option_get && p->feature_set_option &&
@@ -144,7 +164,11 @@ static bool psx_preset_available(LauncherModel* m) {
            psx_preset_each(m,[](const PsxPresetValue&,const RecompLauncherCModFeature&,
                                 const RecompLauncherCModOption&) { return true; })>0;
 }
-static int psx_current_preset(LauncherModel* m) {
+/* 0 Faithful, 1 Best, -1 neither. `best_but_mods` reports a picture that is
+ * Best in every setting with one of the preset's mods still off: what a player
+ * who chose Best before the title added the mod has. */
+static int psx_current_preset(LauncherModel* m, bool* best_but_mods=nullptr) {
+    if (best_but_mods) *best_but_mods=false;
     if (!psx_preset_available(m)) return -1;
     bool faithful=true,best=true;
     psx_preset_each(m,[&](const PsxPresetValue& item,const RecompLauncherCModFeature&,
@@ -161,7 +185,10 @@ static int psx_current_preset(LauncherModel* m) {
     // Both are 4:3, with original motion and no adaptive widescreen or shader.
     if (m->s.renderer!=1 || m->s.aspect_index || m->s.widescreen ||
         m->s.frame_interp || m->s.frame_generation) return -1;
-    return faithful ? 0 : best ? 1 : -1;
+    bool mods_on=true,mods_off=true;
+    psx_preset_mods(m,[&](const RecompLauncherCModFeature& f) { (f.enabled ? mods_off : mods_on)=false; });
+    if (best_but_mods) *best_but_mods=best && !mods_on;
+    return faithful && mods_off ? 0 : best && mods_on ? 1 : -1;
 }
 static bool psx_apply_preset(LauncherModel* m, bool best) {
     if (!psx_preset_available(m)) return false;
@@ -176,6 +203,11 @@ static bool psx_apply_preset(LauncherModel* m, bool best) {
     launcher_model_set_renderer(m,1); // PSX ABI: software=0, OpenGL=1.
     m->s.aspect_index=0; m->s.widescreen=0;
     m->s.frame_interp=0; m->s.frame_generation=0;
+    bool mods_ok=true;
+    psx_preset_mods(m,[&](const RecompLauncherCModFeature& f) {
+        if ((f.enabled!=0)!=best && !launcher_mod_enable_feature(m,&f,best ? 1 : 0)) mods_ok=false;
+    });
+    if (!mods_ok) { mod_note_error(m); return false; }
     if (m->has_bios && m->bios_verify_for_rom_cb) launcher_model_refresh_bios_status(m);
     return true;
 }
@@ -195,6 +227,8 @@ static void draw_psx_presets(LauncherModel* m) {
             "Both use 4:3 and keep original game timing and motion. A preset sets only the settings this game offers. "
             "Audio, bindings, cards and game-specific tuning are retained. "
             "Applies next launch; explicit command-line and environment overrides still win.");
+        const std::string mods=psx_preset_mod_names(m);
+        if (!mods.empty()) ImGui::Text("Best also turns on %s; Faithful turns it off.",mods.c_str());
         ImGui::PopTextWrapPos(); ImGui::EndTooltip();
     }
     ImGui::Spacing();

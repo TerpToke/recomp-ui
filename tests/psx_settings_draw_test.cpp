@@ -4,6 +4,8 @@
 #include "../src/third_party/imgui/imgui_internal.h"
 #include "player_settings.h"
 #include "launcher_profile.h"
+#include <fstream>
+#include <map>
 #include <set>
 #include <cassert>
 #include "../src/third_party/stb_image_write.h"
@@ -165,6 +167,50 @@ static size_t provider_controls() {
     }
     return n;
 }
+// A title's mod in the picture presets ([shell] best_mods), with real state.
+static bool preset_mod_on=false;
+static std::map<std::string,std::string> preset_values;
+static int preset_features(void*){return 4;}
+static int preset_feature(void* ctx,int index,RecompLauncherCModFeature* out){
+    if(index<3)return feature(ctx,index,out);
+    if(index!=3)return 0;
+    *out={};out->enabled=preset_mod_on;
+    std::snprintf(out->package_id,sizeof out->package_id,"a.title.fps");
+    std::snprintf(out->id,sizeof out->id,"fps");std::snprintf(out->name,sizeof out->name,"60 FPS");
+    return 1;
+}
+static int preset_option(void* ctx,const char* package,const char* group,int index,RecompLauncherCModOption* out){
+    if(strcmp(package,"psx.runtime.settings") || !option(ctx,package,group,index,out))return 0;
+    const auto found=preset_values.find(out->id);
+    std::snprintf(out->value,sizeof out->value,"%s",found==preset_values.end()?"unset":found->second.c_str());
+    return 1;
+}
+static int preset_enable(void*,const char* package,const char*,int on){
+    assert(!strcmp(package,"a.title.fps"));preset_mod_on=on!=0;return 1;
+}
+static int preset_set(void*,const char*,const char*,const char* id,const char* value){preset_values[id]=value;return 1;}
+static void preset_mods(LauncherModel& model,RecompLauncherCGameInfo& game){
+    const char* ini="psx_settings_draw_test.ini";
+    {std::ofstream out(ini);out<<"[shell]\nstyle = expedition\nbest_mods = a.title.fps\n";}
+    launcher_theme_load_game_overrides(ini);std::remove(ini);
+    assert(launcher_theme_game_best_mod("a.title.fps"));
+    RecompLauncherCModProvider provider{};
+    provider.feature_count=preset_features;provider.feature_get=preset_feature;provider.feature_option_get=preset_option;
+    provider.feature_enable=preset_enable;provider.feature_set_option=preset_set;
+    const auto* saved=model.mods;model.mods=&provider;game.mods=&provider;
+    model.rom_present=true;model.verify.verdict=1; // presets wait for a verified disc
+    std::snprintf(model.rom_full,sizeof model.rom_full,"disc.cue");
+    assert(psx_current_preset(&model)==-1 && !preset_mod_on); // drawing or asking changes nothing
+    assert(psx_apply_preset(&model,true) && preset_mod_on && psx_current_preset(&model)==1);
+    // Best from before the title had the mod: every setting right, the mod off.
+    bool best_but_mods=false;preset_mod_on=false;
+    assert(psx_current_preset(&model,&best_but_mods)==-1 && best_but_mods && !preset_mod_on);
+    assert(psx_apply_preset(&model,true) && preset_mod_on);
+    assert(psx_apply_preset(&model,false) && !preset_mod_on);
+    assert(psx_current_preset(&model,&best_but_mods)==0 && !best_but_mods);
+    preset_mod_on=true;assert(psx_current_preset(&model)==-1); // Faithful with the mod on is neither
+    model.mods=saved;game.mods=saved;
+}
 int main() {
     RecompLauncherCModProvider provider{};
     provider.feature_count=features;provider.feature_get=feature;provider.feature_option_get=option;
@@ -244,6 +290,7 @@ int main() {
         model.internal_resolution_labels=nullptr;model.internal_resolution_values=nullptr;
         model.num_internal_resolutions=0;model.has_supersampling=had_supersampling;
     }
+    preset_mods(model,game);
     if (const char* folder=std::getenv("RUI_LAYOUT_CAPTURE_DIR")) render_sections(model,theme,folder);
     ImGui::DestroyContext();
     puts("PASS: production Settings drawer General default/reentry,rows in their own Display/Graphics/PGXP sections,every provider control+6 real widgets,preserved values,built-in grouping,plugin boundary;CPU-only");

@@ -299,6 +299,7 @@ static int shell_entry(const char* line, const char* end, LauncherShell* out) {
         {"window_min", out->window_min, sizeof out->window_min, 0},
         {"window_fill", out->window_fill, sizeof out->window_fill, 0},
         {"display_mods", out->display_mods, sizeof out->display_mods, 0},
+        {"best_mods", out->best_mods, sizeof out->best_mods, 0},
     };
     for (size_t i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
         if (klen != strlen(keys[i].key) || strncmp(kb, keys[i].key, klen) != 0) continue;
@@ -330,10 +331,10 @@ int launcher_shell_parse(const char* text, LauncherShell* out) {
 
 const LauncherShell* launcher_theme_game_shell(void) { return &g_game_shell; }
 
-int launcher_theme_game_display_mod(const char* package) {
+static int shell_list_has(const char* list, const char* package) {
     if (!package || !package[0]) return 0;
     const size_t n = strlen(package);
-    for (const char* p = g_game_shell.display_mods; *p;) {
+    for (const char* p = list; *p;) {
         const char* comma = strchr(p, ',');
         const char *b = p, *e = comma ? comma : p + strlen(p);
         trim(&b, &e);
@@ -342,6 +343,14 @@ int launcher_theme_game_display_mod(const char* package) {
         p = comma + 1;
     }
     return 0;
+}
+
+int launcher_theme_game_display_mod(const char* package) {
+    return shell_list_has(g_game_shell.display_mods, package);
+}
+
+int launcher_theme_game_best_mod(const char* package) {
+    return shell_list_has(g_game_shell.best_mods, package);
 }
 
 int launcher_theme_game_wants_frameless(void) {
