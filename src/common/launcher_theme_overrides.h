@@ -243,7 +243,8 @@ const LauncherMap* launcher_theme_game_map(void);
 //            ; a picture frame around what is on show, instead of the plain
 //            ; border: a square-on frame with a clear middle and outside, how
 //            ; far its corners reach, how wide its sides are (both in the
-//            ; picture's pixels), and how wide to show the sides. Corners keep
+//            ; picture's pixels), and how wide to show the sides
+//            ; (slimmer around a small stage). Corners keep
 //            ; their shape; the sides repeat to fit. tools/launcher_frame.py
 //            ; makes the picture and this line from frame art.
 //   pictures_about, sounds_about, notes_about = ...   ; `about` for those lists

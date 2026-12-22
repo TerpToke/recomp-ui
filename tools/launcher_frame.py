@@ -35,6 +35,14 @@ def key_out(rgb: np.ndarray) -> np.ndarray:
     share[share > 0.93] = 1.0
     alpha = 1.0 - share
     colour = np.clip((rgb - share[..., None] * back) / np.maximum(alpha, 1e-3)[..., None], 0.0, 1.0)
+    # The art's own outline is often tinted by the backdrop: along the edges,
+    # nothing may lean towards it.
+    edge = share > 0.5
+    for _ in range(max(3, min(h, w) // 300)):
+        edge = edge | np.roll(edge, 1, 0) | np.roll(edge, -1, 0) | np.roll(edge, 1, 1) | np.roll(edge, -1, 1)
+    lean = np.maximum(colour[..., high].min(axis=2) - colour[..., low] * 0.9, 0.0) * edge
+    for c in high:
+        colour[..., c] -= lean
     return np.dstack([colour, alpha])
 
 

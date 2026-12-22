@@ -2374,6 +2374,7 @@ struct ShellFindFrame {
     bool loaded = false;
     int count = 0;
     LauncherTexture size[4]{};
+    float side = 0.0f;   // how wide its sides are on this page, in pixels
 };
 ShellFindFrame g_shell_find_frame;
 
@@ -2418,7 +2419,12 @@ bool shell_find_framed() {
 // Where the stage goes beside the list; a frame's sides sit just outside it.
 std::pair<ImVec2, ImVec2> shell_find_box(ImVec2 o, float w, float h, float list_w, float gap) {
     if (!shell_find_framed()) return {ImVec2(o.x + list_w + gap, o.y + px(6.0f)), ImVec2(o.x + w - px(6.0f), o.y + h - px(6.0f))};
-    const float side = px((float)launcher_theme_game_finds()->frame_shown);
+    // As wide as the theme says, but slimmer around a small stage: what's on
+    // show needs the room, and the corners have to clear each other.
+    const LauncherFinds* finds = launcher_theme_game_finds();
+    const float out_w = w - list_w - gap * 0.5f, corners = (float)finds->frame_corner / (float)finds->frame_side;
+    const float side = std::floor(std::min({px((float)finds->frame_shown), h * 0.06f, std::min(out_w, h) / (corners * 2.4f)}));
+    g_shell_find_frame.side = side;
     return {ImVec2(o.x + list_w + gap * 0.5f + side, o.y + side), ImVec2(o.x + w - side, o.y + h - side)};
 }
 
@@ -2427,14 +2433,14 @@ std::pair<ImVec2, ImVec2> shell_find_box(ImVec2 o, float w, float h, float list_
 void shell_find_frame(ImDrawList* dl, ImVec2 a, ImVec2 b) {
     const ShellFindFrame& f = g_shell_find_frame;
     const LauncherFinds* finds = launcher_theme_game_finds();
-    const float side = px((float)finds->frame_shown), scale = side / (float)finds->frame_side;
+    const float side = f.side, scale = side / (float)finds->frame_side;
     const float dense = scale * std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.y);
     int use = 0;
     while (use + 1 < f.count && 1.0f / (float)(2 << use) >= dense * 0.99f) ++use;
     const ImTextureID t = tid(f.size[use]);
     const float iw = (float)f.size[0].w, ih = (float)f.size[0].h, cut = (float)finds->frame_corner;
     const ImVec2 A(std::floor(a.x - side), std::floor(a.y - side)), B(std::ceil(b.x + side), std::ceil(b.y + side));
-    const float c = std::floor(std::min({cut * scale, (B.x - A.x) * 0.5f, (B.y - A.y) * 0.5f}));
+    const float c = std::round(cut * scale);
     const float u = cut / iw, v = cut / ih;
 
     // Its shadow on what it holds.
@@ -2469,7 +2475,7 @@ float shell_find_stage(const LauncherTheme& th, ImVec2 sa, ImVec2 sb, float pad,
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const bool framed = shell_find_framed();
     // Under a frame it is square, and runs in below the sides.
-    const float tuck = framed ? px((float)launcher_theme_game_finds()->frame_shown) * 0.5f : 0.0f;
+    const float tuck = framed ? g_shell_find_frame.side * 0.5f : 0.0f;
     dl->AddRectFilled(ImVec2(sa.x - tuck, sa.y - tuck), ImVec2(sb.x + tuck, sb.y + tuck), imcol(th.background, 0.78f), framed ? 0.0f : px(12.0f));
     {   // light from above, as on a stage
         const float mid = (sa.x + sb.x) * 0.5f, reach = (sb.x - sa.x) * 0.5f;
@@ -2807,7 +2813,8 @@ void shell_draw_finds_page(LauncherModel* m, const LauncherTheme& th) {
         return;
     }
 
-    const float gap = px(24.0f), list_w = std::min(px(360.0f), w * 0.34f), pad = px(22.0f);
+    const float gap = px(24.0f), list_w = std::min(px(360.0f), w * 0.34f);
+    const float pad = px(shell_find_framed() ? 16.0f : 22.0f);   // a frame sets it off enough
     const float h = f.list == SHELL_FINDS_MODELS   ? shell_draw_find_models(th, o, w, list_w, gap, pad)
                     : f.list == SHELL_FINDS_PICTURES ? shell_draw_find_pictures(th, o, w, list_w, gap, pad)
                     : f.list == SHELL_FINDS_SOUNDS ? shell_draw_find_sounds(th, o, w, list_w, gap, pad)
