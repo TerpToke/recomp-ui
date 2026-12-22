@@ -36,6 +36,7 @@ extern "C" {
 
 struct PsxMenuProvider;
 struct RecompRuntimeUiItem;
+struct RecompRuntimeUiPlace;
 const struct PsxMenuProvider *recomp_ui_psx_menu_provider(void);
 
 /* For hosts and tests without SDL events: one RecompRuntimeUiInput press
@@ -81,7 +82,13 @@ typedef struct RecompUiPsxTitleRows {
     void (*hud_setup)(void *context, void *imgui_font_atlas);
     int (*hud_active)(void *context);
     void (*hud_draw)(void *context, int width, int height);
+    /* Optional: the title's own order for the whole menu, provider rows
+     * included (RecompRuntimeUiStandardConfig.layout, recomp_runtime_ui.h).
+     * NULL keeps the default order. */
+    const struct RecompRuntimeUiPlace *layout;
+    size_t layout_count;
 } RecompUiPsxTitleRows;
+#define RECOMP_UI_PSX_MENU_HAS_LAYOUT 1
 #define RECOMP_UI_PSX_MENU_HAS_TITLE_HUD 1
 void recomp_ui_psx_menu_set_title_rows(const RecompUiPsxTitleRows *rows);
 

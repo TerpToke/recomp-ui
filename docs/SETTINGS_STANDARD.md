@@ -40,6 +40,11 @@ psxrecomp tracker beads-eio.3.398.)
    every row; `launcher_model_each_cycle_label` enumerates a cycle button's
    values. No row hard-codes a wider constant of its own.
 
+   A PSX title can show one of its own mods as a switch at the top of
+   Settings > Display instead of on the Mods page (`[shell] display_mods` in
+   `theme_game.ini`). It is still a mod with the mod's saved state, and still
+   has one control.
+
 Hosts follow the standard through the existing ABI: a row is offered only when
 the host sets its capability (`GameInfo.has_*`, the profile's video caps and
 `hide_audio_freq`). Moving a row to a mod means the host clears that

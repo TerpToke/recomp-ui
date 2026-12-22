@@ -231,11 +231,12 @@ enum PsxSection { PSX_SEC_GENERAL, PSX_SEC_DISPLAY, PSX_SEC_PICTURE, PSX_SEC_PGX
 static const char* const kPsxSectionNames[PSX_SEC_COUNT]={
     "General","Display","Picture","PGXP","Audio","Input","Rewind","Hotkeys","Advanced"};
 /* Rows the sidebar files somewhere other than the card the host's grouping
- * gives them: the BIOS kernel switches are expert settings, the input timing
+ * gives them: the BIOS kernel switches and draw batching are expert settings, the input timing
  * switch belongs with the rest of input, and the internal resolution sits on
  * Display beside automatic resolution. -1 keeps a row where it was. */
 static int psx_option_override(const char* id) {
-    if (!strcmp(id,"video.bios_hle") || !strcmp(id,"runtime.bios_hle_keep_intro")) return PSX_SEC_ADVANCED;
+    if (!strcmp(id,"video.bios_hle") || !strcmp(id,"runtime.bios_hle_keep_intro") ||
+        !strcmp(id,"video.texture_window_batching")) return PSX_SEC_ADVANCED;
     if (!strcmp(id,"video.low_latency_input")) return PSX_SEC_INPUT;
     if (!strcmp(id,"video.internal_resolution")) return PSX_SEC_DISPLAY;
     return -1;
@@ -319,10 +320,42 @@ static void psx_package_group(LauncherModel* m,const char* package) {
         ImGui::PopID(); ImGui::PopID();
     }
 }
+/* The title's own Display switches ([shell] display_mods): one row per feature,
+ * then its options while it is on. The Mods page leaves these packages out, so
+ * each has one control; the saved choice is the mod's own either way. */
+static void psx_title_display_mods(LauncherModel* m) {
+    const auto* p=m->mods;
+    if (!p || !p->feature_count || !p->feature_get || !p->feature_enable) return;
+    for (int i=0,n=p->feature_count(p->ctx);i<n;++i) {
+        RecompLauncherCModFeature f{};
+        if (!p->feature_get(p->ctx,i,&f) || !launcher_theme_game_display_mod(f.package_id) ||
+            !launcher_mod_feature_listed(p,&f)) continue;
+        ImGui::PushID(f.package_id); ImGui::PushID(f.id);
+        ImGui::BeginDisabled(!launcher_model_can_open_mods(m));
+        bool enabled=f.enabled!=0;
+        row_label_right(f.name,*g_th,ImGui::GetFrameHeight());
+        if (ImGui::Checkbox("##enabled",&enabled)) change_mod_feature(m,f,enabled);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::BeginTooltip(); ImGui::PushTextWrapPos(px(360));
+            ImGui::TextUnformatted(f.description);
+            if (f.status[0]) ImGui::TextUnformatted(f.status);
+            ImGui::PopTextWrapPos(); ImGui::EndTooltip();
+        }
+        if (f.enabled && p->feature_option_get && p->feature_set_option)
+            for (int j=0;j<f.option_count;++j) {
+                RecompLauncherCModOption o{};
+                if (p->feature_option_get(p->ctx,f.package_id,f.id,j,&o) && !o.device_option)
+                    draw_mod_feature_option(m,f,o);
+            }
+        ImGui::EndDisabled();
+        ImGui::PopID(); ImGui::PopID();
+    }
+}
 /* The picture rows inside the Display card. A host that lists its own
  * resolutions gets a native Internal resolution row there instead of the
  * resolution package; a host with a PGXP page has the PGXP rows on that page. */
 static void draw_psx_picture_controls(LauncherModel* m) {
+    psx_title_display_mods(m);
     if (!launcher_model_internal_resolution_offered(m)) psx_package_group(m,"psx.enhancement.internal-resolution");
     psx_runtime_group(m,"display","Picture");
     if (!psx_has_pgxp_page(m)) psx_package_group(m,"psx.enhancement.pgxp");

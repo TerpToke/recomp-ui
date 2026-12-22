@@ -218,6 +218,14 @@ enum {
     RECOMP_RUNTIME_UI_STANDARD_STATE_SLOT        = UINT64_C(1) << 21,
 };
 
+/* Where a row goes in the finished menu (RecompRuntimeUiStandardConfig.layout).
+ * `key` names one row, or every row starting with it when it ends in '*'.
+ * `section` files the row there; NULL leaves it in its own section. */
+typedef struct RecompRuntimeUiPlace {
+    const char *key;
+    const char *section;
+} RecompRuntimeUiPlace;
+
 typedef struct RecompRuntimeUiStandardConfig {
     RecompRuntimeUiConfig menu;
     RecompRuntimeUiStandardFeatures features;
@@ -230,6 +238,12 @@ typedef struct RecompRuntimeUiStandardConfig {
     const RecompRuntimeUiItem *extra_items;
     size_t extra_item_count;
     int state_slot_count;            /* default: 10 */
+    /* Optional: the host's own order over the standard and extra rows. The rows
+     * it names come first, in its order; the rest follow as they were. Sections
+     * show in the order of their first row. Strings must outlive the menu;
+     * names of rows the menu does not have are ignored. */
+    const RecompRuntimeUiPlace *layout;
+    size_t layout_count;
 } RecompRuntimeUiStandardConfig;
 
 /*

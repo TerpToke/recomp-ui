@@ -103,6 +103,9 @@ const LauncherSound* launcher_theme_game_sound(void);
 //   window_fill  = 72                        ; first open on a roomy display: grow,
 //                                            ; keeping the shape, to this percent of
 //                                            ; the work area (default: don't grow)
+//   display_mods = pkg.id, other.id          ; PSX: mod packages whose switches sit
+//                                            ; at the top of Settings > Display
+//                                            ; instead of on the Mods page
 typedef struct {
     char style[16];
     char scene[96], logo[96], icon[96], display_font[96], kicker_font[96];
@@ -110,10 +113,13 @@ typedef struct {
     char best_resolution[64];
     char frame[16];
     char window[24], window_min[24], window_fill[8];
+    char display_mods[192];
 } LauncherShell;
 
 int launcher_shell_parse(const char* text, LauncherShell* out);
 const LauncherShell* launcher_theme_game_shell(void);
+/* Whether the title's [shell] display_mods lists this mod package. */
+int launcher_theme_game_display_mod(const char* package);
 /* [shell] style set and frame = borderless: the launcher draws its own title
  * strip, so its window is created without the system frame. */
 int launcher_theme_game_wants_frameless(void);

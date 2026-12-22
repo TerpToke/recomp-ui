@@ -131,8 +131,26 @@ static int test_shell_window(void) {
                   strcmp(s.window_fill, "75") == 0, "[shell] window, window_min, window_fill");
 }
 
+static int test_shell_display_mods(void) {
+    const char* path = "launcher_theme_display_mods_test.ini";
+    int ok = expect(!launcher_theme_game_display_mod("a.title.fps"), "[shell] display_mods unset");
+    FILE* f = fopen(path, "wb");
+    if (!expect(f != NULL, "display_mods test file")) return 0;
+    fputs("[shell]\nstyle = expedition\ndisplay_mods = a.title.fps , b.title.crop ; two\n", f);
+    fclose(f);
+    launcher_theme_load_game_overrides(path);
+    remove(path);
+    ok &= expect(launcher_theme_game_display_mod("a.title.fps"), "[shell] display_mods first");
+    ok &= expect(launcher_theme_game_display_mod("b.title.crop"), "[shell] display_mods second");
+    ok &= expect(!launcher_theme_game_display_mod("a.title"), "[shell] display_mods whole names only");
+    ok &= expect(!launcher_theme_game_display_mod(""), "[shell] display_mods empty name");
+    launcher_theme_load_game_overrides(NULL);
+    return ok;
+}
+
 int main(void) {
     int ok = 1;
+    ok &= test_shell_display_mods();
     ok &= test_update_section();
     ok &= test_shell_frame();
     ok &= test_shell_window();
