@@ -2083,7 +2083,10 @@ struct ShellFindClip {
     std::vector<float> shape;         // how loud, start to end, 0..1
     std::vector<ShellFindClip> pads;  // a kit's sounds; it has none itself
     int pad = 0;                      // the one on the stage
+    int track = 0;                    // a CD audio track, read when it is first looked at
+    bool tried = false;               // ...and it was
     const ShellFindClip& on_stage() const { return pads.empty() ? *this : pads[pad]; }
+    bool found() const { return on_stage().samples || track; }
 };
 struct ShellFind {
     PsxModel* actor = nullptr;
@@ -2138,8 +2141,31 @@ void shell_finds_tick() {
     if (g_shell_finds.clip_playing >= 0 && ImGui::GetFrameCount() > g_shell_finds.seen + 1) shell_finds_hush();
 }
 
+ShellFindClip shell_find_clip(PsxXaSound& s);
+
+// A CD track is a whole song, about 20 MB: read when it comes on the stage,
+// and only the last one is kept.
+void shell_finds_fetch(int i) {
+    ShellFinds& f = g_shell_finds;
+    ShellFindClip& c = f.clip[i];
+    if (!c.track || c.samples || c.tried) return;
+    for (ShellFindClip& other : f.clip)
+        if (other.track) { other.samples.reset(); other.tried = false; }
+    c.tried = true;
+    PsxDisc* d = psx_disc_open(f.disc.c_str());
+    PsxXaSound s;
+    if (d && psx_cdda_read(d, c.track, &s)) {
+        const int track = c.track;
+        c = shell_find_clip(s);
+        c.track = track;
+        c.tried = true;
+    }
+    psx_disc_close(d);
+}
+
 void shell_finds_play(int i, double at = 0.0) {
     ShellFinds& f = g_shell_finds;
+    shell_finds_fetch(i);
     const ShellFindClip& c = f.clip[i].on_stage();
     if (!c.samples) return;
     f.silent = !ui_sound::engine().play_clip(c.samples, c.sides, c.rate, at);
@@ -2191,6 +2217,15 @@ bool shell_find_goes_on(const LauncherFinds* finds, int i) {
     return i > 0 && s[i].kind == LAUNCHER_FIND_KIT && s[i - 1].kind == LAUNCHER_FIND_KIT && strcmp(s[i].name, s[i - 1].name) == 0;
 }
 
+// Part of a file on the disc, or all of it for a size of 0. Empty when it isn't there.
+std::vector<uint8_t> shell_find_file(PsxDisc* d, const char* name, unsigned offset, unsigned size) {
+    uint32_t lba = 0, whole = 0;
+    if (!size && (!psx_disc_find_file(d, name, &lba, &whole) || whole > 16u * 1024 * 1024)) return {};
+    std::vector<uint8_t> file(size ? size : whole);
+    if (psx_disc_read_file(d, name, offset, file.data(), file.size()) != file.size()) file.clear();
+    return file;
+}
+
 void shell_finds_poll(LauncherModel* m) {
     ShellFinds& f = g_shell_finds;
     const std::string disc = shell_disc_needed(m) ? std::string() : std::string(m->rom_full);
@@ -2207,12 +2242,12 @@ void shell_finds_poll(LauncherModel* m) {
         const LauncherFind& e = finds->model[i];
         ShellFind& s = f.model[i];
         for (int k = 0; k < i && !s.actor; ++k)   // one model can have many moves
-            if (finds->model[k].offset == e.offset && finds->model[k].size == e.size && strcmp(finds->model[k].file, e.file) == 0) s.actor = f.model[k].actor;
+            if (finds->model[k].offset == e.offset && finds->model[k].size == e.size && finds->model[k].item == e.item && strcmp(finds->model[k].file, e.file) == 0) s.actor = f.model[k].actor;
         s.shared = s.actor != nullptr;
         if (!s.actor) {
-            std::vector<uint8_t> file(e.size);
-            if (psx_disc_read_file(d, e.file, e.offset, file.data(), file.size()) != file.size()) continue;
-            s.actor = psx_model_parse(file.data(), file.size());
+            const std::vector<uint8_t> file = shell_find_file(d, e.file, e.offset, e.size);
+            if (file.empty()) continue;
+            s.actor = psx_model_parse_item(file.data(), file.size(), e.item);
         }
         if (!s.actor) continue;
         ++f.loaded[e.move];
@@ -2241,6 +2276,15 @@ void shell_finds_poll(LauncherModel* m) {
         PsxXaSound s;
         if (e.kind == LAUNCHER_FIND_CHANNEL) {
             if (psx_xa_read(d, e.file, e.channel, &s)) c = shell_find_clip(s);
+        } else if (e.kind == LAUNCHER_FIND_TRACK) {
+            if (const uint32_t sectors = psx_disc_audio_sectors(d, e.channel)) {
+                c.track = e.channel;
+                c.seconds = (float)sectors / 75.0f;
+                c.shape.assign(kShellFindBars, 0.0f);
+            }
+        } else if (e.kind == LAUNCHER_FIND_SAMPLE) {
+            const std::vector<uint8_t> file = shell_find_file(d, e.file, 0, 0);
+            if (!file.empty() && psx_bzz_sound(file.data(), file.size(), e.channel, &s)) c = shell_find_clip(s);
         } else if (PsxVab* bank = psx_vab_open(d, e.file, e.vh, e.vb)) {
             if (e.kind == LAUNCHER_FIND_TUNE) {
                 if (psx_vab_tune(bank, d, e.file, e.seq, &s)) c = shell_find_clip(s);
@@ -2250,17 +2294,18 @@ void shell_finds_poll(LauncherModel* m) {
             }
             psx_vab_free(bank);
         }
-        if (begun || !c.on_stage().samples) continue;
+        if (begun || !c.found()) continue;
         ++f.clips;
     }
-    if (f.clips && !f.clip[f.clip_open].on_stage().samples)
+    if (f.clips && !f.clip[f.clip_open].found())
         for (int i = finds->sounds - 1; i >= 0; --i)
-            if (f.clip[i].on_stage().samples) f.clip_open = i;
+            if (f.clip[i].found()) f.clip_open = i;
     for (int i = 0; i < finds->pictures; ++i) {
         const LauncherFindPicture& e = finds->picture[i];
-        std::vector<uint8_t> file(e.size), rgba((size_t)e.w * (size_t)e.h * 4u);
-        if (psx_disc_read_file(d, e.file, e.offset, file.data(), file.size()) != file.size() ||
-            !psx_bs_decode(file.data(), file.size(), e.w, e.h, rgba.data())) continue;
+        const std::vector<uint8_t> file = shell_find_file(d, e.file, e.offset, e.size);
+        std::vector<uint8_t> rgba((size_t)e.w * (size_t)e.h * 4u);
+        if (file.empty() || !(e.parts[0] ? psx_bzz_screen(file.data(), file.size(), e.parts, e.w, e.h, rgba.data())
+                                         : psx_bs_decode(file.data(), file.size(), e.w, e.h, rgba.data()))) continue;
         f.picture[i] = launcher_texture_from_rgba(rgba.data(), e.w, e.h);
         if (f.picture[i].id) ++f.pictures;
     }
@@ -2306,7 +2351,7 @@ void shell_draw_find(const LauncherTheme& th, const LauncherFind& e, PsxModel* a
     v.last = e.last;
     const int poses = e.last - e.first + 1;
     const int looks = e.texture_last - e.texture_first + 1;
-    if (f.play && poses > 1) f.pose += io.DeltaTime * kShellFindPosesPerSecond;
+    if (f.play && poses > 1) f.pose += io.DeltaTime * (psx_model_rate(actor) > 0.0f ? psx_model_rate(actor) : kShellFindPosesPerSecond);
     if (f.play && looks > 1) f.worn = std::fmod(f.worn + io.DeltaTime, looks * kShellFindLookSeconds);
     f.pose = std::fmod(f.pose, (float)poses);   // the last pose runs on into the first
     const int at = std::min((int)f.pose, poses - 1);
@@ -2637,7 +2682,7 @@ float shell_draw_find_sounds(const LauncherTheme& th, ImVec2 o, float w, float l
     int n = 0;
     for (int i = 0; i < finds->sounds; ++i) {
         ShellFindClip& c = f.clip[i];
-        if (!c.on_stage().samples) continue;
+        if (!c.found()) continue;
         const ImVec2 a(o.x + (n % across) * (tile_w + tile_gap), o.y + (n / across) * (row + tile_gap));
         const ShellFindSpot s = shell_find_button(th, LAUNCHER_FINDS + i, f.clip_open == i, a, ImVec2(a.x + tile_w, a.y + row));
         const bool playing = f.clip_playing == i;
@@ -2659,12 +2704,14 @@ float shell_draw_find_sounds(const LauncherTheme& th, ImVec2 o, float w, float l
 
     // The stage: the sound's shape, filling as it plays. A press plays it from there.
     const LauncherFindSound& e = finds->sound[f.clip_open];
+    shell_finds_fetch(f.clip_open);
     ShellFindClip& entry = f.clip[f.clip_open];
     const ShellFindClip& c = entry.on_stage();
     const bool playing = f.clip_playing == f.clip_open;
     const auto [sa, sb] = shell_find_box(o, w, h, list_w, gap);
     char where[128];
     if (e.kind == LAUNCHER_FIND_CHANNEL) snprintf(where, sizeof where, "%s, %s %d", e.file, ui_text("channel"), e.channel);
+    else if (e.kind == LAUNCHER_FIND_TRACK) snprintf(where, sizeof where, "%s %d", ui_text("CD track"), e.channel);
     else snprintf(where, sizeof where, "%s", e.file);
     const float top = shell_find_stage(th, sa, sb, pad, e.name, e.about[0] ? e.about : where) + px(16.0f);
     const float button = px(40.0f), foot = sb.y - pad - button;

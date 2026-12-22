@@ -10,7 +10,7 @@
 
 // Every format the launcher can read. A new game's own is one file beside
 // this one, and a line here.
-static const PsxModelFormat* const k_formats[] = {&psx_model_3dactor};
+static const PsxModelFormat* const k_formats[] = {&psx_model_3dactor, &psx_model_bzz};
 
 // Baked light evened out, so that every model is shown the same way.
 static void even_light(PsxModel* a) {
@@ -29,7 +29,9 @@ static void even_light(PsxModel* a) {
         for (int j = 0; j < 3; ++j) a->tris[i].c[j] *= gain;
 }
 
-PsxModel* psx_model_parse(const uint8_t* data, size_t len) {
+PsxModel* psx_model_parse(const uint8_t* data, size_t len) { return psx_model_parse_item(data, len, 0); }
+
+PsxModel* psx_model_parse_item(const uint8_t* data, size_t len, int item) {
     if (!data || len > 16u * 1024 * 1024) return NULL;
     const PsxModelFormat* format = NULL;
     for (size_t i = 0; !format && i < sizeof k_formats / sizeof k_formats[0]; ++i)
@@ -37,6 +39,7 @@ PsxModel* psx_model_parse(const uint8_t* data, size_t len) {
     PsxModel* a = format ? (PsxModel*)calloc(1, sizeof *a) : NULL;
     if (!a) return NULL;
     a->format = format;
+    a->item = item;
     a->poses = 1;
     a->fit_first = -1;
     if (!format->open(a, data, len) || a->vert_count <= 0 || a->tri_count <= 0 || a->part_count <= 0) goto bad;
@@ -67,6 +70,7 @@ void psx_model_free(PsxModel* a) {
 
 int psx_model_triangles(const PsxModel* a) { return a ? a->tri_count : 0; }
 int psx_model_frames(const PsxModel* a) { return a ? a->poses : 0; }
+float psx_model_rate(const PsxModel* a) { return a ? a->rate : 0.0f; }
 
 static void pose(PsxModel* a, int f, int slot) { a->format->pose(a, f, slot); }
 

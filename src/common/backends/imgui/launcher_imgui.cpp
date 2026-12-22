@@ -38,6 +38,7 @@
 #include "launcher_mod_preparation.h"
 #include "recomp_moderation.h"   // local ignore/block list (online only)
 #include "consoles/n64/n64_binds.h"   // RUI_N64_FIELD_* for the pad-capture path
+#include "consoles/psx/psx_bzz.h"      // menu screens and models out of .BZZ archives ([finds])
 #include "consoles/psx/psx_disc_art.h" // pictures read from the player's disc ([map] card)
 #include "consoles/psx/psx_model.h"    // 3D models read from the player's disc ([finds] model)
 #include "consoles/psx/psx_vab.h"      // ...and its music and sound banks (tune, kit)

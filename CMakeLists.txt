@@ -230,12 +230,21 @@ if(BUILD_TESTING)
 
     # 3D models off a PS1 disc: a model made up here, no game data.
     add_executable(recomp-ui-psx-model-test tests/psx_model_test.c src/consoles/psx/psx_model.c
-        src/consoles/psx/psx_model_3dactor.c)
+        src/consoles/psx/psx_model_3dactor.c src/consoles/psx/psx_model_bzz.c src/consoles/psx/psx_bzz.c)
     target_include_directories(recomp-ui-psx-model-test PRIVATE src/consoles/psx)
     if(NOT WIN32)
         target_link_libraries(recomp-ui-psx-model-test PRIVATE m)
     endif()
     add_test(NAME recomp-ui-psx-model COMMAND $<TARGET_FILE:recomp-ui-psx-model-test>)
+
+    # A .BZZ archive made up here: a model that moves, and a menu screen.
+    add_executable(recomp-ui-psx-bzz-test tests/psx_bzz_test.c src/consoles/psx/psx_model.c
+        src/consoles/psx/psx_model_3dactor.c src/consoles/psx/psx_model_bzz.c src/consoles/psx/psx_bzz.c)
+    target_include_directories(recomp-ui-psx-bzz-test PRIVATE src/consoles/psx)
+    if(NOT WIN32)
+        target_link_libraries(recomp-ui-psx-bzz-test PRIVATE m)
+    endif()
+    add_test(NAME recomp-ui-psx-bzz COMMAND $<TARGET_FILE:recomp-ui-psx-bzz-test>)
 
     # Sound off a PS1 disc: a disc made up here, no game data.
     add_executable(recomp-ui-psx-xa-test tests/psx_xa_test.c src/consoles/psx/psx_xa.c

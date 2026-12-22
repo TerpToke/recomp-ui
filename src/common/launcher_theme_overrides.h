@@ -226,6 +226,9 @@ const LauncherMap* launcher_theme_game_map(void);
 //            ; "4-21 in place" keeps a run that covers ground on the spot.
 //            ; "0 textures 0-6" shows its textures 0 to 6 in turn, for a
 //            ; sign the game would have changed the words on
+//   model  = Knarf, LEVEL0/KNARF04.BZZ#8, 0, 0, 0-131, What it is.
+//            ; a file that holds many models: # and which one, and size 0 for
+//            ; the whole file (PS1: consoles/psx/psx_model_bzz.c)
 //   more   = Throne, ...                     ; the same, as a small tile under
 //            ; the models: they get the big cards and come first
 //   move   = Howl, ...                       ; the same, in a list of its own:
@@ -233,6 +236,12 @@ const LauncherMap* launcher_theme_game_map(void);
 //   sound  = Clip 1, XA/XA1.XA, 12, What it is, in a line.
 //            ; name, file, channel, then anything to say about it (PS1:
 //            ; consoles/psx/psx_xa.h)
+//   track  = Track 4, 4, What it is.
+//            ; a CD audio track by its number, for a disc with its music on
+//            ; tracks of its own. Listed with the sounds.
+//   sample = Growl, LEVEL3E/3E.BZZ, 40, What it is.
+//            ; one recording out of an archive's sound bank, counted from 0
+//            ; (PS1: consoles/psx/psx_bzz.h). Listed with the sounds.
 //   tune   = Title Tune, GAME.BAF, 0x100, 0x2000, 0x1000, What it is.
 //            ; a .SEQ and the bank it is played on: name, file, where the
 //            ; tune, the bank's header and its sounds start (consoles/psx/
@@ -244,6 +253,10 @@ const LauncherMap* launcher_theme_game_map(void);
 //            ; it adds to that one
 //   picture = Old Map, GAME.BAF, 0x3000, 27680, 512x240, What it is.
 //            ; name, file, offset, size, pixels (an MDEC still), shown 4:3
+//   screen = Old Menu, LEVEL0/TITLE.BZZ, 45@0:0 10@144:32, 512x240, What it is.
+//            ; a screen put back together from the pictures in an archive:
+//            ; which picture @ x : y, in the order they are drawn (PS1:
+//            ; consoles/psx/psx_bzz.h). Listed with the pictures.
 //   note   = A secret reset, Hold Select, then Start.
 //            ; a find there is nothing to show of: title, then the words
 //   frame  = img/frame.png, 160, 64, 20
@@ -262,23 +275,25 @@ const LauncherMap* launcher_theme_game_map(void);
 #define LAUNCHER_FINDS 96   // models and moves together
 typedef struct {
     char name[32], file[64], about[200];
-    unsigned offset, size;
+    unsigned offset, size;   // size 0: the whole file
+    int item;                // which model in it, 0 for a file of one
     int first, last, in_place;
     int texture_first, texture_last;   // -1: each its own
     int small;   // a `more` line
     int move;    // a `move` line
 } LauncherFind;
 #define LAUNCHER_FIND_SOUNDS 32
-enum { LAUNCHER_FIND_CHANNEL, LAUNCHER_FIND_TUNE, LAUNCHER_FIND_KIT };
+enum { LAUNCHER_FIND_CHANNEL, LAUNCHER_FIND_TUNE, LAUNCHER_FIND_KIT, LAUNCHER_FIND_TRACK, LAUNCHER_FIND_SAMPLE };
 typedef struct {
     char name[32], file[64], about[200];
-    int kind, channel;        // `channel` for a `sound` line
+    int kind, channel;        // `channel` for a `sound` line, or a `track`'s or `sample`'s number
     unsigned seq, vh, vb;     // where a `tune` or a `kit` is
     uint64_t only;            // a kit's sounds, a bit each; 0 = all
 } LauncherFindSound;
 #define LAUNCHER_FIND_PICTURES 16
 typedef struct {
     char name[32], file[64], about[200];
+    char parts[160];          // a `screen` line's pictures; empty for a still
     unsigned offset, size;
     int w, h;
 } LauncherFindPicture;

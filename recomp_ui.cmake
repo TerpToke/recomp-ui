@@ -247,6 +247,8 @@ function(recomp_target_launcher_ui TGT)
         ${RUI_SRC}/consoles/psx/psx_disc_art.c     # pictures read from the player's disc ([map] card)
         ${RUI_SRC}/consoles/psx/psx_model.c        # 3D models read from the player's disc ([finds] model)
         ${RUI_SRC}/consoles/psx/psx_model_3dactor.c # ...one file for each game's model format
+        ${RUI_SRC}/consoles/psx/psx_model_bzz.c    # ...Jersey Devil's
+        ${RUI_SRC}/consoles/psx/psx_bzz.c          # ...and the archives they are in ([finds] screen)
         ${RUI_SRC}/consoles/psx/psx_xa.c           # sounds read from the player's disc ([finds] sound)
         ${RUI_SRC}/consoles/psx/psx_vab.c          # ...and its sound banks and sequenced music
         ${RUI_SRC}/consoles/psx/psx_start_from.cpp # "Start from": a title's save states
