@@ -1,6 +1,7 @@
 #pragma once
 #include "launcher_model.h"
 #include "launcher_mod_visibility.h"
+#include "launcher_theme_overrides.h"
 
 #include <string.h>
 
@@ -14,6 +15,7 @@ static inline const char* launcher_settings_group(const char* package) {
     if (!strcmp(package, "psx.enhancement.enhanced-audio") ||
         !strcmp(package, "psx.feature.rewind")) return "General";
     if (!strcmp(package, "psx.runtime.settings")) return "Runtime";
+    if (launcher_theme_game_display_mod(package)) return "Display";  /* the title's choice */
     return NULL;
 }
 

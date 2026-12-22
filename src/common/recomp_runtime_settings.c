@@ -39,6 +39,44 @@ static void add_item(RecompRuntimeUiItem *items, size_t *count,
     item->choice_values = choice_values;
 }
 
+static int place_matches(const RecompRuntimeUiPlace *place, const char *key) {
+    const size_t n = place->key ? strlen(place->key) : 0;
+    if (!n || !key) return 0;
+    if (place->key[n - 1] == '*') return strncmp(place->key, key, n - 1) == 0;
+    return strcmp(place->key, key) == 0;
+}
+
+/* Reorders items (and their confirm prompts, when there are any) by the host's
+ * layout. Returns 0 when out of memory, with both arrays untouched. */
+static int apply_layout(RecompRuntimeUiItem *items, const char **prompts, size_t count,
+                        const RecompRuntimeUiPlace *layout, size_t layout_count) {
+    if (!layout || !layout_count || !count) return 1;
+    RecompRuntimeUiItem *moved = (RecompRuntimeUiItem *)calloc(count, sizeof(*moved));
+    const char **moved_prompts = (const char **)calloc(count, sizeof(*moved_prompts));
+    unsigned char *taken = (unsigned char *)calloc(count, 1);
+    if (!moved || !moved_prompts || !taken) {
+        free(moved); free(moved_prompts); free(taken);
+        return 0;
+    }
+    size_t out = 0;
+    /* The extra pass takes every row the layout did not name. */
+    for (size_t p = 0; p <= layout_count; ++p) {
+        const RecompRuntimeUiPlace *place = p < layout_count ? &layout[p] : NULL;
+        for (size_t i = 0; i < count; ++i) {
+            if (taken[i] || (place && !place_matches(place, items[i].key))) continue;
+            taken[i] = 1;
+            moved[out] = items[i];
+            if (place && place->section) moved[out].section = place->section;
+            if (prompts) moved_prompts[out] = prompts[i];
+            ++out;
+        }
+    }
+    memcpy(items, moved, count * sizeof(*items));
+    if (prompts) memcpy(prompts, moved_prompts, count * sizeof(*prompts));
+    free(moved); free(moved_prompts); free(taken);
+    return 1;
+}
+
 RecompRuntimeUi *recomp_runtime_ui_create_standard(
     const RecompRuntimeUiStandardConfig *standard) {
     if (!standard) return NULL;
@@ -201,6 +239,11 @@ RecompRuntimeUi *recomp_runtime_ui_create_standard(
         memcpy(items + count, standard->extra_items,
                standard->extra_item_count * sizeof(*items));
         count += standard->extra_item_count;
+    }
+
+    if (!apply_layout(items, confirm_prompts, count, standard->layout, standard->layout_count)) {
+        free(items); free(confirm_prompts); free(view_choices); free(view_values);
+        return NULL;
     }
 
     RecompRuntimeUiConfig menu = standard->menu;

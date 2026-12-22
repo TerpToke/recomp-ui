@@ -236,6 +236,41 @@ int main() {
     in(T);
     CHECK(p->is_open(p->ctx));
 
+    // A layout orders the whole menu: named rows first, in its order, filed
+    // where it says; a "*" takes every match; unknown names are ignored; the
+    // rest keep their order. A moved standard action still asks twice.
+    in(T);
+    p->detach(p->ctx);
+    {
+        static const RecompRuntimeUiPlace kLayout[] = {
+            {RECOMP_RUNTIME_UI_KEY_RESUME, "Game"},
+            {RECOMP_RUNTIME_UI_KEY_QUIT, "Game"},
+            {"no.such.row", "Nowhere"},
+            {"title.*", nullptr},
+            {"graphics.vsync", "Display"},
+        };
+        RecompUiPsxTitleRows laid = rows;
+        laid.layout = kLayout;
+        laid.layout_count = sizeof kLayout / sizeof kLayout[0];
+        recomp_ui_psx_menu_set_title_rows(&laid);
+        CHECK(p->attach(p->ctx, nullptr, nullptr, &host) == 1);
+        in(T);
+        RecompRuntimeUi *u = rui_psx::model();
+        CHECK(u->section_count > 3 && !std::strcmp(u->sections[0], "Game") &&
+              !std::strcmp(u->sections[1], "Smashing") && !std::strcmp(u->sections[2], "Display"));
+        for (size_t i = 0; i < u->section_count; ++i) CHECK(std::strcmp(u->sections[i], "Nowhere"));
+        CHECK(!std::strcmp(u->config.items[0].key, RECOMP_RUNTIME_UI_KEY_RESUME));
+        CHECK(go("Display", "graphics.vsync"));
+        CHECK(!go("Graphics", "graphics.vsync"));
+        CHECK(go("System", RECOMP_RUNTIME_UI_KEY_PAUSE_IN_MENU));   // not named: stays put
+        CHECK(go("Smashing", "title.perf"));
+        CHECK(go("Game", RECOMP_RUNTIME_UI_KEY_QUIT));
+        g_exit = -1;
+        in(A); CHECK(g_exit == -1);
+        in(A); CHECK(g_exit == PSX_MENU_EXIT_QUIT);
+        if (!p->is_open(p->ctx)) in(T);
+    }
+
     // Clearing the rows: the next attach has no Smashing section.
     in(T);
     p->detach(p->ctx);

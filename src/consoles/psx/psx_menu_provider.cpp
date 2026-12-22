@@ -430,6 +430,10 @@ int p_attach(void *, void *, void *, const PsxMenuHost *host) {
     }
     cfg.extra_items = g_items;
     cfg.extra_item_count = n;
+    if (g_has_title) {
+        cfg.layout = g_title.layout;
+        cfg.layout_count = g_title.layout_count;
+    }
     g_ui = recomp_runtime_ui_create_standard(&cfg);
     if (!g_ui) { g_host = nullptr; return 0; }
     return 1;

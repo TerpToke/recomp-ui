@@ -2257,7 +2257,11 @@ void row_label(const char* text, const LauncherTheme& th, float col_w = 0.0f) {
  * than colliding with the text.
  */
 static bool g_psx_compact_settings=false;
+// Which half of draw_display_controls the PSX sidebar is drawing.
+enum { PSX_DISPLAY_PART_ALL, PSX_DISPLAY_PART_SCREEN, PSX_DISPLAY_PART_GRAPHICS };
+static int g_psx_display_part=PSX_DISPLAY_PART_ALL;
 static void draw_psx_picture_controls(LauncherModel* m);
+static void psx_title_display_mods(LauncherModel* m);
 /* The label column of a compact (PSX) settings row. Labels take whatever the
  * card leaves beside a full-width control, so a wide card keeps its labels on
  * one line and every control starts at the same x -- checkboxes, fields and
@@ -6232,8 +6236,13 @@ void draw_render_pipeline_controls(LauncherModel* m, const LauncherTheme& th) {
 }
 
 void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
-    eyebrow("DISPLAY");
-    if (g_psx_compact_settings) draw_psx_picture_controls(m);
+    // The PSX sidebar shows this list as two sections: Display (the window and
+    // how frames reach the screen) and Graphics (how frames are drawn). Every
+    // other caller leaves the part at ALL and gets one list.
+    const bool on_screen = g_psx_display_part != PSX_DISPLAY_PART_GRAPHICS;
+    const bool drawing   = g_psx_display_part != PSX_DISPLAY_PART_SCREEN;
+    eyebrow(on_screen ? "DISPLAY" : "GRAPHICS");
+    if (g_psx_compact_settings && on_screen) psx_title_display_mods(m);
 
     // PS2 owns density/aspect in Mods and currently applies only window mode
     // from this card. Legacy scale/filter rows have no host consumer here.
@@ -6243,6 +6252,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
     }
 
     if (!any_deep_display(m)) {
+        if (!on_screen) { draw_psx_picture_controls(m); return; }
         // ---- legacy minimal surface (SNES/NES etc.) ---------------------------
         // Labels at the left edge, controls at the right (row_label_right), so
         // no measuring pass over the labels is needed and the card reads as a
@@ -6356,7 +6366,9 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
     // loads, Fullscreen.
     // Labels left, controls right (row_label_right), same as the legacy card.
     const float cb = ImGui::GetFrameHeight();   // a checkbox is square
-    if (m->has_window_size) {
+    if (!on_screen) {
+        // Graphics starts at the renderer; the window rows are on Display.
+    } else if (m->has_window_size) {
         const float ww = settings_cycle_w(m, "Window size", th,
             launcher_model_cycle_window_size, launcher_model_window_size_label);
         row_label_right("Window size", th, ww);
@@ -6369,7 +6381,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
     // NES module rows can appear on this branch too (has_renderer puts NES
     // on the deep surface): integer scaling right under the window row,
     // mirroring the legacy branch's ordering.
-    if (m->has_integer_scale) {
+    if (on_screen && m->has_integer_scale) {
         row_label_right("Integer scaling", th, cb);
         bool is = m->s.integer_scale != 0;
         if (ImGui::Checkbox("##intscale", &is)) launcher_model_toggle_integer_scale(m);
@@ -6377,7 +6389,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
 
     /* renderer_offered, not has_renderer: a host that declares its renderers
      * may declare NONE, and an empty dropdown is worse than no row. */
-    if (launcher_model_renderer_offered(m)) {
+    if (drawing && launcher_model_renderer_offered(m)) {
         /* A list, not a cycle button. The vocabulary is up to five entries on
          * hosts that supply their own (Auto / D3D11 / D3D9 / OpenGL /
          * Software), and reaching the last one by clicking through the other
@@ -6414,8 +6426,9 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
             ImGui::TextColored(col(th.text_muted), "%s", ui_text(note));
     }
 
-    draw_render_pipeline_controls(m, th);
-    if (m->has_automatic_quality) {
+    if (drawing) draw_render_pipeline_controls(m, th);
+    if (g_psx_compact_settings && drawing) draw_psx_picture_controls(m);
+    if (drawing && m->has_automatic_quality) {
         row_label_right("Automatic quality", th, cb);
         bool automatic = m->s.automatic_quality != 0;
         if (ImGui::Checkbox("##automatic_quality", &automatic))
@@ -6427,7 +6440,9 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         ImGui::PopTextWrapPos();
     }
 
-    if (launcher_model_internal_resolution_offered(m)) {
+    if (!drawing) {
+        // Resolution is a Graphics row.
+    } else if (launcher_model_internal_resolution_offered(m)) {
         /* The host's own resolution vocabulary (PSX: Native / 720p / 1080p /
          * 1440p / 4K / 5K / 8K / Match display, plus any legacy Nx entry it
          * synthesized). A list for the same reason Renderer is one: eight
@@ -6477,8 +6492,8 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
     // Universal fullscreen row (every console — no longer gated on the
     // vestigial has_fullscreen_toggle). A tri-state dropdown, so Exclusive is
     // both reachable and visible without pressing through the other two.
-    row_fullscreen(m, th);
-    if (m->num_display_layouts > 0) {
+    if (on_screen) row_fullscreen(m, th);
+    if (on_screen && m->num_display_layouts > 0) {
         /* These labels come from the HOST, and a button (unlike a combo) does
          * not elide, so it is as wide as the widest layout name it cycles
          * through. Right-anchored like every other row. */
@@ -6491,9 +6506,11 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
             launcher_model_cycle_display_layout(m);
         ImGui::PopID();
     }
-    draw_aspect_row(m, th);
+    if (on_screen) draw_aspect_row(m, th);
 
-    if (m->has_sharp_filter) {
+    if (!drawing) {
+        // Filters are Graphics rows.
+    } else if (m->has_sharp_filter) {
         const float fw = settings_cycle_w(m, "Scaling filter", th,
             launcher_model_cycle_scaling_filter, launcher_model_scaling_filter_label);
         row_label_right("Scaling filter", th, fw);
@@ -6512,7 +6529,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         if (ImGui::Checkbox("##filter", &filter)) launcher_model_toggle_filter(m);
     }
 
-    if (m->has_frame_blend) {
+    if (drawing && m->has_frame_blend) {
         row_label_right("Frame blending", th, cb);
         bool fb = m->s.frame_blend != 0;
         if (ImGui::Checkbox("##frame_blend", &fb))
@@ -6525,7 +6542,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
                 "little motion ghosting.");
     }
 
-    if (m->has_antialiasing) {
+    if (drawing && m->has_antialiasing) {
         const float aw = settings_cycle_w(m, "Antialiasing", th,
             launcher_model_cycle_aa, launcher_model_aa_label);
         row_label_right("Antialiasing", th, aw);
@@ -6539,7 +6556,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
      * the rasterizer's textures, this scales a decoded video frame up to the
      * window, and the good answer differs between the two. Antialiasing off
      * means nearest everywhere, so the row has nothing to say then. */
-    if (m->has_fmv_filter) {
+    if (drawing && m->has_fmv_filter) {
         const float vw = settings_cycle_w(m, "FMV filtering", th,
             launcher_model_cycle_fmv_filter, launcher_model_fmv_filter_label);
         row_label_right("FMV filtering", th, vw);
@@ -6559,20 +6576,20 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         ImGui::PopID();
     }
 
-    if (m->has_affine_filter) {
+    if (drawing && m->has_affine_filter) {
         row_label_right("Affine background smoothing", th, cb);
         bool affine = m->s.affine_filter != 0;
         if (ImGui::Checkbox("##affine_filter", &affine))
             launcher_model_toggle_affine_filter(m);
     }
 
-    draw_shader_row(m, th);
+    if (drawing) draw_shader_row(m, th);
 
     /* No Perspective textures (or geometry correction) row: psxrecomp's PGXP
      * Precision mod owns both on the Mods page, and GameInfo
      * .has_geometry_precision is ignored. */
 
-    if (m->has_screen_kind) {
+    if (drawing && m->has_screen_kind) {
         // As wide as the longest model this console offers ("Super Game Boy
         // (No Border)"); shorter models (e.g. "DMG") center within it.
         const float kw = settings_cycle_w(m, "Screen model", th,
@@ -6585,7 +6602,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
     // Scanlines: darken every other display line for a CRT look. Independent of
     // the Screen model colour filter above — the two compose. The strength row
     // only appears once it is on.
-    if (m->has_scanlines) {
+    if (drawing && m->has_scanlines) {
         row_label("Scanlines", th);
         bool sl = m->s.scanlines != 0;
         if (ImGui::Checkbox("##scanlines", &sl))
@@ -6609,7 +6626,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
     // Frame interpolation is only meaningful under OpenGL (Software has no
     // interpolation pass); Presentation target only matters once frame
     // interpolation is actually on.
-    if (m->has_frame_interp && (!m->has_renderer || m->s.renderer)) {
+    if (on_screen && m->has_frame_interp && (!m->has_renderer || m->s.renderer)) {
         row_label_right("Frame interpolation", th, cb);
         bool fi = m->s.frame_interp != 0;
         if (ImGui::Checkbox("##fi", &fi)) launcher_model_toggle_frame_interp(m);
@@ -6624,7 +6641,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
 
     // VSync sits with frame interpolation because both decide how a finished
     // frame reaches the panel, not how it is drawn.
-    if (m->has_vsync && !draw_vsync_overridden_row(m, th)) {
+    if (on_screen && m->has_vsync && !draw_vsync_overridden_row(m, th)) {
         const float vw = vsync_combo_w(m, th);
         row_label_right("VSync", th, vw);
         ImGui::SetNextItemWidth(vw);
@@ -6647,13 +6664,13 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         }
     }
 
-    if (m->has_skip_fmv) {
+    if (on_screen && m->has_skip_fmv) {
         row_label_right("Skip FMVs", th, cb);
         bool sk = m->s.auto_skip_fmv != 0;
         if (ImGui::Checkbox("##skipfmv", &sk)) launcher_model_toggle_skip_fmv(m);
     }
 
-    if (m->has_rewind_depth) {
+    if (on_screen && m->has_rewind_depth) {
         row_label_right("Rewind", th, cb);
         bool rewind_on = m->s.rewind_enabled != 0;
         if (ImGui::Checkbox("##rewind_enabled", &rewind_on))
@@ -6693,7 +6710,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
     /* Run-ahead sits with Rewind rather than with the filters: both spend
      * machine snapshots to move the player in time, and neither changes how
      * a frame is drawn. */
-    if (m->has_run_ahead) row_run_ahead(m, th);
+    if (on_screen && m->has_run_ahead) row_run_ahead(m, th);
 
     /* Turbo loads is deliberately NOT a Display row on any console. Load
      * acceleration is owned by the framework's Mods catalog (Fast Loading /
@@ -6712,7 +6729,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
     // per-pack coverage. A second, blinder picker in this panel could only
     // fight it — so this panel does the one thing it is better placed to do,
     // which is flip the pack off and on without leaving the game.
-    if (m->hdpack_supported) {
+    if (drawing && m->hdpack_supported) {
         bool on = m->s.hdpack_enabled != 0;
         if (ImGui::Checkbox(ui_text("HD textures"), &on))
             launcher_model_toggle_hdpack(m);

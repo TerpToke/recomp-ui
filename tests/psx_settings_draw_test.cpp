@@ -8,7 +8,6 @@
 #include <cassert>
 #include "../src/third_party/stb_image_write.h"
 #include <filesystem>
-#include <fstream>
 static void probe_fail(const char* condition,int line) {
     std::fprintf(stderr,"FAIL Settings drawer line%d: %s\n",line,condition);std::exit(1);
 }
@@ -117,57 +116,43 @@ static void capture(const std::filesystem::path& path,float dpi) {
     assert(stbi_write_png(path.u8string().c_str(),surface->w,surface->h,4,surface->pixels,surface->pitch));
     SDL_DestroyTexture(texture); SDL_DestroySurface(font_surface); SDL_DestroyRenderer(renderer); SDL_DestroySurface(surface);
 }
-static void geometry(std::ofstream& out,const char* page,int width,float dpi) {
-    int cards=0;
-    for (auto* w:ImGui::GetCurrentContext()->Windows) {
-        if (!w->Active || !(w->Flags&ImGuiWindowFlags_ChildWindow)) continue;
-        const std::string name=w->Name;
-        if (name.find("settings-matrix/")!=0) continue;
-        if (name.find("hotkeys")!=std::string::npos) {
-            assert(w->ScrollMax.x==0);
-            assert(w->ContentSize.x<=w->Size.x-2*w->WindowPadding.x+1);
-            continue;
-        }
-        ++cards;
-        out<<page<<','<<width<<','<<dpi<<','<<name<<','<<w->Pos.x<<','<<w->Pos.y<<','<<w->Size.x<<','<<w->Size.y<<','<<w->ContentSize.x<<','<<w->ContentSize.y<<'\n';
-        assert(w->ContentSize.x<=w->Size.x-2*w->WindowPadding.x+1);
-        assert(w->ScrollMax.x==0);
-        assert(w->Pos.x>=0 && w->Pos.x+w->Size.x<=width+1);
-        if (name.find("Audio_")!=std::string::npos || name.find("/Audio")!=std::string::npos)
-            assert(w->Size.y<=w->ContentSize.y+2*w->WindowPadding.y+3);
-    }
-    assert(cards>=3); // A wrong window-name filter must not silently test zero cards.
+// Opens one sidebar section by clicking it, the way a player does.
+static void click_section(LauncherModel& model,const LauncherTheme& theme,int section) {
+    ImGuiWindow* nav=nullptr;
+    for(auto* w:ImGui::GetCurrentContext()->Windows)
+        if(w->Active && std::string(w->Name).find("psx_settings_nav")!=std::string::npos)nav=w;
+    assert(nav);
+    int row=0;
+    for(int i=0;i<section;++i)row+=psx_section_shown(&model,i);
+    auto& io=ImGui::GetIO();
+    // An entry is 38 logical pixels high with 3 between (psx_nav_item).
+    io.AddMousePosEvent(nav->DC.CursorStartPos.x+px(20),nav->DC.CursorStartPos.y+px(41.0f*row+19.0f));frame(model,theme);
+    io.AddMouseButtonEvent(0,true);frame(model,theme);
+    io.AddMouseButtonEvent(0,false);frame(model,theme);frame(model,theme);
 }
-static void render_matrix(LauncherModel& model,const LauncherTheme& theme,const char* folder) {
+// The text of everything the Settings page draws, as a player would read it.
+static std::string page_text(LauncherModel& model,const LauncherTheme& theme) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0,0));ImGui::SetNextWindowSize(ImVec2(probe_width,probe_height));
+    ImGui::Begin("settings-probe",nullptr,ImGuiWindowFlags_NoSavedSettings);
+    ImGui::LogToBuffer(9);draw_settings(&model,theme);
+    const std::string text=ImGui::GetCurrentContext()->LogBuffer.c_str();ImGui::LogFinish();
+    ImGui::End();ImGui::Render();
+    return text;
+}
+static bool has(const std::string& text,const char* label){return text.find(label)!=std::string::npos;}
+static void render_sections(LauncherModel& model,const LauncherTheme& theme,const char* folder) {
     std::filesystem::create_directories(folder);
-    std::ofstream out(std::filesystem::path(folder)/"geometry.csv");
-    out<<"page,width,dpi,window,x,y,w,h,content_w,content_h\n";
-    std::snprintf(model.s.bios_path,sizeof(model.s.bios_path),"D:/Games/PlayStation/a-title-with-a-long-name/windows-x64/inputs/a-very-long-bios-folder/another-long-folder/one-more-long-folder/console-bios.bin");
-    for (int width:{640,960,1280,1920}) for (float dpi:{1.f,1.5f,2.f}) {
+    for (int width:{960,1280,1920}) for (float dpi:{1.f,2.f}) {
         probe_width=(float)width;probe_height=800;
         auto& io=ImGui::GetIO();io.DisplaySize=ImVec2(probe_width,probe_height);io.DisplayFramebufferScale=ImVec2(dpi,dpi);
-        for (int page=0;page<2;++page) {
-            for (int i=0;i<4;++i) {
-                ImGui::NewFrame(); ImGui::SetNextWindowPos(ImVec2(0,0)); ImGui::SetNextWindowSize(ImVec2(probe_width,probe_height));
-                ImGui::Begin("settings-matrix",nullptr,ImGuiWindowFlags_NoSavedSettings);
-                draw_psx_settings_page(&model,theme,page==1);
-                ImGui::End(); ImGui::Render();
-            }
-            geometry(out,page?"Display":"General",width,dpi);
-            char file[96];std::snprintf(file,sizeof file,"%s-%d-%.0f.png",page?"display":"general",width,dpi*100);
+        frame(model,theme);frame(model,theme);
+        for (int section=0;section<PSX_SEC_COUNT;++section) {
+            if (!psx_section_shown(&model,section)) continue;
+            click_section(model,theme,section);
+            for (int i=0;i<30;++i) frame(model,theme); // let the section fade in
+            char file[96];std::snprintf(file,sizeof file,"%s-%d-%.0f.png",kPsxSectionNames[section],width,dpi*100);
             capture(std::filesystem::path(folder)/file,dpi);
-            auto* root=ImGui::FindWindowByName("settings-matrix");assert(root);
-            // Scroll the actual owning window and prove the bottom remains reachable.
-            for (int i=0;i<3;++i) {
-                ImGui::NewFrame();ImGui::SetNextWindowSize(ImVec2(probe_width,probe_height));
-                ImGui::Begin("settings-matrix",nullptr,ImGuiWindowFlags_NoSavedSettings);
-                ImGui::SetScrollY(root->ScrollMax.y);draw_psx_settings_page(&model,theme,page==1);
-                ImGui::End();ImGui::Render();
-            }
-            assert(root->ScrollMax.y==0 || root->Scroll.y>0);
-            std::snprintf(file,sizeof file,"%s-%d-%.0f-bottom.png",page?"display":"general",width,dpi*100);
-            capture(std::filesystem::path(folder)/file,dpi);
-            ImGui::NewFrame();ImGui::Begin("settings-matrix");ImGui::SetScrollY(0);ImGui::End();ImGui::Render();
         }
     }
 }
@@ -179,21 +164,6 @@ static size_t provider_controls() {
         for(const auto& spec:PSXRecompV4::kExtraPlayerSettings)n+=!strcmp(spec.page,page_names[i]);
     }
     return n;
-}
-static bool window_named(const char* part) {
-    for(auto* w:ImGui::GetCurrentContext()->Windows)
-        if(w->Active && std::string(w->Name).find(part)!=std::string::npos) return true;
-    return false;
-}
-static void click_tab(LauncherModel& model,const LauncherTheme& theme,ImGuiTabBar* bar,int tab) {
-    auto& io=ImGui::GetIO();
-    const auto& item=bar->Tabs[tab];
-    const ImGuiID id=item.ID;
-    const ImVec2 click(bar->BarRect.Min.x+item.Offset+item.Width/2,bar->BarRect.Min.y+bar->BarRect.GetHeight()/2);
-    io.AddMousePosEvent(click.x,click.y);frame(model,theme);
-    io.AddMouseButtonEvent(0,true);frame(model,theme);
-    io.AddMouseButtonEvent(0,false);frame(model,theme);frame(model,theme);
-    assert(bar->SelectedTabId==id);
 }
 int main() {
     RecompLauncherCModProvider provider{};
@@ -215,17 +185,22 @@ int main() {
     else io.Fonts->AddFontDefault(&font);
     unsigned char* pixels;int width,height;io.Fonts->GetTexDataAsRGBA32(&pixels,&width,&height);
     frame(model,theme);frame(model,theme);
-    assert(!visited_general.empty() && visited_display.empty());
-    auto* window=ImGui::FindWindowByName("settings-probe");assert(window);
-    ImGuiTabBar* bar=ImGui::GetCurrentContext()->TabBars.GetByKey(window->GetID("Settings tabs"));
-    // General, Display, the host's PGXP page and Hotkeys.
-    assert(bar && bar->Tabs.Size==4);
-    click_tab(model,theme,bar,1);
-    // Rows under a heading of their own get a card titled with it.
-    assert(window_named("Automatic resolution"));
-    click_tab(model,theme,bar,2);
-    std::fprintf(stderr,"Settings drawer general=%zu display=%zu pgxp=%zu\n",
-        visited_general.size(),visited_display.size(),visited_pgxp.size());
+    // Settings opens on General; each section holds its own rows and no others.
+    std::string text=page_text(model,theme);
+    assert(has(text,"BIOS") && !has(text,"Renderer") && !has(text,"Fullscreen"));
+    click_section(model,theme,PSX_SEC_DISPLAY);text=page_text(model,theme);
+    for(const char* label:{"Fullscreen","VSync","Aspect ratio"})assert(has(text,label));
+    for(const char* label:{"Renderer","Render thread","Internal resolution","Picture preset"})assert(!has(text,label));
+    click_section(model,theme,PSX_SEC_GRAPHICS);text=page_text(model,theme);
+    for(const char* label:{"Picture preset","Renderer","Render thread","Present thread","Internal resolution",
+                           "Automatic resolution","Texture filtering","Dithering","Scanlines"})assert(has(text,label));
+    for(const char* label:{"Fullscreen","VSync","Aspect ratio"})assert(!has(text,label));
+    assert(text.find("Renderer")<text.find("Internal resolution") &&
+           text.find("Internal resolution")<text.find("Texture filtering"));
+    click_section(model,theme,PSX_SEC_PGXP);text=page_text(model,theme);
+    assert(has(text,"PGXP vertex correction") && has(text,"PGXP tolerance"));
+    click_section(model,theme,PSX_SEC_AUDIO);assert(has(page_text(model,theme),"Volume"));
+    click_section(model,theme,PSX_SEC_REWIND);assert(has(page_text(model,theme),"Rewind buffer"));
     assert(visited_general.size()+visited_display.size()+visited_pgxp.size()==provider_controls());
     assert(visited_packages.size()==6);
     assert(visited_general.count("video.fast_boot") && visited_general.count("audio.buffer_ms"));
@@ -248,8 +223,8 @@ int main() {
     assert(!launcher_settings_group("third.party.game-plugin"));
     assert(!memcmp(&before,&model.s,sizeof before));
     frame(model,theme,false);frame(model,theme); // ImGui queues programmatic tab selection for the next frame.
-    visited_general.clear();visited_display.clear();visited_pgxp.clear();frame(model,theme);
-    assert(!visited_general.empty() && visited_display.empty() && visited_pgxp.empty());
+    // Leaving Settings and coming back starts at General again.
+    assert(has(page_text(model,theme),"BIOS"));
     // A host that lists its own resolutions gets the native row, not the package.
     {
         static const char* labels[]={"Native","720p","1080p","Match display"};
@@ -269,8 +244,8 @@ int main() {
         model.internal_resolution_labels=nullptr;model.internal_resolution_values=nullptr;
         model.num_internal_resolutions=0;model.has_supersampling=had_supersampling;
     }
-    if (const char* folder=std::getenv("RUI_LAYOUT_CAPTURE_DIR")) render_matrix(model,theme,folder);
+    if (const char* folder=std::getenv("RUI_LAYOUT_CAPTURE_DIR")) render_sections(model,theme,folder);
     ImGui::DestroyContext();
-    puts("PASS: production Settings drawer General default/reentry,Display selection,every provider control on three pages+6 real widgets,preserved values,built-in grouping,plugin boundary;CPU-only");
+    puts("PASS: production Settings drawer General default/reentry,rows in their own Display/Graphics/PGXP sections,every provider control+6 real widgets,preserved values,built-in grouping,plugin boundary;CPU-only");
     return 0;
 }

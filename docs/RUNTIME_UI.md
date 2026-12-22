@@ -182,6 +182,9 @@ the same.
   filtering and the internal resolution are not rows: psxrecomp's Image
   Filtering and Internal Resolution mods own them, with the CRT Filter,
   Enhanced Audio and Rewind mods (the Mods page; SETTINGS_STANDARD.md).
+- Order: provider rows, then the title's. A title can lay out the whole menu
+  with `RecompUiPsxTitleRows.layout` (row key, or a prefix ending in `*`, and
+  the section to file it in): the rows it names come first, in its order.
 - Opens with F10 or Ctrl+L, or Select + L3; arrows / Enter / Esc or D-pad /
   Cross / Circle navigate. Each opening starts at the first section.
 - Selection: psxrecomp uses it when the title registers no provider, so
