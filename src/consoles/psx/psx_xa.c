@@ -108,6 +108,35 @@ int psx_xa_read(PsxDisc* d, const char* name, int channel, PsxXaSound* out) {
     return 1;
 }
 
+int psx_cdda_read(PsxDisc* d, int number, PsxXaSound* out) {
+    if (!out) return 0;
+    memset(out, 0, sizeof *out);
+    const uint32_t sectors = psx_disc_audio_sectors(d, number);
+    if (!sectors || sectors > 75u * 60 * 20) return 0;   // 20 minutes
+    enum { SIDE = 2352 / 4 };                            // samples a side in a sector
+    uint8_t* raw = (uint8_t*)malloc((size_t)sectors * 2352);
+    if (!raw) return 0;
+    const int frames = (int)psx_disc_read_audio(d, number, 0, sectors, raw) * SIDE;
+    out->channels = 2;
+    out->rate = 44100;
+    // Bytes to samples in place: each is written over the two it came from.
+    int16_t* s = (int16_t*)(void*)raw;
+    int first = frames, last = -1;
+    for (int i = 0; i < frames * 2; ++i) {
+        const int v = (int16_t)((unsigned)raw[2 * i] | (unsigned)raw[2 * i + 1] << 8);
+        s[i] = (int16_t)v;
+        if (v > 16 || v < -16) {
+            if (last < 0) first = i / 2;
+            last = i / 2;
+        }
+    }
+    if (last < 0) { free(raw); return 0; }
+    out->frames = last - first + 1;
+    memmove(s, s + 2 * first, (size_t)out->frames * 2 * sizeof *s);
+    out->samples = s;
+    return 1;
+}
+
 void psx_xa_free(PsxXaSound* s) {
     if (!s) return;
     free(s->samples);

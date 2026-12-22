@@ -32,6 +32,10 @@ struct PsxDisc {
     FILE* f;
     long sector_size;   // 2352 raw or 2048 cooked
     long data_offset;   // where the 2048 bytes of user data start in a sector
+    char* cue;          // the sheet it was opened by, for the audio tracks
+    FILE* audio;        // the track last asked for
+    int audio_track;    // its number
+    uint32_t audio_from, audio_sectors;
 };
 
 static FILE* open_utf8(const char* path) {
@@ -57,37 +61,85 @@ static int ends_with_ci(const char* s, const char* tail) {
     return 1;
 }
 
-// The first FILE of a cue sheet, resolved next to the sheet. 1 when found.
+// Reads the name after a cue sheet's FILE into `out`, resolved next to the
+// sheet. `line` starts at FILE. 1 when it holds one.
+static int cue_file_name(const char* cue, const char* line, char* out, size_t cap) {
+    const char* p = line + 4;
+    while (*p == ' ' || *p == '\t') ++p;
+    const char *b = p, *e;
+    if (*p == '"') {
+        b = p + 1;
+        e = strchr(b, '"');
+    } else {
+        e = b;
+        while (*e && *e != ' ' && *e != '\t' && *e != '\r' && *e != '\n') ++e;
+    }
+    if (!e || e == b) return 0;
+    // Directory of the cue, then the name.
+    size_t dir = 0;
+    for (size_t i = 0; cue[i]; ++i)
+        if (cue[i] == '/' || cue[i] == '\\') dir = i + 1;
+    const size_t name = (size_t)(e - b);
+    if (dir + name + 1 > cap) return 0;
+    memcpy(out, cue, dir);
+    memcpy(out + dir, b, name);
+    out[dir + name] = '\0';
+    return 1;
+}
+
+// What a cue sheet's line is about: "FILE ...", "TRACK ..." or "INDEX ...".
+static const char* cue_word(const char* line, const char* word) {
+    while (*line == ' ' || *line == '\t') ++line;
+    const size_t n = strlen(word);
+    return strncmp(line, word, n) == 0 && (line[n] == ' ' || line[n] == '\t') ? line : NULL;
+}
+
+// The first FILE of a cue sheet. 1 when found.
 static int cue_first_file(const char* cue, char* out, size_t cap) {
     FILE* f = open_utf8(cue);
     if (!f) return 0;
     char line[1024];
     int found = 0;
     while (!found && fgets(line, sizeof line, f)) {
-        const char* p = line;
-        while (*p == ' ' || *p == '\t') ++p;
-        if (strncmp(p, "FILE", 4) != 0 || (p[4] != ' ' && p[4] != '\t')) continue;
-        p += 4;
-        while (*p == ' ' || *p == '\t') ++p;
-        const char *b = p, *e;
-        if (*p == '"') {
-            b = p + 1;
-            e = strchr(b, '"');
-        } else {
-            e = b;
-            while (*e && *e != ' ' && *e != '\t' && *e != '\r' && *e != '\n') ++e;
+        const char* p = cue_word(line, "FILE");
+        if (!p) continue;
+        found = cue_file_name(cue, p, out, cap);
+        break;
+    }
+    fclose(f);
+    return found;
+}
+
+// Where audio track `number` is: the file it is in, its first sector there,
+// and the sector the next track of that file starts at (0 = it runs to the
+// file's end). Only for sheets whose tracks are all 2352 bytes a sector, which
+// a PS1 disc with music has to be.
+static int cue_audio_track(const char* cue, int number, char* out, size_t cap, uint32_t* from, uint32_t* to) {
+    FILE* f = open_utf8(cue);
+    if (!f) return 0;
+    char line[1024], file[1024] = "";
+    int track = 0, audio = 0, found = 0;
+    *to = 0;
+    while (fgets(line, sizeof line, f)) {
+        const char* p;
+        if ((p = cue_word(line, "FILE")) != NULL) {
+            if (found || !cue_file_name(cue, p, file, sizeof file)) break;
+        } else if ((p = cue_word(line, "TRACK")) != NULL) {
+            char kind[16] = "";
+            if (sscanf(p + 5, "%d %15s", &track, kind) != 2) break;
+            audio = strcmp(kind, "AUDIO") == 0;
+        } else if ((p = cue_word(line, "INDEX")) != NULL) {
+            unsigned index, m, s, fr;
+            if (sscanf(p + 5, "%u %u:%u:%u", &index, &m, &s, &fr) != 4 || m > 99 || s > 59 || fr > 74) break;
+            const uint32_t at = (m * 60 + s) * 75 + fr;
+            if (found && track != number) { *to = at; break; }   // its lead-in, or its start
+            if (!found && track == number && index == 1) {
+                if (!audio || !file[0] || strlen(file) >= cap) break;
+                strcpy(out, file);
+                *from = at;
+                found = 1;
+            }
         }
-        if (!e || e == b) break;
-        // Directory of the cue, then the name.
-        size_t dir = 0;
-        for (size_t i = 0; cue[i]; ++i)
-            if (cue[i] == '/' || cue[i] == '\\') dir = i + 1;
-        const size_t name = (size_t)(e - b);
-        if (dir + name + 1 > cap) break;
-        memcpy(out, cue, dir);
-        memcpy(out + dir, b, name);
-        out[dir + name] = '\0';
-        found = 1;
     }
     fclose(f);
     return found;
@@ -141,8 +193,10 @@ PsxDisc* psx_disc_open(const char* path) {
 #endif
     }
     char data[1024];
+    const char* cue = NULL;
     if (ends_with_ci(path, ".cue")) {
         if (!cue_first_file(path, data, sizeof data)) return NULL;
+        cue = path;
         path = data;
     }
     FILE* f = open_utf8(path);
@@ -165,6 +219,7 @@ PsxDisc* psx_disc_open(const char* path) {
         psx_disc_close(d);
         return NULL;
     }
+    if (cue && (d->cue = (char*)malloc(strlen(cue) + 1)) != NULL) strcpy(d->cue, cue);
     return d;
 }
 
@@ -174,7 +229,63 @@ void psx_disc_close(PsxDisc* d) {
     if (d->image) recomp_image_close(d->image);
 #endif
     if (d->f) fclose(d->f);
+    if (d->audio) fclose(d->audio);
+    free(d->cue);
     free(d);
+}
+
+// ---- CD audio
+
+uint32_t psx_disc_audio_sectors(PsxDisc* d, int number) {
+    if (!d || number < 1 || number > 99) return 0;
+    if (d->audio_track == number) return d->audio_sectors;
+    d->audio_track = number;
+    d->audio_from = d->audio_sectors = 0;
+#if defined(RECOMP_UI_HAVE_RECOMP_IMAGE)
+    if (d->image) {
+        uint32_t start = 0, lead = 0, next = 0, next_lead = 0;
+        int audio = 0, next_audio = 0;
+        if (!recomp_image_track(d->image, number, &start, &lead, &audio) || !audio) return 0;
+        const uint32_t end = recomp_image_track(d->image, number + 1, &next, &next_lead, &next_audio)
+                                 ? next_lead : recomp_image_sector_count(d->image);
+        d->audio_from = start;
+        d->audio_sectors = end > start ? end - start : 0;
+        return d->audio_sectors;
+    }
+#endif
+    if (d->audio) fclose(d->audio);
+    d->audio = NULL;
+    char file[1024];
+    uint32_t from = 0, to = 0;
+    if (!d->cue || !cue_audio_track(d->cue, number, file, sizeof file, &from, &to)) return 0;
+    d->audio = open_utf8(file);
+    if (!d->audio) return 0;
+    if (!to) {
+#if defined(_WIN32)
+        const long long size = _fseeki64(d->audio, 0, SEEK_END) == 0 ? _ftelli64(d->audio) : 0;
+#else
+        const long long size = fseek(d->audio, 0, SEEK_END) == 0 ? ftell(d->audio) : 0;
+#endif
+        to = size > 0 ? (uint32_t)(size / 2352) : 0;
+    }
+    d->audio_from = from;
+    d->audio_sectors = to > from ? to - from : 0;
+    return d->audio_sectors;
+}
+
+uint32_t psx_disc_read_audio(PsxDisc* d, int number, uint32_t first, uint32_t count, uint8_t* out) {
+    const uint32_t have = psx_disc_audio_sectors(d, number);
+    if (!out || first >= have) return 0;
+    if (count > have - first) count = have - first;
+#if defined(RECOMP_UI_HAVE_RECOMP_IMAGE)
+    if (d->image) {
+        uint32_t n = 0;
+        while (n < count && recomp_image_read(d->image, d->audio_from + first + n, RECOMP_IMAGE_RAW_2352, out + (size_t)n * 2352, 2352)) ++n;
+        return n;
+    }
+#endif
+    if (seek_to(d->audio, (long long)(d->audio_from + first) * 2352) != 0) return 0;
+    return (uint32_t)fread(out, 2352, count, d->audio);
 }
 
 static uint32_t le32(const uint8_t* p) {

@@ -19,7 +19,7 @@ extern "C" {
 typedef struct {
     int16_t* samples;   // left, right, left... when there are two channels
     int frames;         // samples a side
-    int channels, rate; // 1 or 2; 37800 or 18900
+    int channels, rate; // 1 or 2; 37800 or 18900 (44100 for CD audio)
 } PsxXaSound;
 
 // Reads the sound on `channel` of the file `name`, up to its end mark, less
@@ -27,6 +27,10 @@ typedef struct {
 // success; free it with psx_xa_free. 0 when there is none, or on an .iso.
 int psx_xa_read(PsxDisc* d, const char* name, int channel, PsxXaSound* out);
 void psx_xa_free(PsxXaSound* s);
+
+// The same for a CD audio track (psx_disc_audio_sectors), less the silence
+// at either end. 0 when there is none, or nothing but silence.
+int psx_cdda_read(PsxDisc* d, int number, PsxXaSound* out);
 
 // One sector's sound: 2304 bytes, and the coding byte of its subheader.
 // Writes up to 4032 samples, returns how many. `history` is two samples a

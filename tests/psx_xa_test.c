@@ -79,6 +79,31 @@ int main(void) {
     psx_disc_close(d);
     remove(path);
 
+    /* CD audio: track 2 in a file of its own, tracks 3 and 4 sharing one. */
+    static uint8_t music[6 * RAW];
+    memset(music, 0, sizeof music);
+    for (int i = 2 * RAW + 400; i < 3 * RAW; i += 4) music[i + 1] = 0x10, music[i + 3] = 0xF0;   /* 4096, -4096 */
+    static const char cue[] = "psx_xa_test.cue", audio[] = "psx_xa_test_2.bin";
+    FILE* c = fopen(cue, "wb");
+    FILE* m = fopen(audio, "wb");
+    f = fopen(path, "wb");
+    if (!c || !m || !f || fwrite(disc, 1, sizeof disc, f) != sizeof disc || fwrite(music, 1, sizeof music, m) != sizeof music) return 1;
+    fprintf(c, "FILE \"%s\" BINARY\r\n  TRACK 01 MODE2/2352\r\n    INDEX 01 00:00:00\r\n", path);
+    fprintf(c, "FILE \"%s\" BINARY\r\n  TRACK 02 AUDIO\r\n    INDEX 00 00:00:00\r\n    INDEX 01 00:00:01\r\n", audio);
+    fprintf(c, "FILE \"%s\" BINARY\r\n  TRACK 03 AUDIO\r\n    INDEX 01 00:00:00\r\n", audio);
+    fprintf(c, "  TRACK 04 AUDIO\r\n    INDEX 00 00:00:03\r\n    INDEX 01 00:00:04\r\n");
+    fclose(c); fclose(m); fclose(f);
+    d = psx_disc_open(cue);
+    expect(d != NULL, "opens by its cue sheet");
+    expect(psx_disc_audio_sectors(d, 2) == 5 && psx_disc_audio_sectors(d, 3) == 3 && psx_disc_audio_sectors(d, 4) == 2, "how long tracks are");
+    expect(!psx_disc_audio_sectors(d, 1) && !psx_disc_audio_sectors(d, 5), "data, and no such track");
+    expect(psx_cdda_read(d, 3, &s) && s.channels == 2 && s.rate == 44100 && s.frames == (RAW - 400) / 4, "a track, less its silence");
+    expect(s.samples && s.samples[0] == 4096 && s.samples[1] == -4096 && s.samples[2 * s.frames - 1] == -4096, "a track's samples");
+    psx_xa_free(&s);
+    expect(!psx_cdda_read(d, 4, &s) && !s.samples, "a silent track");
+    psx_disc_close(d);
+    remove(path); remove(cue); remove(audio);
+
     /* Any bytes decode to something, within bounds. */
     static uint8_t junk[2304];
     int16_t* out = (int16_t*)malloc(PSX_XA_SECTOR_SAMPLES * sizeof(int16_t));

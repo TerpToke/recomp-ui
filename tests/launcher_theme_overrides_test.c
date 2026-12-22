@@ -181,6 +181,14 @@ static int test_finds_section(void) {
                  strcmp(f.sound[0].about, "Loud, and short.") == 0, "[finds] a tune");
     ok &= expect(f.sound[1].kind == LAUNCHER_FIND_KIT && f.sound[1].vh == 32 && f.sound[1].vb == 64, "[finds] a kit");
     ok &= expect(f.pictures == 1 && f.picture[0].offset == 256 && f.picture[0].size == 99 && f.picture[0].w == 512 && f.picture[0].h == 240, "[finds] a picture");
+    launcher_finds_parse("[finds]\nmodel = One, A.BZZ#8, 0, 0, 0-131, Of many.\nmodel = Bad, A.BZZ#x, 0, 0, 0\nmodel = Bad, A.BIN, 0, 0, 0\n"
+                         "track = Song, 4, Long, and loud.\ntrack = Bad, 0\n"
+                         "screen = Menu, A.BZZ, 45@0:0 10@144:32, 512x240, Old, unused.\nscreen = Bad, A.BZZ, , 512x240\n", &f);
+    ok &= expect(f.count == 1 && f.model[0].item == 8 && f.model[0].size == 0 && strcmp(f.model[0].file, "A.BZZ") == 0, "[finds] a model out of many");
+    ok &= expect(f.sounds == 1 && f.sound[0].kind == LAUNCHER_FIND_TRACK && f.sound[0].channel == 4 &&
+                 strcmp(f.sound[0].about, "Long, and loud.") == 0, "[finds] a CD track");
+    ok &= expect(f.pictures == 1 && strcmp(f.picture[0].parts, "45@0:0 10@144:32") == 0 && f.picture[0].w == 512 && f.picture[0].h == 240 &&
+                 strcmp(f.picture[0].about, "Old, unused.") == 0, "[finds] a screen of pictures");
     launcher_finds_parse("[finds]\nframe = img/frame.png, 160, 64, 20\nframe = img/odd.png, 40, 64, 20\n", &f);
     ok &= expect(strcmp(f.frame, "img/frame.png") == 0 && f.frame_corner == 160 && f.frame_side == 64 && f.frame_shown == 20, "[finds] a frame");
     launcher_finds_parse(NULL, &f);
