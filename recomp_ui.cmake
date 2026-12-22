@@ -245,7 +245,9 @@ function(recomp_target_launcher_ui TGT)
         # reached when the active SystemProfile opts into the capability
         ${RUI_SRC}/consoles/psx/memcard_format.c   # PS1 blank memory-card image writer
         ${RUI_SRC}/consoles/psx/psx_disc_art.c     # pictures read from the player's disc ([map] card)
-        ${RUI_SRC}/consoles/psx/psx_actor.c        # 3D models read from the player's disc ([finds] model)
+        ${RUI_SRC}/consoles/psx/psx_model.c        # 3D models read from the player's disc ([finds] model)
+        ${RUI_SRC}/consoles/psx/psx_model_3dactor.c # ...one file for each game's model format
+        ${RUI_SRC}/consoles/psx/psx_xa.c           # sounds read from the player's disc ([finds] sound)
         ${RUI_SRC}/consoles/psx/psx_start_from.cpp # "Start from": a title's save states
         ${RUI_SRC}/consoles/psx/psx_binds.c        # PSX-native keybind persistence bridge
         ${RUI_SRC}/consoles/psx/psx_kb_profiles.c  # PSX adapter of the named keyboard profiles

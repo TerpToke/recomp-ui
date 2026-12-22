@@ -693,6 +693,32 @@ static int find_model(const char* b, const char* e, LauncherFind* f) {
     return 1;
 }
 
+// "name, file, channel[, about]"
+static int find_sound(const char* b, const char* e, LauncherFindSound* s) {
+    memset(s, 0, sizeof *s);
+    const char* c1 = memchr(b, ',', (size_t)(e - b));
+    const char* c2 = c1 ? memchr(c1 + 1, ',', (size_t)(e - c1 - 1)) : NULL;
+    if (!c2) return 0;
+    const char* c3 = memchr(c2 + 1, ',', (size_t)(e - c2 - 1));
+    unsigned long channel = 0;
+    copy_field(s->name, sizeof s->name, b, c1);
+    copy_field(s->file, sizeof s->file, c1 + 1, c2);
+    if (c3) copy_field(s->about, sizeof s->about, c3 + 1, e);
+    if (!s->name[0] || !s->file[0] || !parse_uint(c2 + 1, c3 ? c3 : e, 255, &channel)) return 0;
+    s->channel = (int)channel;
+    return 1;
+}
+
+// "title, text"; the text may hold commas.
+static int find_note(const char* b, const char* e, LauncherFindNote* n) {
+    memset(n, 0, sizeof *n);
+    const char* c = memchr(b, ',', (size_t)(e - b));
+    if (!c) return 0;
+    copy_field(n->title, sizeof n->title, b, c);
+    copy_field(n->text, sizeof n->text, c + 1, e);
+    return n->title[0] && n->text[0];
+}
+
 static int finds_entry(const char* line, const char* end, LauncherFinds* out) {
     const char* eq = memchr(line, '=', (size_t)(end - line));
     if (!eq) return 0;
@@ -705,11 +731,21 @@ static int finds_entry(const char* line, const char* end, LauncherFinds* out) {
         {"title", out->title, sizeof out->title},
         {"kicker", out->kicker, sizeof out->kicker},
         {"about", out->about, sizeof out->about},
+        {"sounds_about", out->sounds_about, sizeof out->sounds_about},
+        {"notes_about", out->notes_about, sizeof out->notes_about},
     };
     for (size_t i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
         if (klen != strlen(keys[i].key) || strncmp(kb, keys[i].key, klen) != 0) continue;
         if (vlen == 0 || vlen >= keys[i].cap) break;
         copy_field(keys[i].dst, keys[i].cap, vb, ve);
+        return 1;
+    }
+    if (klen == 5 && strncmp(kb, "sound", 5) == 0 && out->sounds < LAUNCHER_FIND_SOUNDS && find_sound(vb, ve, &out->sound[out->sounds])) {
+        ++out->sounds;
+        return 1;
+    }
+    if (klen == 4 && strncmp(kb, "note", 4) == 0 && out->notes < LAUNCHER_FIND_NOTES && find_note(vb, ve, &out->note[out->notes])) {
+        ++out->notes;
         return 1;
     }
     const int small = klen == 4 && strncmp(kb, "more", 4) == 0;

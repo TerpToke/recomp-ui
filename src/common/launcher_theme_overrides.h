@@ -212,8 +212,8 @@ typedef struct {
 int launcher_map_parse(const char* text, LauncherMap* out);
 const LauncherMap* launcher_theme_game_map(void);
 
-// [finds]: an extra shell tab showing 3D models that sit unused on the game's
-// disc (PS1: consoles/psx/psx_actor.h), read from the player's own disc when
+// [finds]: an extra shell tab showing what sits unused on the game's
+// disc (PS1: consoles/psx/psx_model.h), read from the player's own disc when
 // the tab is opened and never stored. No model lines, no tab.
 //
 //   [finds]
@@ -226,6 +226,15 @@ const LauncherMap* launcher_theme_game_map(void);
 //            ; "4-21 in place" keeps a run that covers ground on the spot
 //   more   = Throne, ...                     ; the same, as a small tile under
 //            ; the models: they get the big cards and come first
+//   sound  = Clip 1, XA/XA1.XA, 12, What it is, in a line.
+//            ; name, file, channel, then anything to say about it (PS1:
+//            ; consoles/psx/psx_xa.h)
+//   note   = A secret reset, Hold Select, then Start.
+//            ; a find there is nothing to show of: title, then the words
+//   sounds_about, notes_about = ...          ; `about` for those two lists
+//
+// The models, sounds and notes are three lists, with a switch between them
+// once there is more than one.
 #define LAUNCHER_FINDS 24
 typedef struct {
     char name[32], file[64], about[200];
@@ -233,10 +242,21 @@ typedef struct {
     int first, last, in_place;
     int small;   // a `more` line
 } LauncherFind;
+#define LAUNCHER_FIND_SOUNDS 32
 typedef struct {
-    char title[24], kicker[64], about[240];
-    int count;
+    char name[32], file[64], about[200];
+    int channel;
+} LauncherFindSound;
+#define LAUNCHER_FIND_NOTES 16
+typedef struct {
+    char title[48], text[480];
+} LauncherFindNote;
+typedef struct {
+    char title[24], kicker[64], about[240], sounds_about[240], notes_about[240];
+    int count, sounds, notes;
     LauncherFind model[LAUNCHER_FINDS];
+    LauncherFindSound sound[LAUNCHER_FIND_SOUNDS];
+    LauncherFindNote note[LAUNCHER_FIND_NOTES];
 } LauncherFinds;
 
 int launcher_finds_parse(const char* text, LauncherFinds* out);
