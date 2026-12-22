@@ -3,7 +3,13 @@
 //
 // An archive holds many models, so one is asked for by its resource number
 // (PsxModel's `item`). The script names, for each thing in a level, the
-// resources it is made of: a model, a skeleton and its animations.
+// resources it is made of: a model, a skeleton and its animations. `item` can
+// name one of the animations too, in its upper 16 bits: only that one is played,
+// on a thing that uses both.
+//
+// The devil's eyes are in no level's file: the game puts one of the looks
+// STATUS.BZZ holds where his model expects them. With STATUS.BZZ after the
+// level's own file, he gets the wide-open one.
 //
 //   model      Sony's TMD, with the game's own packing of the polygons: a word
 //              with the kind in its top byte, then texture corners or a
@@ -23,7 +29,8 @@
 #include <string.h>
 
 enum {
-    MAX_PARTS = 256, MAX_POSES = 1024, MAX_TEXTURES = 256, MAX_USED = 32, PAGE = 256,
+    MAX_PARTS = 256, MAX_POSES = 1024, MAX_TEXTURES = 256, MAX_USED = 128, PAGE = 256,
+    EYES = 46,   // which of STATUS.BZZ's pictures
     RESOURCE = 0x22, RESOURCE_MODEL = 0x24, RESOURCE_MOTION = 0x25, RESOURCE_NUMBER = 0x2A, USES = 0x0F
 };
 
@@ -36,6 +43,7 @@ typedef struct {
 
 typedef struct {
     PsxBzz z;
+    PsxBzz status;        // the archive after it; empty without one
     const uint8_t* d;     // the member with the models
     size_t len;
     uint32_t tmd;         // where the model is
@@ -75,22 +83,23 @@ static int find_resource(const File* a, unsigned number, unsigned tag, uint32_t*
     return 0;
 }
 
-// Everything used by the first thing that uses resource `number`.
-static int used_with(const File* a, unsigned number, unsigned out[MAX_USED]) {
+// Everything used by the first thing that uses resource `number`, and `motion` when that isn't 0.
+static int used_with(const File* a, unsigned number, unsigned motion, unsigned out[MAX_USED]) {
     PsxBzzCursor c = {0};
     PsxBzzEntry e;
     int block = -1, n = 0, found = 0;
+    const int all = motion ? 3 : 1;
     while (psx_bzz_next(&a->z, &c, &e)) {
         if (e.tag != USES || (e.block != 0x07 && e.block != 0x08 && e.block != 0x0A)) continue;
         if (e.index != block) {
-            if (found) break;
+            if (found == all) break;
             block = e.index;
-            n = 0;
+            n = found = 0;
         }
-        found |= word(e.data) == number;
+        found |= (word(e.data) == number) | (motion && word(e.data) == motion) << 1;
         if (n < MAX_USED) out[n++] = word(e.data);
     }
-    return found ? n : 0;
+    return found == all ? n : 0;
 }
 
 // ---- TOD -------------------------------------------------------------------
@@ -185,11 +194,15 @@ static void read_motion(PsxModel* m, File* a, uint32_t at, int first, int count)
     for (int i = 0; i < MAX_PARTS; ++i)
         for (int j = 0; j < 3; ++j) joint[i].size[j] = 4096.0f;
     TodCursor c = {(uint64_t)at + 8, 0, 0};
+    uint8_t hidden[MAX_PARTS] = {0};
     for (int f = 0; f < count; ++f) {
         TodPacket p;
         tod_frame(a, &c);
         while (c.frame + 8 <= a->len && tod_packet(a, &c, &p)) {
-            if (p.kind != 1 || p.part < 0 || p.part >= m->part_count) continue;
+            if (p.part < 0 || p.part >= m->part_count) continue;
+            if (p.kind == 8 && p.flags == 11) hidden[p.part] = 1;   // until it is next placed
+            if (p.kind != 1) continue;
+            hidden[p.part] = 0;
             // Bit 0: added to what was there. Then a turn, a size and a move.
             Joint* j = &joint[p.part];
             const int add = p.flags & 1;
@@ -219,6 +232,7 @@ static void read_motion(PsxModel* m, File* a, uint32_t at, int first, int count)
                 under(&up, &own, &all);
             }
             pose[i] = all;
+            if (hidden[i]) memset(pose[i].r, 0, sizeof pose[i].r);   // shrunk to its joint
         }
     }
 }
@@ -304,6 +318,22 @@ static int read_polygons(PsxModel* m, File* a, PsxModelTri* tris) {
     return n;
 }
 
+// Eyes for a texture that no picture in the level's own file is for.
+static void open_eyes(const PsxModel* m, const File* a, int texture, uint16_t* vram) {
+    const unsigned page = a->page[texture] >> 16, palette = a->page[texture] & 0xFFFF;
+    const int px = (int)(palette & 63) * 16, py = (int)(palette >> 6 & 511);
+    if (!a->status.count || page >> 7 & 3) return;
+    for (int i = 0; i < 16; ++i)
+        if (vram[py * 1024 + px + i]) return;
+    int left = PAGE, top = PAGE;
+    for (int i = 0; i < m->tri_count; ++i)
+        for (int j = 0; j < 3 && m->tris[i].texture == texture; ++j) {
+            if (m->tris[i].u[j] < left) left = (int)m->tris[i].u[j];
+            if (m->tris[i].t[j] < top) top = (int)m->tris[i].t[j];
+        }
+    psx_bzz_put(&a->status, EYES, vram, (int)(page & 15) * 64 + left / 4, (int)(page >> 4 & 1) * 256 + top, px, py);
+}
+
 static int read_textures(PsxModel* m, const File* a) {
     enum { W = 1024, H = 512 };
     uint16_t* vram = psx_bzz_vram(&a->z);
@@ -320,6 +350,7 @@ static int read_textures(PsxModel* m, const File* a) {
             t->rgba[3] = 255;
             continue;
         }
+        open_eyes(m, a, i, vram);
         const int left = (int)(page & 15) * 64, top = (int)(page >> 4 & 1) * 256;
         const int bits = 4 << ((page >> 7 & 3) > 2 ? 2 : (page >> 7 & 3)), per = 16 / bits;
         const int px = (int)(palette & 63) * 16, py = (int)(palette >> 6 & 511);
@@ -344,6 +375,7 @@ static int read_textures(PsxModel* m, const File* a) {
 static void close_file(PsxModel* m) {
     File* a = (File*)m->file;
     psx_bzz_free(&a->z);
+    psx_bzz_free(&a->status);
     free(a->parts);
     free(a->mats);
     free(a);
@@ -355,10 +387,13 @@ static int open_file(PsxModel* m, const uint8_t* data, size_t len) {
     m->file = a;
     m->rate = 30.0f;
     if (!psx_bzz_open(&a->z, data, len)) return 0;
+    const size_t end = psx_bzz_end(data, len);
+    if (end < len) psx_bzz_open(&a->status, data + end, len - end);
     a->d = a->z.data[a->z.count - 1];
     a->len = a->z.size[a->z.count - 1];
     a->parts = (Part*)calloc(MAX_PARTS, sizeof *a->parts);
-    if (!a->parts || m->item <= 0 || !find_resource(a, (unsigned)m->item, RESOURCE_MODEL, &a->tmd) ||
+    const unsigned model = (unsigned)m->item & 0xFFFF, only = (unsigned)m->item >> 16;
+    if (!a->parts || !model || !find_resource(a, model, RESOURCE_MODEL, &a->tmd) ||
         rd32(a, a->tmd) != 0x41) return 0;
     a->objects = rd32(a, (uint64_t)a->tmd + 8);
     if (!a->objects || a->tmd + 12 + 28ull * a->objects > a->len) return 0;
@@ -366,13 +401,14 @@ static int open_file(PsxModel* m, const uint8_t* data, size_t len) {
 
     unsigned used[MAX_USED];
     uint32_t motion[MAX_USED], at;
-    const int uses = used_with(a, (unsigned)m->item, used);
+    const int uses = used_with(a, model, only, used);
     int motions = 0, posed = 0, skeleton = 0;
     for (int i = 0; i < uses; ++i) {
         if (!find_resource(a, used[i], RESOURCE_MOTION, &at)) continue;
         if (!skeleton && read_skeleton(m, a, at)) skeleton = 1;
-        else if (animates(a, at)) motion[motions++] = at;
+        else if ((!only || only == used[i]) && animates(a, at)) motion[motions++] = at;
     }
+    if (only && !motions) return 0;
     if (!skeleton) {   // scenery: one part for each object, where they stand
         m->part_count = a->objects < MAX_PARTS ? (int)a->objects : MAX_PARTS;
         for (int i = 0; i < m->part_count; ++i) a->parts[i].object = i;

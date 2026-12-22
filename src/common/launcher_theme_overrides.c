@@ -699,15 +699,17 @@ static int find_model(const char* b, const char* e, LauncherFind* f) {
     copy_field(f->name, sizeof f->name, fb[0], fe[0]);
     copy_field(f->file, sizeof f->file, fb[1], fe[1]);
     if (p) copy_field(f->about, sizeof f->about, p, e);
-    unsigned long offset = 0, size = 0, item = 0;
+    unsigned long offset = 0, size = 0, item = 0, motion = 0;
     char* hash = strchr(f->file, '#');
     if (hash) {
-        if (!parse_uint(hash + 1, hash + strlen(hash), 0xFFFF, &item) || !item) return 0;
+        char* one = strchr(hash, '@');
+        if (one && (!parse_uint(one + 1, one + strlen(one), 0x7FFF, &motion) || !motion)) return 0;
+        if (!parse_uint(hash + 1, one ? one : hash + strlen(hash), 0xFFFF, &item) || !item) return 0;
         *hash = '\0';
     }
     if (!f->name[0] || !f->file[0] || !parse_uint(fb[2], fe[2], 0xFFFFFFFFul, &offset) ||
         !parse_uint(fb[3], fe[3], 16ul * 1024 * 1024, &size) || (size == 0 && (!hash || offset))) return 0;
-    f->item = (int)item;
+    f->item = (int)(item | motion << 16);
     trim(&fb[4], &fe[4]);
     f->texture_first = f->texture_last = -1;
     static const char wear[] = " textures ";

@@ -189,9 +189,11 @@ static int test_finds_section(void) {
     ok &= expect(!f.model[1].move && f.model[1].first == 0 && f.model[1].last == 0 && f.model[1].texture_first == 0 && f.model[1].texture_last == 6, "[finds] a sign's textures");
     ok &= expect(f.sounds == 1 && f.sound[0].vb == 0x40 && f.sound[0].only == (5ull | 1ull << 63), "[finds] part of a kit");
     launcher_finds_parse("[finds]\nmodel = One, A.BZZ#8, 0, 0, 0-131, Of many.\nmodel = Bad, A.BZZ#x, 0, 0, 0\nmodel = Bad, A.BIN, 0, 0, 0\n"
+                         "move = Two, A.BZZ+B.BZZ#8@77, 0, 0, 0-9\nmove = Bad, A.BZZ#8@, 0, 0, 0\nmove = Bad, A.BZZ#8@0, 0, 0, 0\n"
                          "track = Song, 4, Long, and loud.\ntrack = Bad, 0\nsample = Growl, A.BZZ, 40\n"
                          "screen = Menu, A.BZZ, 45@0:0 10@144:32, 512x240, Old, unused.\nscreen = Bad, A.BZZ, , 512x240\n", &f);
-    ok &= expect(f.count == 1 && f.model[0].item == 8 && f.model[0].size == 0 && strcmp(f.model[0].file, "A.BZZ") == 0, "[finds] a model out of many");
+    ok &= expect(f.count == 2 && f.model[0].item == 8 && f.model[0].size == 0 && strcmp(f.model[0].file, "A.BZZ") == 0, "[finds] a model out of many");
+    ok &= expect(f.model[1].item == (8 | 77 << 16) && strcmp(f.model[1].file, "A.BZZ+B.BZZ") == 0, "[finds] one animation of a model");
     ok &= expect(f.sounds == 2 && f.sound[0].kind == LAUNCHER_FIND_TRACK && f.sound[0].channel == 4 &&
                  strcmp(f.sound[0].about, "Long, and loud.") == 0, "[finds] a CD track");
     ok &= expect(f.sound[1].kind == LAUNCHER_FIND_SAMPLE && f.sound[1].channel == 40 && strcmp(f.sound[1].file, "A.BZZ") == 0, "[finds] a sample");
