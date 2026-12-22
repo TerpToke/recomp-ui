@@ -71,6 +71,26 @@ int main(void) {
     psx_xa_free(&s);
     expect(!psx_vab_sound(v, 2, &s) && !s.samples, "no third one");
 
+    /* A third sound no tone plays comes after the two, and stays out of tunes. */
+    static uint8_t more[BODY * 3];
+    memcpy(more, vb, BODY * 2);
+    memcpy(more + BODY * 2, vb, BODY);
+    w16(vh + 22, 3);
+    w16(vh + HEAD - 512 + 3 * 2, BODY / 8);
+    PsxVab* m = psx_vab_parse(vh, HEAD, more, sizeof more);
+    expect(m && psx_vab_sounds(m) == 3, "a sound left lying in the bank");
+    expect(psx_vab_sound(m, 2, &s) && abs(s.frames - BLOCKS * 28 * 2) < 3 && loudest(&s, 0, 0, s.frames) > 1000, "at half speed");
+    psx_xa_free(&s);
+    psx_vab_free(m);
+    uint8_t* off = vh + 32 + 128 * 16 + 2 * 32;   /* a switched off slot that knows its speed */
+    off[4] = 60;
+    w16(off + 22, 3);
+    m = psx_vab_parse(vh, HEAD, more, sizeof more);
+    expect(psx_vab_sounds(m) == 3 && psx_vab_sound(m, 2, &s) && abs(s.frames - BLOCKS * 28) < 3, "or the speed it had");
+    psx_xa_free(&s);
+    psx_vab_free(m);
+    build(vh, vb);
+
     /* 120 beats a minute, 100 ticks a beat: a beat of waiting, then C an
      * octave up for a beat, a beat of rest, then low C. */
     static const uint8_t seq[] = {'p', 'Q', 'E', 'S', 0, 0, 0, 1, 0, 100, 0x07, 0xA1, 0x20, 4, 2,

@@ -27,8 +27,10 @@ PsxVab* psx_vab_open(PsxDisc* d, const char* name, uint32_t vh, uint32_t vb);
 PsxVab* psx_vab_parse(const uint8_t* vh, size_t vh_size, const uint8_t* vb, size_t vb_size);
 void psx_vab_free(PsxVab* v);
 
-// How many sounds the bank can play, and one of them: middle C, or the
-// closest note it answers to. One that repeats is faded out after a while.
+// How many sounds the bank has, and one of them: middle C, or the closest
+// note it answers to. One that repeats is faded out after a while. The ones
+// the bank can play come first, in its own order; then any that sit in it
+// with nothing to play them. A tune never uses those.
 // 1 on success; free it with psx_xa_free.
 int psx_vab_sounds(const PsxVab* v);
 int psx_vab_sound(const PsxVab* v, int i, PsxXaSound* out);
