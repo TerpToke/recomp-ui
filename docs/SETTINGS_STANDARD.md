@@ -82,10 +82,16 @@ dashboard card.
 |---|---|---|
 | Language (Audio card, LOCALIZATION; titles that declare languages) | Translates the game's own text | Migration item: a translation mod per title |
 
+The PSX Settings page splits the picture rows the way most emulators and ports
+do. **Display** is the window and how frames reach the screen: a title's display
+mods (60 FPS), window size, fullscreen, aspect, VSync. **Graphics** is how frames
+are drawn: the preset, renderer and threads, resolution, filtering, effects and
+CRT. A title laying out its in-game menu should use the same two names.
+
 Frame interpolation, Skip FMVs, the aspect (View mode) row and Turbo loads
 are already off for PSX (mod-owned: `has_frame_interp`, `has_skip_fmv` and
 `aspect_mask` are 0, and Turbo loads draws no row). The Render thread /
-Present thread controls are available on the PSX Display branch for OpenGL.
+Present thread controls are available on the PSX Graphics section for OpenGL.
 They stay in Settings, alongside the available renderer APIs and VSync
 (including VRR when the host supports it). Failed interpolation, presentation
 rate and Smooth motion controls remain hidden for PSX.

@@ -226,19 +226,19 @@ static const char* psx_option_card(LauncherModel* m, const RecompLauncherCModFea
     return psx_option_group(o.id);
 }
 // ---- Settings sections (the sidebar) ----------------------------------------
-enum PsxSection { PSX_SEC_GENERAL, PSX_SEC_DISPLAY, PSX_SEC_PICTURE, PSX_SEC_PGXP, PSX_SEC_AUDIO,
+enum PsxSection { PSX_SEC_GENERAL, PSX_SEC_DISPLAY, PSX_SEC_GRAPHICS, PSX_SEC_PGXP, PSX_SEC_AUDIO,
                   PSX_SEC_INPUT, PSX_SEC_REWIND, PSX_SEC_HOTKEYS, PSX_SEC_ADVANCED, PSX_SEC_COUNT };
 static const char* const kPsxSectionNames[PSX_SEC_COUNT]={
-    "General","Display","Picture","PGXP","Audio","Input","Rewind","Hotkeys","Advanced"};
+    "General","Display","Graphics","PGXP","Audio","Input","Rewind","Hotkeys","Advanced"};
 /* Rows the sidebar files somewhere other than the card the host's grouping
  * gives them: the BIOS kernel switches and draw batching are expert settings, the input timing
- * switch belongs with the rest of input, and the internal resolution sits on
- * Display beside automatic resolution. -1 keeps a row where it was. */
+ * switch belongs with the rest of input, and the internal resolution sits
+ * with the renderer, above automatic resolution. -1 keeps a row where it was. */
 static int psx_option_override(const char* id) {
     if (!strcmp(id,"video.bios_hle") || !strcmp(id,"runtime.bios_hle_keep_intro") ||
         !strcmp(id,"video.texture_window_batching")) return PSX_SEC_ADVANCED;
     if (!strcmp(id,"video.low_latency_input")) return PSX_SEC_INPUT;
-    if (!strcmp(id,"video.internal_resolution")) return PSX_SEC_DISPLAY;
+    if (!strcmp(id,"video.internal_resolution")) return PSX_SEC_GRAPHICS;
     return -1;
 }
 /* A group of rows inside a card: a collapsing header on the old cards, a
@@ -253,11 +253,11 @@ static bool psx_subgroup(const char* label) {
 /* The section a host heading's rows go to: by name, else the page's own. */
 static int psx_heading_section(const char* page, const std::string& heading) {
     if (heading=="Rewind") return PSX_SEC_REWIND;
-    if (heading=="Automatic resolution") return PSX_SEC_DISPLAY;
-    if (heading=="Image filtering" || heading=="CRT filter") return PSX_SEC_PICTURE;
+    if (heading=="Automatic resolution") return PSX_SEC_GRAPHICS;
+    if (heading=="Image filtering" || heading=="CRT filter") return PSX_SEC_GRAPHICS;
     if (!strcmp(page,"general")) return PSX_SEC_GENERAL;
     if (!strcmp(page,"pgxp")) return PSX_SEC_PGXP;
-    return PSX_SEC_PICTURE;
+    return PSX_SEC_GRAPHICS;
 }
 /* Draws (or, with draw false, counts) the rows of one page that belong to a
  * card (heading null) or to one heading. */
@@ -351,11 +351,10 @@ static void psx_title_display_mods(LauncherModel* m) {
         ImGui::PopID(); ImGui::PopID();
     }
 }
-/* The picture rows inside the Display card. A host that lists its own
+/* The picture rows among the display controls. A host that lists its own
  * resolutions gets a native Internal resolution row there instead of the
  * resolution package; a host with a PGXP page has the PGXP rows on that page. */
 static void draw_psx_picture_controls(LauncherModel* m) {
-    psx_title_display_mods(m);
     if (!launcher_model_internal_resolution_offered(m)) psx_package_group(m,"psx.enhancement.internal-resolution");
     psx_runtime_group(m,"display","Picture");
     if (!psx_has_pgxp_page(m)) psx_package_group(m,"psx.enhancement.pgxp");
@@ -426,15 +425,15 @@ static int psx_override_rows(LauncherModel* m,int section,bool draw=true) {
     }
     return count;
 }
-/* Headings Picture draws beside the rows they belong with, rather than after
- * everything else: filtering next to image quality, the CRT filter next to
+/* Headings Graphics draws beside the rows they belong with, rather than after
+ * everything else: automatic resolution under the resolution, filtering next to image quality, the CRT filter next to
  * the other effects. */
 static bool psx_heading_inline(const std::string& heading) {
-    return heading=="Image filtering" || heading=="CRT filter";
+    return heading=="Automatic resolution" || heading=="Image filtering" || heading=="CRT filter";
 }
 /* The host's headings that land in one section, each under its own eyebrow
  * (left out when it only repeats the section title). With `only`, just that
- * heading; without it, every heading Picture does not place inline. */
+ * heading; without it, every heading Graphics does not place inline. */
 static int psx_section_headings(LauncherModel* m,int section,bool draw=true,const char* only=nullptr) {
     static const char* const kPages[]={"general","display","pgxp"};
     int count=0;
@@ -457,10 +456,6 @@ static bool psx_section_shown(LauncherModel* m,int section) {
     RecompLauncherCModFeature f{};
     switch (section) {
     case PSX_SEC_PGXP: return psx_has_pgxp_page(m);
-    case PSX_SEC_PICTURE:
-        return psx_feature(m,kPsxSettingsPackage,"display",f) ||
-               psx_package_present(m,"psx.enhancement.image-filtering") ||
-               psx_package_present(m,"psx.enhancement.crt-filter");
     case PSX_SEC_REWIND:
         return psx_section_headings(m,section,false)>0 || psx_package_present(m,"psx.feature.rewind");
     case PSX_SEC_ADVANCED:
@@ -471,10 +466,20 @@ static bool psx_section_shown(LauncherModel* m,int section) {
 static void psx_section_body(LauncherModel* m,const LauncherTheme& th,int section) {
     switch (section) {
     case PSX_SEC_GENERAL: psx_card_body(m,th,"System"); break;
-    case PSX_SEC_DISPLAY: draw_psx_presets(m); psx_card_body(m,th,"Display"); break;
-    case PSX_SEC_PICTURE:
-        psx_card_body(m,th,"Image");
+    case PSX_SEC_DISPLAY:
+        g_psx_display_part=PSX_DISPLAY_PART_SCREEN;
+        draw_display_controls(m,th);
+        g_psx_display_part=PSX_DISPLAY_PART_ALL;
+        break;
+    case PSX_SEC_GRAPHICS:
+        draw_psx_presets(m);
+        g_psx_display_part=PSX_DISPLAY_PART_GRAPHICS;
+        psx_card_body(m,th,"Display");
+        g_psx_display_part=PSX_DISPLAY_PART_ALL;
+        psx_override_rows(m,section);
+        psx_section_headings(m,section,true,"Automatic resolution");
         psx_section_headings(m,section,true,"Image filtering");
+        psx_card_body(m,th,"Image");
         psx_card_body(m,th,"Effects");
         psx_section_headings(m,section,true,"CRT filter");
         break;
@@ -486,8 +491,8 @@ static void psx_section_body(LauncherModel* m,const LauncherTheme& th,int sectio
     default: break;
     }
     // Moved rows first, so they sit with the section's own rows and above
-    // its headed groups (Internal resolution above Automatic resolution).
-    psx_override_rows(m,section);
+    // its headed groups. Graphics placed its own above.
+    if (section!=PSX_SEC_GRAPHICS) psx_override_rows(m,section);
     psx_section_headings(m,section);
 }
 /* One sidebar entry: the whole row is the button; the selected one is filled
