@@ -2258,6 +2258,9 @@ void shell_finds_poll(LauncherModel* m) {
                 c.seconds = (float)sectors / 75.0f;
                 c.shape.assign(kShellFindBars, 0.0f);
             }
+        } else if (e.kind == LAUNCHER_FIND_SAMPLE) {
+            const std::vector<uint8_t> file = shell_find_file(d, e.file, 0, 0);
+            if (!file.empty() && psx_bzz_sound(file.data(), file.size(), e.channel, &s)) c = shell_find_clip(s);
         } else if (PsxVab* bank = psx_vab_open(d, e.file, e.vh, e.vb)) {
             if (e.kind == LAUNCHER_FIND_TUNE) {
                 if (psx_vab_tune(bank, d, e.file, e.seq, &s)) c = shell_find_clip(s);

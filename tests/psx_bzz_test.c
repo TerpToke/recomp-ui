@@ -1,5 +1,5 @@
 /* psx_bzz.c and psx_model_bzz.c on an archive built here: one red square that
- * steps aside in its second pose, and two small pictures. No game data. */
+ * steps aside in its second pose, two small pictures and a sound. No game data. */
 #include "psx_bzz.h"
 #include "psx_model.h"
 
@@ -57,6 +57,14 @@ static size_t build(uint8_t* file) {
     tim(&pictures, 640, 0, 31 << 5);
     const int second = pictures.n;
     tim(&pictures, 644, 0, 31 << 10);
+    const int pictures_end = pictures.n;
+    w32(&pictures, 0x108); w32(&pictures, 0x118);                /* a bank: its table's place, */
+    for (int i = 0; i < 128; ++i) w16(&pictures, 0);             /* programs, one sound */
+    for (int i = 0; i < 4; ++i) w16(&pictures, 0);
+    w16(&pictures, 2048); w16(&pictures, 0); w16(&pictures, 0); w16(&pictures, 1);
+    w32(&pictures, 0); w32(&pictures, 16);                       /* and two recordings */
+    const int body = pictures.n;
+    for (int i = 0; i < 48; ++i) w8(&pictures, i == 17 ? 0 : i == 33 ? 1 : i % 16 < 2 ? 0 : i < 16 ? 0 : 0x11);
 
     Buf* m = &models;
     w32(m, 0x41); w32(m, 0); w32(m, 1);                          /* one object: */
@@ -83,7 +91,9 @@ static size_t build(uint8_t* file) {
     Buf* s = &script;
     w32(s, 0x4B); w32(s, 0);
     w32(s, 0x30); w32(s, 0x2C); w32(s, 0x2D); w32(s, 0); w32(s, (unsigned)second);
-    w32(s, 0x2D); w32(s, (unsigned)second); w32(s, (unsigned)(pictures.n - second)); w32(s, 0x31);
+    w32(s, 0x2D); w32(s, (unsigned)second); w32(s, (unsigned)(pictures_end - second)); w32(s, 0x31);
+    w32(s, 0x30); w32(s, 0); w32(s, 1); w32(s, (unsigned)pictures_end); w32(s, (unsigned)(body - pictures_end));
+    w32(s, 2); w32(s, (unsigned)body); w32(s, (unsigned)(pictures.n - body)); w32(s, 0x31);
     w32(s, 0x2F);
     const unsigned at[4] = {0, (unsigned)skeleton, (unsigned)motion, (unsigned)end};
     for (unsigned i = 0; i < 3; ++i) {
@@ -140,6 +150,13 @@ int main(void) {
     expect(!psx_bzz_screen(file, len, "2@0:0", 8, 4, rgba), "a picture that isn't there");
     expect(!psx_bzz_screen(file, len, "0@0", 8, 4, rgba), "a place that makes no sense");
 
+    PsxXaSound sound;
+    expect(psx_bzz_sound(file, len, 1, &sound), "a sound");
+    expect(sound.frames == 56 && sound.channels == 1 && sound.rate == 22050 && sound.samples && sound.samples[0] == 4096, "its samples and speed");
+    free(sound.samples);
+    expect(!psx_bzz_sound(file, len, 0, &sound), "a recording no sound uses has no speed");
+    expect(!psx_bzz_sound(file, len, 2, &sound), "a recording that isn't there");
+
     /* Damaged files: anything but a crash. */
     unsigned seed = 1;
     for (int i = 0; i < 4000; ++i) {
@@ -150,6 +167,7 @@ int main(void) {
         }
         PsxModel* b = psx_model_parse_item(hurt, i % 3 ? len : (seed >> 12) % len, 7);
         if (b) { psx_model_render(b, &v, rgba, W, H); psx_model_free(b); }
+        if (psx_bzz_sound(hurt, len, 1, &sound)) free(sound.samples);
         psx_bzz_screen(hurt, len, "0@0:0 1@2:1", 8, 4, rgba);
     }
     if (!failed) puts("psx_bzz: ok");

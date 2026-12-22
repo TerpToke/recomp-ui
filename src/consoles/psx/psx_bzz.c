@@ -1,6 +1,7 @@
 // psx_bzz.c — see psx_bzz.h.
 
 #include "psx_bzz.h"
+#include "psx_spu_adpcm.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -8,7 +9,7 @@
 enum {
     ALIGN = 2048, MAX_UNPACKED = 4 * 1024 * 1024,
     BLOCK_OPEN = 0x30, BLOCK_CLOSE = 0x31, SCRIPT_END = 0x32, MODELS_NEXT = 0x2F, CODE_BANK = 0x4B,
-    PICTURES = 0x2C, PICTURE = 0x2D,
+    PICTURES = 0x2C, PICTURE = 0x2D, BANK = 0x00, BANK_HEADER = 1, BANK_BODY = 2,
     VRAM_W = 1024, VRAM_H = 512
 };
 
@@ -276,4 +277,51 @@ int psx_bzz_screen(const uint8_t* data, size_t len, const char* parts, int w, in
     }
     psx_bzz_free(&z);
     return ok && drawn > 0;
+}
+
+// ---- sounds ----------------------------------------------------------------
+
+// The part of the pictures' member an entry's offset and size name.
+static const uint8_t* bank_part(const PsxBzz* z, const PsxBzzEntry* e, size_t* size) {
+    const int member = z->count - 2;
+    const size_t at = rd32(e->data), len = z->size[member];
+    *size = rd32(e->data + 4);
+    return at <= len && *size <= len - at ? z->data[member] + at : NULL;
+}
+
+// The bank's header: a word, where its last table starts, 128 programs of 2
+// bytes, sounds of 16 bytes, then that table: where each recording starts in
+// the body, a word each, in rising order.
+static int bank_sound(const uint8_t* head, size_t head_size, const uint8_t* body, size_t body_size, int number, PsxXaSound* out) {
+    enum { SOUNDS = 0x108, SOUND = 16, PITCH = 8, RECORDING = 14 };
+    if (head_size < SOUNDS) return 0;
+    const size_t table = rd32(head + 4);
+    if (table < SOUNDS || table > head_size || number < 0 || (size_t)number >= (head_size - table) / 4) return 0;
+    const size_t from = rd32(head + table + 4 * (size_t)number);
+    const size_t to = (size_t)number + 1 < (head_size - table) / 4 ? rd32(head + table + 4 * (size_t)number + 4) : body_size;
+    if (from >= to || to > body_size) return 0;
+    unsigned pitch = 0;   // 4096 is 44100 a second
+    for (size_t at = SOUNDS; !pitch && at + SOUND <= table; at += SOUND)
+        if (rd16(head + at + RECORDING) == (unsigned)number) pitch = rd16(head + at + PITCH);
+    out->rate = (int)((pitch * 44100u + 2048) / 4096);
+    out->channels = 1;
+    int loop;
+    return out->rate > 0 && psx_spu_decode(body + from, to - from, &out->samples, &out->frames, &loop);
+}
+
+int psx_bzz_sound(const uint8_t* data, size_t len, int number, PsxXaSound* out) {
+    PsxBzz z;
+    memset(out, 0, sizeof *out);
+    if (!psx_bzz_open(&z, data, len)) return 0;
+    PsxBzzCursor c = {0};
+    PsxBzzEntry e;
+    const uint8_t *head = NULL, *body = NULL;
+    size_t head_size = 0, body_size = 0;
+    while (!(head && body) && psx_bzz_next(&z, &c, &e)) {
+        if (e.block == BANK && e.tag == BANK_HEADER) head = bank_part(&z, &e, &head_size);
+        if (e.block == BANK && e.tag == BANK_BODY) body = bank_part(&z, &e, &body_size);
+    }
+    const int ok = head && body && bank_sound(head, head_size, body, body_size, number, out);
+    psx_bzz_free(&z);
+    return ok;
 }

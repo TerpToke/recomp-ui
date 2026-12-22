@@ -707,9 +707,10 @@ static int find_model(const char* b, const char* e, LauncherFind* f) {
     return 1;
 }
 
-// "name, file, channel[, about]"
-static int find_sound(const char* b, const char* e, LauncherFindSound* s) {
+// "name, file, channel[, about]"; for a `sample`, its number for the channel.
+static int find_sound(const char* b, const char* e, int kind, LauncherFindSound* s) {
     memset(s, 0, sizeof *s);
+    s->kind = kind;
     const char *fb[3], *fe[3], *p;
     unsigned long channel = 0;
     if (!find_fields(b, e, 3, fb, fe, &p)) return 0;
@@ -842,7 +843,9 @@ static int finds_entry(const char* line, const char* end, LauncherFinds* out) {
         copy_field(keys[i].dst, keys[i].cap, vb, ve);
         return 1;
     }
-    if (klen == 5 && strncmp(kb, "sound", 5) == 0 && out->sounds < LAUNCHER_FIND_SOUNDS && find_sound(vb, ve, &out->sound[out->sounds])) {
+    const int sample = klen == 6 && strncmp(kb, "sample", 6) == 0;
+    if ((sample || (klen == 5 && strncmp(kb, "sound", 5) == 0)) && out->sounds < LAUNCHER_FIND_SOUNDS &&
+        find_sound(vb, ve, sample ? LAUNCHER_FIND_SAMPLE : LAUNCHER_FIND_CHANNEL, &out->sound[out->sounds])) {
         ++out->sounds;
         return 1;
     }

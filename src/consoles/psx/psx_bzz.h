@@ -5,13 +5,15 @@
 // each: stored and padded) and its members from 0x800, each LZSS-compressed.
 // Member 0 is a script of tagged blocks that says what the others hold. The
 // last member is 3D models and their animations, the one before it pictures
-// (standard TIM images).
+// (standard TIM images) and the sound bank.
 //
 // Every read is bounds-checked: a damaged file gives less or nothing, but is
 // never read past its end.
 
 #ifndef RECOMPUI_PSX_BZZ_H
 #define RECOMPUI_PSX_BZZ_H
+
+#include "psx_xa.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -54,6 +56,12 @@ uint16_t* psx_bzz_vram(const PsxBzz* z);
 // picture 10 over it, at x 144, y 16. Black is see-through, as on the console.
 // `rgba` is w*h*4 bytes and comes out opaque. 1 if it drew every picture asked for.
 int psx_bzz_screen(const uint8_t* data, size_t len, const char* parts, int w, int h, uint8_t* rgba);
+
+// One recording of the archive's sound bank, counted from 0 in the bank's
+// order, at the speed the bank's first sound made from it plays at. Once
+// through, even when it repeats in the game. 1 on success; free it with
+// psx_xa_free. 0 when it isn't there, or no sound uses it to say how fast.
+int psx_bzz_sound(const uint8_t* data, size_t len, int number, PsxXaSound* out);
 
 #ifdef __cplusplus
 }

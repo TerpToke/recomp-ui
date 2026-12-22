@@ -235,6 +235,9 @@ const LauncherMap* launcher_theme_game_map(void);
 //   track  = Track 4, 4, What it is.
 //            ; a CD audio track by its number, for a disc with its music on
 //            ; tracks of its own. Listed with the sounds.
+//   sample = Growl, LEVEL3E/3E.BZZ, 40, What it is.
+//            ; one recording out of an archive's sound bank, counted from 0
+//            ; (PS1: consoles/psx/psx_bzz.h). Listed with the sounds.
 //   tune   = Title Tune, GAME.BAF, 0x100, 0x2000, 0x1000, What it is.
 //            ; a .SEQ and the bank it is played on: name, file, where the
 //            ; tune, the bank's header and its sounds start (consoles/psx/
@@ -270,10 +273,10 @@ typedef struct {
     int small;   // a `more` line
 } LauncherFind;
 #define LAUNCHER_FIND_SOUNDS 32
-enum { LAUNCHER_FIND_CHANNEL, LAUNCHER_FIND_TUNE, LAUNCHER_FIND_KIT, LAUNCHER_FIND_TRACK };
+enum { LAUNCHER_FIND_CHANNEL, LAUNCHER_FIND_TUNE, LAUNCHER_FIND_KIT, LAUNCHER_FIND_TRACK, LAUNCHER_FIND_SAMPLE };
 typedef struct {
     char name[32], file[64], about[200];
-    int kind, channel;        // `channel` for a `sound` line, or a `track`'s number
+    int kind, channel;        // `channel` for a `sound` line, or a `track`'s or `sample`'s number
     unsigned seq, vh, vb;     // where a `tune` or a `kit` is
 } LauncherFindSound;
 #define LAUNCHER_FIND_PICTURES 16
