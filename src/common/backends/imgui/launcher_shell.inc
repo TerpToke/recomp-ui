@@ -2469,7 +2469,7 @@ void shell_find_frame(ImDrawList* dl, ImVec2 a, ImVec2 b) {
     dl->AddImage(t, ImVec2(B.x - c, B.y - c), B, ImVec2(1.0f - u, 1.0f - v), ImVec2(1.0f, 1.0f));
 }
 
-// A stage's frame, with its name and a line or two along the top; returns
+// A stage's frame, with its name and up to three lines along the top; returns
 // where what it shows can start.
 float shell_find_stage(const LauncherTheme& th, ImVec2 sa, ImVec2 sb, float pad, const char* name, const char* about) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -2491,7 +2491,7 @@ float shell_find_stage(const LauncherTheme& th, ImVec2 sa, ImVec2 sb, float pad,
     }
     float ty = sa.y + pad - px(6.0f);
     ty += shell_text(dl, g_shell_display, ImVec2(sa.x + pad, ty), imcol(th.text), name, nullptr, 0.6f).y + px(2.0f);
-    for (const std::string& t : shell_wrap_text(about, sb.x - sa.x - pad * 2.0f, 2)) {
+    for (const std::string& t : shell_wrap_text(about, sb.x - sa.x - pad * 2.0f, 3)) {
         dl->AddText(ImVec2(sa.x + pad, ty), imcol(th.text_muted), t.c_str());
         ty += ImGui::GetTextLineHeight();
     }
@@ -2503,17 +2503,18 @@ float shell_draw_find_models(const LauncherTheme& th, ImVec2 o, float w, float l
     ShellFinds& f = g_shell_finds;
     const LauncherFinds* finds = launcher_theme_game_finds();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float line = ImGui::GetTextLineHeight(), row_gap = px(12.0f);
+    const float line = ImGui::GetTextLineHeight();
     // A short window gets shorter rows before the page has to scroll.
     const float words = finds->about[0] ? line * 3.0f + px(8.0f) : 0.0f;
     const float room = ImGui::GetContentRegionAvail().y - px(8.0f);
     int cards = 0, tiles = 0;
     for (int i = 0; i < finds->count; ++i)
         if (f.model[i].actor) ++(finds->model[i].small ? tiles : cards);
-    const int across = tiles > 8 ? 5 : 4, tile_rows = (tiles + across - 1) / across;
-    const float tile_gap = px(8.0f), tile_w = (list_w - tile_gap * (across - 1)) / across;
-    const float row_min = std::max(px(52.0f), line * 2.0f + px(14.0f));
-    const float tile_h = tiles ? std::clamp((room - words - cards * (row_min + row_gap)) / tile_rows - tile_gap, px(46.0f), std::min(tile_w, px(76.0f))) : 0.0f;
+    const bool many = tiles > 10;   // everything a bit tighter, to stay on one page
+    const int across = many ? 7 : tiles > 8 ? 5 : 4, tile_rows = (tiles + across - 1) / across;
+    const float row_gap = px(many ? 8.0f : 12.0f), tile_gap = px(many ? 6.0f : 8.0f), tile_w = (list_w - tile_gap * (across - 1)) / across;
+    const float row_min = std::max(px(many ? 44.0f : 52.0f), line * 2.0f + px(many ? 8.0f : 14.0f));
+    const float tile_h = tiles ? std::clamp((room - words - cards * (row_min + row_gap)) / tile_rows - tile_gap, px(many ? 40.0f : 46.0f), std::min(tile_w, px(76.0f))) : 0.0f;
     const float tiles_h = tile_rows * (tile_h + tile_gap);
     const float row = std::clamp((room - words - tiles_h) / std::max(cards, 1) - row_gap, row_min, px(96.0f));
     const float h = std::max({px(340.0f), cards * (row + row_gap) + tiles_h + words, room});
@@ -2529,11 +2530,11 @@ float shell_draw_find_models(const LauncherTheme& th, ImVec2 o, float w, float l
         const float side = row - px(12.0f);
         const ImVec2 ta(at.a.x + px(8.0f), at.a.y + px(6.0f));
         if (f.model[i].thumb.id) dl->AddImage(tid(f.model[i].thumb), ta, ImVec2(ta.x + side, ta.y + side));
-        const float tx = ta.x + side + px(8.0f), ty = at.a.y + (row - line * 2.0f - px(6.0f)) * 0.5f;
+        const float tx = ta.x + side + px(8.0f), lead = row < px(52.0f) ? 0.0f : px(6.0f), ty = at.a.y + (row - line * 2.0f - lead) * 0.5f;
         shell_text(dl, g_shell_bold, ImVec2(tx, ty), imcol(th.text), shell_fit_text(e.name, at.b.x - px(12.0f) - tx).c_str());
         char meta[64];
         snprintf(meta, sizeof meta, "%d %s", psx_model_triangles(f.model[i].actor), ui_text("triangles"));
-        dl->AddText(ImVec2(tx, ty + line + px(6.0f)), imcol(th.text_muted), shell_fit_text(meta, at.b.x - px(12.0f) - tx).c_str());
+        dl->AddText(ImVec2(tx, ty + line + lead), imcol(th.text_muted), shell_fit_text(meta, at.b.x - px(12.0f) - tx).c_str());
         y += row + row_gap;
     }
     for (int i = 0; i < finds->count; ++i) {

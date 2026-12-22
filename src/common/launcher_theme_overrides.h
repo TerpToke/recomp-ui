@@ -251,7 +251,7 @@ const LauncherMap* launcher_theme_game_map(void);
 //
 // The models, pictures, sounds and notes are four lists, with a switch
 // between them once there is more than one.
-#define LAUNCHER_FINDS 24
+#define LAUNCHER_FINDS 32
 typedef struct {
     char name[32], file[64], about[200];
     unsigned offset, size;
