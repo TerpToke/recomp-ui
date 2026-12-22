@@ -35,6 +35,10 @@ LauncherTexture launcher_texture_load_colorkey(const char* path, int tolerance);
 // failure.
 LauncherTexture launcher_texture_from_rgba(const unsigned char* rgba, int w, int h);
 
+// Replaces a texture's pixels, for a picture redrawn every frame; makes the
+// texture first, or again at the new size. Returns 0 on failure.
+int launcher_texture_update(LauncherTexture* t, const unsigned char* rgba, int w, int h);
+
 void launcher_texture_free(LauncherTexture* t);
 
 // Decode an image file to a tightly-packed RGBA8 buffer, WITHOUT touching GL.

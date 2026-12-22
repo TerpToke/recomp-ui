@@ -39,6 +39,7 @@
 #include "recomp_moderation.h"   // local ignore/block list (online only)
 #include "consoles/n64/n64_binds.h"   // RUI_N64_FIELD_* for the pad-capture path
 #include "consoles/psx/psx_disc_art.h" // pictures read from the player's disc ([map] card)
+#include "consoles/psx/psx_actor.h"    // 3D models read from the player's disc ([finds] model)
 
 #include "launcher_sdlcompat.h"   // pulls the right SDL header + event shim
 
@@ -19504,6 +19505,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     launcher_input_shutdown();
     launcher_boot_timing_mark("rui:input_closed");
     g_artwork.clear();
+    shell_finds_release();
     launcher_texture_free(&g_boxart);
     launcher_texture_free(&g_source_boxart);
     g_source_boxart_path.clear();

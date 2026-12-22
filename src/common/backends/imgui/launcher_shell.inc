@@ -171,11 +171,12 @@ enum ShellTab {
     SHELL_TAB_ASSIST,
     SHELL_TAB_NETPLAY,
     SHELL_TAB_CREDITS,
+    SHELL_TAB_FINDS,   // [finds]; last, so the narrowest window gives it up first
     SHELL_TAB__COUNT,
 };
 
-// The dashboard is split three ways: Play, Controls and Memory Cards all draw
-// in the dashboard view, and this says which.
+// The dashboard is split: Play, Controls, Memory Cards and the title's finds
+// all draw in the dashboard view, and this says which.
 int g_shell_dash_tab = SHELL_TAB_PLAY;
 
 int shell_active_tab(const LauncherModel* m) {
@@ -205,6 +206,7 @@ bool shell_tab_offered(const LauncherModel* m, int tab) {
         case SHELL_TAB_ASSIST: return m->has_assist_tools;
         case SHELL_TAB_NETPLAY: return m->netplay_supported;
         case SHELL_TAB_CREDITS: return m->credits_text && m->credits_text[0];
+        case SHELL_TAB_FINDS: return launcher_theme_game_finds()->count > 0;
         default: return true;
     }
 }
@@ -220,6 +222,7 @@ const char* shell_tab_label(int tab) {
         case SHELL_TAB_ASSIST: return "Assist Tools";
         case SHELL_TAB_NETPLAY: return "Netplay";
         case SHELL_TAB_CREDITS: return "Credits";
+        case SHELL_TAB_FINDS: return launcher_theme_game_finds()->title[0] ? launcher_theme_game_finds()->title : "Hidden Finds";
         default: return "";
     }
 }
@@ -229,6 +232,7 @@ void shell_open_tab(LauncherModel* m, int tab) {
         case SHELL_TAB_PLAY:
         case SHELL_TAB_CONTROLS:
         case SHELL_TAB_CARDS:
+        case SHELL_TAB_FINDS:
             g_shell_dash_tab = tab;
             launcher_model_set_view(m, LNG_VIEW_DASHBOARD);
             break;
@@ -250,6 +254,34 @@ void shell_firefly(ImDrawList* dl, ImVec2 c, const LauncherTheme& th, float puls
     for (int i = 4; i >= 1; --i)
         dl->AddCircleFilled(c, r + px(2.5f) * i, imcol(th.accent2, 0.06f * (5 - i) * pulse), 20);
     dl->AddCircleFilled(c, r, imcol(th.accent2, 0.95f), 16);
+}
+
+// The finds tab is a lantern among the plain ones: a gold pill that breathes,
+// with fireflies circling it. `lift` is how far it is hovered, 0 to 1.
+void shell_lantern(ImDrawList* dl, ImVec2 a, ImVec2 b, const LauncherTheme& th, bool on, float lift) {
+    const bool still = ui_motion::reduced();
+    const float now = still ? 0.0f : (float)ImGui::GetTime();
+    const float breath = still ? 0.6f : 0.5f + 0.5f * std::sin(now * 1.9f);
+    const float r = (b.y - a.y) * 0.5f;
+    const float glow = 0.55f + 0.45f * breath + 0.6f * lift;
+    for (int i = 6; i >= 1; --i) {
+        const float g = px(1.6f) * i;
+        dl->AddRectFilled(ImVec2(a.x - g, a.y - g), ImVec2(b.x + g, b.y + g), imcol(th.accent2, 0.045f * glow), r + g);
+    }
+    dl->AddRectFilled(a, b, imcol(th.accent2, on ? 0.95f : 0.16f + 0.06f * breath + 0.14f * lift), r);
+    dl->AddRect(a, b, imcol(th.accent2, 0.7f + 0.3f * std::max(breath, lift)), r, 0, px(1.4f));
+    // Each firefly rounds the pill at its own pace, bobbing and winking.
+    const ImVec2 c((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
+    const float rx = (b.x - a.x) * 0.5f + px(3.0f), ry = r + px(3.0f);
+    for (int i = 0; i < 4; ++i) {
+        const float t = now * (0.55f + 0.13f * i) + 1.7f * i + 0.5f;
+        const float wink = still ? 0.8f : 0.45f + 0.55f * std::sin(now * (2.3f + 0.6f * i) + 2.0f * i);
+        if (wink <= 0.0f) continue;
+        const ImVec2 p(c.x + rx * std::cos(t), c.y + ry * std::sin(t) + px(1.5f) * std::sin(now * 3.0f + i));
+        for (int k = 3; k >= 1; --k) dl->AddCircleFilled(p, px(1.3f + 1.7f * k), imcol(th.accent2, 0.13f * wink), 14);
+        dl->AddCircleFilled(p, px(1.5f), IM_COL32(255, 250, 205, (int)(255.0f * wink * ImGui::GetStyle().Alpha)), 10);
+    }
+    if (!still) ui_motion::mark_busy();
 }
 
 // ---- header -----------------------------------------------------------------
@@ -367,6 +399,7 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
         tabs_text += shell_text_size(tf, ui_text(shell_tab_label(tab))).x;
         ++tabs_n;
     }
+    const float lantern_gap = shell_tab_offered(m, SHELL_TAB_FINDS) ? px(10.0f) : 0.0f;   // room for its glow
 
     float right_edge = o.x + w;
     if (frameless) {
@@ -378,7 +411,7 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
     float tab_pad = px(14.0f);
     auto tabs_fit = [&] {
         const float pw = pill_width(short_pill ? pill_short : pill);
-        return o.x + brand_width(show_kicker) + tabs_text + tabs_n * tab_pad * 2.0f <= right_edge - pw - px(16.0f);
+        return o.x + brand_width(show_kicker) + tabs_text + tabs_n * tab_pad * 2.0f + lantern_gap <= right_edge - pw - px(16.0f);
     };
     if (!tabs_fit()) show_kicker = false;
     if (!tabs_fit()) short_pill = true;
@@ -437,6 +470,8 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
         const ImVec2 tsz = shell_text_size(tf, label);
         const float pad = tab_pad;
         const float tw = tsz.x + pad * 2.0f;
+        const bool lantern = tab == SHELL_TAB_FINDS;
+        if (lantern) x += lantern_gap;
         if (x + tw > pill_x - px(16.0f)) break;   // narrow window: the rest are cut
         ImGui::SetCursorScreenPos(ImVec2(x, o.y));
         ImGui::PushID(tab);
@@ -457,8 +492,15 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
             c.g += (th.text.g - c.g) * lift;
             c.b += (th.text.b - c.b) * lift;
         }
+        if (lantern) {
+            const float ph = tsz.y * 0.5f + px(6.0f);
+            shell_lantern(dl, ImVec2(x, mid - ph), ImVec2(x + tw, mid + ph), th, on, lift);
+            c = on ? th.accent_text : th.accent2;
+            if (off) c.a *= 0.45f;
+            if (clicked && !on) ui_ambient::launcher_field().burst(ImVec2(x + tw * 0.5f, mid), 28);
+        }
         shell_text(dl, tf, ImVec2(x + pad, mid - tsz.y * 0.5f), imcol(c), label);
-        if (on) shell_firefly(dl, ImVec2(x + tw * 0.5f, mid + tsz.y * 0.5f + px(frameless ? 6.0f : 9.0f)), th, pulse);
+        if (on && !lantern) shell_firefly(dl, ImVec2(x + tw * 0.5f, mid + tsz.y * 0.5f + px(frameless ? 6.0f : 9.0f)), th, pulse);
         if (on && !ui_motion::reduced()) ui_motion::mark_busy();
         x += tw;
     }
@@ -2028,12 +2070,279 @@ void shell_draw_cards_page(LauncherModel* m, const LauncherTheme& th) {
     ImGui::Dummy(ImVec2(avail_w, y - o.y));
 }
 
+// ---- the finds page ([finds]) ---------------------------------------------------
+// Models that sit unused on the game's disc: a list, and a stage to turn the
+// chosen one on. They are read from the disc the player chose when the page
+// is first opened, and kept only in memory: nothing is copied or written.
+struct ShellFind {
+    PsxActor* actor = nullptr;
+    LauncherTexture thumb{};
+};
+struct ShellFinds {
+    std::string disc;   // what they were read from; empty = none
+    ShellFind model[LAUNCHER_FINDS];
+    int open = 0, loaded = 0;
+    LauncherTexture stage{};
+    std::vector<uint8_t> pixels;
+    double drawn_at = -1.0;   // when the stage was last redrawn
+    float pose = 0.0f;        // poses since the first
+    float yaw = 0.0f, pitch = 0.0f, zoom = 1.0f, rise = 0.0f;
+    bool spin = true, play = true, console = false;
+};
+ShellFinds g_shell_finds;
+
+constexpr float kShellFindPitch = 0.12f;       // from a little above
+constexpr float kShellFindPosesPerSecond = 15.0f;
+
+void shell_finds_face_front(ShellFinds& f) {
+    f.yaw = -0.45f;
+    f.pitch = kShellFindPitch;
+    f.zoom = 1.0f;
+    f.rise = 0.0f;
+}
+
+void shell_finds_release() {
+    ShellFinds& f = g_shell_finds;
+    for (ShellFind& s : f.model) {
+        psx_actor_free(s.actor);
+        launcher_texture_free(&s.thumb);
+        s = ShellFind();
+    }
+    launcher_texture_free(&f.stage);
+    f.disc.clear();
+    f.loaded = 0;
+    f.drawn_at = -1.0;
+}
+
+void shell_finds_poll(LauncherModel* m) {
+    ShellFinds& f = g_shell_finds;
+    const std::string disc = shell_disc_needed(m) ? std::string() : std::string(m->rom_full);
+    if (disc == f.disc) return;
+    shell_finds_release();
+    f.disc = disc;
+    f.pose = 0.0f;
+    f.spin = f.play = !ui_motion::reduced();
+    shell_finds_face_front(f);
+    PsxDisc* d = disc.empty() ? nullptr : psx_disc_open(disc.c_str());
+    if (!d) return;
+    const LauncherFinds* finds = launcher_theme_game_finds();
+    for (int i = 0; i < finds->count; ++i) {
+        const LauncherFind& e = finds->model[i];
+        std::vector<uint8_t> file(e.size);
+        if (psx_disc_read_file(d, e.file, e.offset, file.data(), file.size()) != file.size()) continue;
+        ShellFind& s = f.model[i];
+        s.actor = psx_actor_parse(file.data(), file.size());
+        if (!s.actor) continue;
+        ++f.loaded;
+        const int side = 192;   // sharp at twice the size it is shown
+        PsxActorView v{};
+        v.first = e.first;
+        v.last = e.last;
+        v.from = v.to = e.first;
+        v.yaw = -0.45f;
+        v.zoom = 1.0f;
+        std::vector<uint8_t> rgba((size_t)side * side * 4u);
+        if (psx_actor_render(s.actor, &v, rgba.data(), side, side)) s.thumb = launcher_texture_from_rgba(rgba.data(), side, side);
+    }
+    psx_disc_close(d);
+    if (!f.model[f.open].actor)
+        for (int i = finds->count - 1; i >= 0; --i)
+            if (f.model[i].actor) f.open = i;
+}
+
+// The chosen model in [a, b]: drag turns it, right-drag slides it up and
+// down, the wheel zooms, a double-click puts it back.
+void shell_draw_find(const LauncherTheme& th, const LauncherFind& e, PsxActor* actor, ImVec2 a, ImVec2 b) {
+    ShellFinds& f = g_shell_finds;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImGuiIO& io = ImGui::GetIO();
+    const float w = b.x - a.x, h = b.y - a.y;
+    if (w < 8.0f || h < 8.0f) return;
+    ImGui::SetCursorScreenPos(a);
+    ImGui::InvisibleButton("##shell_find_stage", ImVec2(w, h), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+#if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM >= 19140
+    ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);   // zooming doesn't scroll the page
+#endif
+    const bool held = ImGui::IsItemActive(), hov = ImGui::IsItemHovered();
+    if (hov || held) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+    if (held && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+        f.rise = std::clamp(f.rise + io.MouseDelta.y / (h * 0.5f * f.zoom), -1.0f, 1.0f);
+    } else if (held && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
+        f.yaw += io.MouseDelta.x / px(110.0f);
+        f.pitch = std::clamp(f.pitch + io.MouseDelta.y / px(160.0f), -0.6f, 1.3f);
+        f.spin = false;
+    }
+    if (hov && io.MouseWheel != 0.0f) f.zoom = std::clamp(f.zoom * std::pow(1.12f, io.MouseWheel), 0.6f, 4.0f);
+    if (hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) shell_finds_face_front(f);
+    if (f.spin) f.yaw += io.DeltaTime * 0.55f;
+    f.yaw = std::remainder(f.yaw, 6.2831853f);
+
+    PsxActorView v{};
+    v.first = e.first;
+    v.last = e.last;
+    const int poses = e.last - e.first + 1;
+    if (f.play && poses > 1) f.pose += io.DeltaTime * kShellFindPosesPerSecond;
+    f.pose = std::fmod(f.pose, (float)poses);   // the last pose runs on into the first
+    const int at = std::min((int)f.pose, poses - 1);
+    v.from = e.first + at;
+    v.to = e.first + (at + 1) % poses;
+    v.blend = f.console ? 0.0f : f.pose - (float)at;   // the console held each pose
+    v.yaw = f.yaw;
+    v.pitch = f.pitch;
+    v.zoom = f.zoom;
+    v.rise = f.rise;
+    v.console = f.console;
+    if (f.spin || (f.play && poses > 1) || held) ui_motion::mark_busy();
+
+    // A pool of light on the ground under it.
+    float ground[4];
+    psx_actor_floor(actor, &v, w, h, ground);
+    const float grx = ground[2] * 1.25f, gry = std::max(ground[3] * 1.25f, px(5.0f));
+    const ImVec2 gc(a.x + ground[0], a.y + ground[1]);
+    dl->PushClipRect(a, b, true);
+    for (int i = 7; i >= 1; --i) {
+        const float k = 0.35f + 0.65f * i / 7.0f;
+        dl->AddEllipseFilled(gc, ImVec2(grx * k, gry * k), imcol(th.accent2, 0.035f), 0.0f, 48);
+    }
+    dl->AddEllipseFilled(gc, ImVec2(grx * 0.55f, gry * 0.55f), IM_COL32(0, 0, 0, 70), 0.0f, 40);
+    dl->AddEllipse(gc, ImVec2(grx, gry), imcol(th.accent2, 0.30f), 0.0f, 64, px(1.2f));
+
+    // Redrawn at most 60 times a second, and at no more than about a
+    // 900-pixel-high picture; a bigger window stretches that.
+    const double now = ImGui::GetTime();
+    if (f.drawn_at < 0.0 || now - f.drawn_at >= 1.0 / 65.0) {
+        const float density = std::max(1.0f, io.DisplayFramebufferScale.y);
+        const float most = std::min(1.0f, std::sqrt(900000.0f / (w * h * density * density)));
+        const int tw = std::max(1, (int)(w * density * most)), tall = std::max(1, (int)(h * density * most));
+        f.pixels.resize((size_t)tw * (size_t)tall * 4u);
+        if (psx_actor_render(actor, &v, f.pixels.data(), tw, tall)) launcher_texture_update(&f.stage, f.pixels.data(), tw, tall);
+        f.drawn_at = now;
+    }
+    if (f.stage.id) dl->AddImage(tid(f.stage), a, b);
+    dl->PopClipRect();
+}
+
+void shell_draw_finds_page(LauncherModel* m, const LauncherTheme& th) {
+    shell_finds_poll(m);
+    ShellFinds& f = g_shell_finds;
+    const LauncherFinds* finds = launcher_theme_game_finds();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    shell_page_title(th, finds->kicker, shell_tab_label(SHELL_TAB_FINDS));
+    const ImVec2 o = ImGui::GetCursorScreenPos();
+    const float w = ImGui::GetContentRegionAvail().x;
+    const float line = ImGui::GetTextLineHeight();
+
+    if (!f.loaded) {   // no disc, or one these can't be read from
+        const bool none = f.disc.empty();
+        const float h = px(150.0f), pad = px(24.0f);
+        shell_card_rect(dl, th, o, ImVec2(o.x + w, o.y + h));
+        shell_text(dl, g_shell_bold, ImVec2(o.x + pad, o.y + pad), imcol(th.text),
+                   ui_text(none ? "These live on your disc" : "Nothing could be read from this disc"));
+        dl->AddText(ImVec2(o.x + pad, o.y + pad + line + px(8.0f)), imcol(th.text_muted),
+                    ui_text(none ? "Choose your disc on the Play page and they show up here." : "Try choosing it again on the Play page."));
+        ImGui::SetCursorScreenPos(ImVec2(o.x + pad, o.y + h - pad - px(36.0f)));
+        if (ImGui::Button(ui_text("Go to Play"), ImVec2(px(130.0f), px(36.0f)))) shell_open_tab(m, SHELL_TAB_PLAY);
+        ImGui::SetCursorScreenPos(o);
+        ImGui::Dummy(ImVec2(w, h));
+        return;
+    }
+
+    const float gap = px(24.0f), list_w = std::min(px(360.0f), w * 0.34f), row_gap = px(12.0f);
+    // A short window gets shorter rows before the page has to scroll.
+    const float words = finds->about[0] ? line * 3.0f + px(8.0f) : 0.0f;
+    const float room = ImGui::GetContentRegionAvail().y - px(8.0f);
+    const float row = std::clamp((room - words) / f.loaded - row_gap, std::max(px(64.0f), line * 2.0f + px(18.0f)), px(96.0f));
+    const float h = std::max({px(340.0f), f.loaded * (row + row_gap) + words, room});
+
+    // The list.
+    float y = o.y;
+    for (int i = 0; i < finds->count; ++i) {
+        const LauncherFind& e = finds->model[i];
+        const ShellFind& s = f.model[i];
+        if (!s.actor) continue;
+        const ImVec2 a(o.x, y), b(o.x + list_w, y + row);
+        ImGui::SetCursorScreenPos(a);
+        ImGui::PushID(3000 + i);
+        if (ImGui::InvisibleButton("##shell_find", ImVec2(list_w, row), ImGuiButtonFlags_EnableNav) && f.open != i) {
+            f.open = i;
+            f.pose = 0.0f;
+            f.drawn_at = -1.0;
+            shell_finds_face_front(f);
+        }
+        const bool on = f.open == i;
+        const float lift = ui_motion::fade(ImGui::GetItemID(), ImGui::IsItemHovered() || ImGui::IsItemFocused());
+        ImGui::PopID();
+        shell_card_rect(dl, th, a, b);
+        if (on) dl->AddRectFilled(a, b, imcol(th.accent, 0.14f), px(14.0f));
+        if (on || lift > 0.0f) dl->AddRect(a, b, imcol(on ? th.accent : th.accent2, on ? 1.0f : 0.6f * lift), px(14.0f), 0, px(1.5f));
+        const float side = row - px(12.0f);
+        const ImVec2 ta(a.x + px(8.0f), a.y + px(6.0f));
+        if (s.thumb.id) dl->AddImage(tid(s.thumb), ta, ImVec2(ta.x + side, ta.y + side));
+        const float tx = ta.x + side + px(8.0f), ty = a.y + (row - line * 2.0f - px(6.0f)) * 0.5f;
+        shell_text(dl, g_shell_bold, ImVec2(tx, ty), imcol(th.text), shell_fit_text(e.name, b.x - px(12.0f) - tx).c_str());
+        char meta[64];
+        snprintf(meta, sizeof meta, "%d %s", psx_actor_triangles(s.actor), ui_text("triangles"));
+        dl->AddText(ImVec2(tx, ty + line + px(6.0f)), imcol(th.text_muted), shell_fit_text(meta, b.x - px(12.0f) - tx).c_str());
+        y += row + row_gap;
+    }
+    if (finds->about[0]) {
+        y += px(6.0f);
+        const int fits = std::max(1, (int)((o.y + h - y) / line));
+        for (const std::string& t : shell_wrap_text(finds->about, list_w - px(8.0f), fits)) {
+            dl->AddText(ImVec2(o.x + px(4.0f), y), imcol(th.text_muted), t.c_str());
+            y += line;
+        }
+    }
+
+    // The stage: what it is along the top, the switches along the bottom.
+    const LauncherFind& e = finds->model[f.open];
+    const ImVec2 sa(o.x + list_w + gap, o.y + px(6.0f)), sb(o.x + w - px(6.0f), o.y + h - px(6.0f));
+    const float pad = px(22.0f);
+    dl->AddRectFilled(sa, sb, imcol(th.background, 0.78f), px(12.0f));
+    {   // light from above, as on a stage
+        const float mid = (sa.x + sb.x) * 0.5f, reach = (sb.x - sa.x) * 0.5f;
+        const ImU32 lit = imcol(th.accent2, 0.07f), dark = imcol(th.accent2, 0.0f);
+        dl->AddRectFilledMultiColor(ImVec2(mid - reach, sa.y), ImVec2(mid, sb.y), dark, lit, dark, dark);
+        dl->AddRectFilledMultiColor(ImVec2(mid, sa.y), ImVec2(mid + reach, sb.y), lit, dark, dark, dark);
+    }
+    dl->AddRect(sa, sb, imcol(th.border), px(12.0f), 0, px(1.0f));
+    shell_corners(dl, th, sa, sb);
+    float ty = sa.y + pad - px(6.0f);
+    ty += shell_text(dl, g_shell_display, ImVec2(sa.x + pad, ty), imcol(th.text), e.name, nullptr, 0.6f).y + px(2.0f);
+    for (const std::string& t : shell_wrap_text(e.about, sb.x - sa.x - pad * 2.0f, 2)) {
+        dl->AddText(ImVec2(sa.x + pad, ty), imcol(th.text_muted), t.c_str());
+        ty += line;
+    }
+    const float foot = sb.y - pad - px(22.0f);
+    if (PsxActor* actor = f.model[f.open].actor)
+        shell_draw_find(th, e, actor, ImVec2(sa.x + px(2.0f), ty + px(8.0f)), ImVec2(sb.x - px(2.0f), foot - px(16.0f)));
+
+    ImGui::SetCursorScreenPos(ImVec2(sa.x + pad, foot));
+    bool redraw = shell_checkbox(th, ui_text("Turn slowly"), &f.spin);
+    if (e.last > e.first) {
+        ImGui::SameLine(0, px(26.0f));
+        redraw |= shell_checkbox(th, ui_text("Animate"), &f.play);
+    }
+    ImGui::SameLine(0, px(26.0f));
+    redraw |= shell_checkbox(th, ui_text("PlayStation look"), &f.console);
+    if (redraw) f.drawn_at = -1.0;
+    const float after = ImGui::GetItemRectMax().x;
+    const char* hint = ui_text("Drag to turn, right-drag to move, scroll to zoom");
+    const float hw = ImGui::CalcTextSize(hint).x;
+    if (after + px(24.0f) + hw <= sb.x - pad)
+        dl->AddText(ImVec2(sb.x - pad - hw, foot + (px(22.0f) - line) * 0.5f), imcol(th.text_muted, 0.8f), hint);
+    ImGui::SetCursorScreenPos(o);
+    ImGui::Dummy(ImVec2(w, h));
+}
+
 // Controls and Memory Cards: the dashboard's own panels under a page title.
 void shell_draw_dash_tab(LauncherModel* m, const LauncherTheme& th, int tab) {
     const SystemProfile* prof = (const SystemProfile*)m->profile;
     if (!prof) return;
     const float gap = px(th.spacing_md);
-    if (tab == SHELL_TAB_CONTROLS) {
+    if (tab == SHELL_TAB_FINDS) {
+        shell_draw_finds_page(m, th);
+    } else if (tab == SHELL_TAB_CONTROLS) {
         shell_page_title(th, ui_text("Who's playing"), ui_text("Controls"));
         if (const LauncherPanel* p = find_composed(prof->panels_dashboard, "controller", m)) {
             if (launcher_model_dashboard_tabbed(m)) {   // the controller card, big

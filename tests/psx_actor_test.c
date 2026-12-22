@@ -1,0 +1,103 @@
+/* psx_actor.c on a model built here: a square card, red on one side and blue
+ * on the other, that steps aside in its second pose. No game data. */
+#include "psx_actor.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { W = 64, H = 64, BODY = 0x30, SIZE = 1024 };
+
+static void w16(uint8_t* f, int at, int v) { f[BODY + at] = (uint8_t)v; f[BODY + at + 1] = (uint8_t)(v >> 8); }
+static void w32(uint8_t* f, int at, int v) { w16(f, at, v); w16(f, at + 2, v >> 16); }
+static void matrix(uint8_t* f, int at, int x) {
+    for (int i = 0; i < 9; ++i) w16(f, at + 2 * i, i % 4 == 0 ? 4096 : 0);
+    w32(f, at + 20, x);
+}
+
+/* body: +60 two part offsets and a texture offset; the parts, then sections. */
+static void build(uint8_t* f) {
+    enum { ROOT = 80, CARD = 180, TEX = 280, CLUT = 320, MATS = 380, MESH = 460 };
+    memset(f, 0, SIZE);
+    memcpy(f + 16, "3DACTOR_MAX", 12);
+    w32(f, 4, 2); w32(f, 8, 1); w32(f, 12, 1); w32(f, 16, 0);
+    w32(f, 32, MATS); w32(f, 52, CLUT); w32(f, 56, MESH);
+    w32(f, 60, ROOT); w32(f, 64, CARD); w32(f, 68, TEX);
+    memcpy(f + BODY + ROOT, "root", 4);
+    matrix(f, ROOT + 28, 9999);              /* where a level would put it: ignored */
+    w32(f, ROOT + 68, -1);
+    w16(f, ROOT + 72, 1); w32(f, ROOT + 76, 1);
+    memcpy(f + BODY + CARD, "card", 4);
+    w16(f, CARD + 8, 4); w16(f, CARD + 10, 2); w16(f, CARD + 14, 2);
+    w16(f, MATS, 0); w16(f, MATS + 2, 1);
+    matrix(f, MATS + 4, 0); matrix(f, MATS + 36, 100);
+    /* a 4x4 texture: red on the left, blue on the right */
+    w16(f, TEX + 16, 4); w16(f, TEX + 18, 4); f[BODY + TEX + 21] = 4;
+    for (int i = 0; i < 4; ++i) { f[BODY + TEX + 24 + 2 * i] = 0x11; f[BODY + TEX + 25 + 2 * i] = 0x22; }
+    w16(f, CLUT + 2, 31); w16(f, CLUT + 4, 31 << 10);
+    static const int xy[4][2] = {{-100, 100}, {100, 100}, {-100, -100}, {100, -100}};
+    static const int uv[4] = {0, 4, 4 << 8, 4 | 4 << 8};
+    static const int tri[2][3] = {{0, 1, 2}, {1, 3, 2}};
+    for (int i = 0; i < 4; ++i) { w16(f, MESH + 8 * i, xy[i][0]); w16(f, MESH + 8 * i + 2, xy[i][1]); }
+    for (int i = 0; i < 2; ++i) {
+        const int at = MESH + 32 + 20 * i;
+        for (int j = 0; j < 3; ++j) { f[BODY + at + j] = (uint8_t)tri[i][j]; w16(f, at + 14 + 2 * j, uv[tri[i][j]]); }
+        w16(f, at + 8, 4096);
+        w16(f, at + 10, 0x7FFF);
+    }
+}
+
+static int failed;
+static void expect(int ok, const char* what) {
+    if (!ok) { fprintf(stderr, "FAIL psx_actor: %s\n", what); failed = 1; }
+}
+static const uint8_t* at(const uint8_t* rgba, int x, int y) { return rgba + (y * W + x) * 4; }
+
+int main(void) {
+    static uint8_t file[SIZE], rgba[W * H * 4];
+    build(file);
+    PsxActor* a = psx_actor_parse(file, sizeof file);
+    expect(a != NULL, "parses");
+    if (!a) return 1;
+    expect(psx_actor_triangles(a) == 2 && psx_actor_frames(a) == 2, "two triangles, two poses");
+    PsxActorView v = {0};
+    v.zoom = 0.5f;
+    expect(psx_actor_render(a, &v, rgba, W, H), "draws");
+    const uint8_t *left = at(rgba, 25, 32), *right = at(rgba, 39, 32);
+    expect(left[3] == 255 && left[0] > 150 && left[2] < 60, "red on the viewer's left");
+    expect(right[3] == 255 && right[2] > 150 && right[0] < 60, "blue on the viewer's right");
+    expect(at(rgba, 2, 2)[3] == 0, "clear around it");
+    v.yaw = 3.14159265f;
+    psx_actor_render(a, &v, rgba, W, H);
+    expect(at(rgba, 25, 32)[2] > 100, "turned round, the sides swap");
+    v.yaw = 0.0f;
+    v.first = 0; v.last = v.from = v.to = 1;   /* both poses fit; the second is shown */
+    psx_actor_render(a, &v, rgba, W, H);
+    expect(at(rgba, 25, 32)[3] == 0 && at(rgba, 40, 32)[3] == 255, "the second pose has moved right");
+    v.console = 1;
+    expect(psx_actor_render(a, &v, rgba, W, H), "draws as the console would");
+    psx_actor_free(a);
+
+    expect(psx_actor_parse(file, 100) == NULL, "too short");
+    file[16] = 'X';
+    expect(psx_actor_parse(file, sizeof file) == NULL, "not an actor");
+    /* Damaged files are refused or drawn wrong, never read past their end. */
+    srand(7);
+    for (int n = 0; n < 4000; ++n) {
+        build(file);
+        for (int i = 0; i < 3; ++i) file[BODY + rand() % 560] = (uint8_t)rand();
+        const size_t len = n % 4 ? sizeof file : (size_t)(rand() % SIZE);
+        uint8_t* exact = (uint8_t*)malloc(len ? len : 1);
+        if (!exact) return 1;
+        memcpy(exact, file, len);
+        PsxActor* b = psx_actor_parse(exact, len);
+        if (b) {
+            PsxActorView w = {0};
+            w.last = 1; w.to = 1; w.blend = 0.5f; w.zoom = 1.0f; w.yaw = 0.4f; w.console = n & 1;
+            psx_actor_render(b, &w, rgba, 24, 24);
+            psx_actor_free(b);
+        }
+        free(exact);
+    }
+    return failed;
+}

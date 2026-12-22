@@ -48,6 +48,7 @@ static LauncherSound g_game_sound = {"soft", 0.5f};
 static LauncherShell g_game_shell;
 static LauncherUpdateSource g_game_update;
 static LauncherMap g_game_map;
+static LauncherFinds g_game_finds;
 
 static void trim(const char** begin, const char** end) {
     while (*begin < *end && isspace((unsigned char)**begin)) ++*begin;
@@ -655,6 +656,83 @@ int launcher_map_parse(const char* text, LauncherMap* out) {
 
 const LauncherMap* launcher_theme_game_map(void) { return &g_game_map; }
 
+// ---- [finds]
+// "name, file, offset, size, first-last[, about]"; `about` may hold commas.
+static int find_model(const char* b, const char* e, LauncherFind* f) {
+    memset(f, 0, sizeof *f);
+    const char *fb[5], *fe[5];
+    const char* p = b;
+    for (int i = 0; i < 5; ++i) {
+        const char* c = p ? memchr(p, ',', (size_t)(e - p)) : NULL;
+        if (!p || (!c && i < 4)) return 0;
+        fb[i] = p;
+        fe[i] = c ? c : e;
+        p = c ? c + 1 : NULL;
+    }
+    copy_field(f->name, sizeof f->name, fb[0], fe[0]);
+    copy_field(f->file, sizeof f->file, fb[1], fe[1]);
+    if (p) copy_field(f->about, sizeof f->about, p, e);
+    unsigned long offset = 0, size = 0, first = 0, last = 0;
+    if (!f->name[0] || !f->file[0] || !parse_uint(fb[2], fe[2], 0xFFFFFFFFul, &offset) ||
+        !parse_uint(fb[3], fe[3], 16ul * 1024 * 1024, &size) || size == 0) return 0;
+    const char* dash = memchr(fb[4], '-', (size_t)(fe[4] - fb[4]));
+    if (!parse_uint(fb[4], dash ? dash : fe[4], 1023, &first)) return 0;
+    last = first;
+    if (dash && (!parse_uint(dash + 1, fe[4], 1023, &last) || last < first)) return 0;
+    f->offset = (unsigned)offset;
+    f->size = (unsigned)size;
+    f->first = (int)first;
+    f->last = (int)last;
+    return 1;
+}
+
+static int finds_entry(const char* line, const char* end, LauncherFinds* out) {
+    const char* eq = memchr(line, '=', (size_t)(end - line));
+    if (!eq) return 0;
+    const char *kb = line, *ke = eq, *vb = eq + 1, *ve = end;
+    trim(&kb, &ke);
+    trim(&vb, &ve);
+    strip_inline_comment(vb, &ve);
+    const size_t klen = (size_t)(ke - kb), vlen = (size_t)(ve - vb);
+    struct { const char* key; char* dst; size_t cap; } keys[] = {
+        {"title", out->title, sizeof out->title},
+        {"kicker", out->kicker, sizeof out->kicker},
+        {"about", out->about, sizeof out->about},
+    };
+    for (size_t i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
+        if (klen != strlen(keys[i].key) || strncmp(kb, keys[i].key, klen) != 0) continue;
+        if (vlen == 0 || vlen >= keys[i].cap) break;
+        copy_field(keys[i].dst, keys[i].cap, vb, ve);
+        return 1;
+    }
+    if (klen == 5 && strncmp(kb, "model", 5) == 0 && out->count < LAUNCHER_FINDS &&
+        find_model(vb, ve, &out->model[out->count])) {
+        ++out->count;
+        return 1;
+    }
+    fprintf(stderr, OVERRIDE_WARN_PREFIX "skipped \"%.*s\"\n", (int)(end - line), line);
+    return 0;
+}
+
+int launcher_finds_parse(const char* text, LauncherFinds* out) {
+    memset(out, 0, sizeof *out);
+    int count = 0, in_section = 0;
+    for (const char* p = text; p && *p;) {
+        const char* nl = strchr(p, '\n');
+        const char* end = nl ? nl : p + strlen(p);
+        const char *b = p, *e = end;
+        trim(&b, &e);
+        if (b < e && *b == '[')
+            in_section = (size_t)(e - b) == 7 && strncmp(b, "[finds]", 7) == 0;
+        else if (b < e && *b != ';' && in_section)
+            count += finds_entry(b, e, out);
+        p = nl ? nl + 1 : end;
+    }
+    return count;
+}
+
+const LauncherFinds* launcher_theme_game_finds(void) { return &g_game_finds; }
+
 void launcher_theme_overrides_apply(const LauncherThemeOverrides* o, LauncherTheme* t) {
     for (int i = 0; i < LAUNCHER_THEME_OVERRIDE_TOKENS; ++i)
         if (o->set_mask & (1u << i))
@@ -679,6 +757,7 @@ int launcher_theme_load_game_overrides(const char* path) {
     launcher_shell_parse(text, &g_game_shell);
     launcher_update_source_parse(text, &g_game_update);
     launcher_map_parse(text, &g_game_map);
+    launcher_finds_parse(text, &g_game_finds);
     free(text);
     g_game_overrides_loaded = 1;
     return count;
