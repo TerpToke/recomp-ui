@@ -2093,6 +2093,7 @@ ShellFinds g_shell_finds;
 
 constexpr float kShellFindPitch = 0.12f;       // from a little above
 constexpr float kShellFindPosesPerSecond = 15.0f;
+constexpr int kShellFindTiles = 4;             // small ones to a row
 
 void shell_finds_face_front(ShellFinds& f) {
     f.yaw = -0.45f;
@@ -2136,9 +2137,12 @@ void shell_finds_poll(LauncherModel* m) {
         ++f.loaded;
         const int side = 192;   // sharp at twice the size it is shown
         PsxActorView v{};
-        v.first = e.first;
+        v.first = v.from = v.to = e.first;
         v.last = e.last;
-        v.from = v.to = e.first;
+        if (e.small) {   // one pose in mid-move, as large as the tile lets it be
+            v.first = v.last = v.from = v.to = (e.first + e.last) / 2;
+            v.pitch = 0.3f;
+        }
         v.yaw = -0.45f;
         v.zoom = 1.0f;
         std::vector<uint8_t> rgba((size_t)side * side * 4u);
@@ -2191,6 +2195,7 @@ void shell_draw_find(const LauncherTheme& th, const LauncherFind& e, PsxActor* a
     v.pitch = f.pitch;
     v.zoom = f.zoom;
     v.rise = f.rise;
+    v.in_place = e.in_place;
     v.console = f.console;
     if (f.spin || (f.play && poses > 1) || held) ui_motion::mark_busy();
 
@@ -2222,6 +2227,32 @@ void shell_draw_find(const LauncherTheme& th, const LauncherFind& e, PsxActor* a
     dl->PopClipRect();
 }
 
+// One of the list's buttons, with its card and highlight; pressing it puts
+// model `i` on the stage.
+struct ShellFindSpot {
+    ImVec2 a, b;
+    bool hovered;
+};
+ShellFindSpot shell_find_button(const LauncherTheme& th, int i, ImVec2 a, ImVec2 b) {
+    ShellFinds& f = g_shell_finds;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImGui::SetCursorScreenPos(a);
+    ImGui::PushID(3000 + i);
+    if (ImGui::InvisibleButton("##shell_find", ImVec2(b.x - a.x, b.y - a.y), ImGuiButtonFlags_EnableNav) && f.open != i) {
+        f.open = i;
+        f.pose = 0.0f;
+        f.drawn_at = -1.0;
+        shell_finds_face_front(f);
+    }
+    const bool on = f.open == i, hov = ImGui::IsItemHovered();
+    const float lift = ui_motion::fade(ImGui::GetItemID(), hov || ImGui::IsItemFocused());
+    ImGui::PopID();
+    shell_card_rect(dl, th, a, b);
+    if (on) dl->AddRectFilled(a, b, imcol(th.accent, 0.14f), px(14.0f));
+    if (on || lift > 0.0f) dl->AddRect(a, b, imcol(on ? th.accent : th.accent2, on ? 1.0f : 0.6f * lift), px(14.0f), 0, px(1.5f));
+    return {a, b, hov};
+}
+
 void shell_draw_finds_page(LauncherModel* m, const LauncherTheme& th) {
     shell_finds_poll(m);
     ShellFinds& f = g_shell_finds;
@@ -2251,40 +2282,46 @@ void shell_draw_finds_page(LauncherModel* m, const LauncherTheme& th) {
     // A short window gets shorter rows before the page has to scroll.
     const float words = finds->about[0] ? line * 3.0f + px(8.0f) : 0.0f;
     const float room = ImGui::GetContentRegionAvail().y - px(8.0f);
-    const float row = std::clamp((room - words) / f.loaded - row_gap, std::max(px(64.0f), line * 2.0f + px(18.0f)), px(96.0f));
-    const float h = std::max({px(340.0f), f.loaded * (row + row_gap) + words, room});
+    int cards = 0, tiles = 0;
+    for (int i = 0; i < finds->count; ++i)
+        if (f.model[i].actor) ++(finds->model[i].small ? tiles : cards);
+    const int tile_rows = (tiles + kShellFindTiles - 1) / kShellFindTiles;
+    const float tile_gap = px(8.0f), tile_w = (list_w - tile_gap * (kShellFindTiles - 1)) / kShellFindTiles;
+    const float row_min = std::max(px(52.0f), line * 2.0f + px(14.0f));
+    const float tile_h = tiles ? std::clamp((room - words - cards * (row_min + row_gap)) / tile_rows - tile_gap, px(46.0f), std::min(tile_w, px(76.0f))) : 0.0f;
+    const float tiles_h = tile_rows * (tile_h + tile_gap);
+    const float row = std::clamp((room - words - tiles_h) / std::max(cards, 1) - row_gap, row_min, px(96.0f));
+    const float h = std::max({px(340.0f), cards * (row + row_gap) + tiles_h + words, room});
 
-    // The list.
+    // The list: a card each, then the small ones as tiles.
     float y = o.y;
+    int tile = 0;
     for (int i = 0; i < finds->count; ++i) {
         const LauncherFind& e = finds->model[i];
-        const ShellFind& s = f.model[i];
-        if (!s.actor) continue;
-        const ImVec2 a(o.x, y), b(o.x + list_w, y + row);
-        ImGui::SetCursorScreenPos(a);
-        ImGui::PushID(3000 + i);
-        if (ImGui::InvisibleButton("##shell_find", ImVec2(list_w, row), ImGuiButtonFlags_EnableNav) && f.open != i) {
-            f.open = i;
-            f.pose = 0.0f;
-            f.drawn_at = -1.0;
-            shell_finds_face_front(f);
-        }
-        const bool on = f.open == i;
-        const float lift = ui_motion::fade(ImGui::GetItemID(), ImGui::IsItemHovered() || ImGui::IsItemFocused());
-        ImGui::PopID();
-        shell_card_rect(dl, th, a, b);
-        if (on) dl->AddRectFilled(a, b, imcol(th.accent, 0.14f), px(14.0f));
-        if (on || lift > 0.0f) dl->AddRect(a, b, imcol(on ? th.accent : th.accent2, on ? 1.0f : 0.6f * lift), px(14.0f), 0, px(1.5f));
+        if (!f.model[i].actor || e.small) continue;
+        const ShellFindSpot at = shell_find_button(th, i, ImVec2(o.x, y), ImVec2(o.x + list_w, y + row));
         const float side = row - px(12.0f);
-        const ImVec2 ta(a.x + px(8.0f), a.y + px(6.0f));
-        if (s.thumb.id) dl->AddImage(tid(s.thumb), ta, ImVec2(ta.x + side, ta.y + side));
-        const float tx = ta.x + side + px(8.0f), ty = a.y + (row - line * 2.0f - px(6.0f)) * 0.5f;
-        shell_text(dl, g_shell_bold, ImVec2(tx, ty), imcol(th.text), shell_fit_text(e.name, b.x - px(12.0f) - tx).c_str());
+        const ImVec2 ta(at.a.x + px(8.0f), at.a.y + px(6.0f));
+        if (f.model[i].thumb.id) dl->AddImage(tid(f.model[i].thumb), ta, ImVec2(ta.x + side, ta.y + side));
+        const float tx = ta.x + side + px(8.0f), ty = at.a.y + (row - line * 2.0f - px(6.0f)) * 0.5f;
+        shell_text(dl, g_shell_bold, ImVec2(tx, ty), imcol(th.text), shell_fit_text(e.name, at.b.x - px(12.0f) - tx).c_str());
         char meta[64];
-        snprintf(meta, sizeof meta, "%d %s", psx_actor_triangles(s.actor), ui_text("triangles"));
-        dl->AddText(ImVec2(tx, ty + line + px(6.0f)), imcol(th.text_muted), shell_fit_text(meta, b.x - px(12.0f) - tx).c_str());
+        snprintf(meta, sizeof meta, "%d %s", psx_actor_triangles(f.model[i].actor), ui_text("triangles"));
+        dl->AddText(ImVec2(tx, ty + line + px(6.0f)), imcol(th.text_muted), shell_fit_text(meta, at.b.x - px(12.0f) - tx).c_str());
         y += row + row_gap;
     }
+    for (int i = 0; i < finds->count; ++i) {
+        const LauncherFind& e = finds->model[i];
+        if (!f.model[i].actor || !e.small) continue;
+        const ImVec2 a(o.x + (tile % kShellFindTiles) * (tile_w + tile_gap), y + (tile / kShellFindTiles) * (tile_h + tile_gap));
+        const ShellFindSpot at = shell_find_button(th, i, a, ImVec2(a.x + tile_w, a.y + tile_h));
+        if (at.hovered) ImGui::SetTooltip("%s", e.name);
+        const float side = std::min(tile_w, tile_h) - px(6.0f);
+        const ImVec2 ta((at.a.x + at.b.x - side) * 0.5f, (at.a.y + at.b.y - side) * 0.5f);
+        if (f.model[i].thumb.id) dl->AddImage(tid(f.model[i].thumb), ta, ImVec2(ta.x + side, ta.y + side));
+        ++tile;
+    }
+    y += tiles_h;
     if (finds->about[0]) {
         y += px(6.0f);
         const int fits = std::max(1, (int)((o.y + h - y) / line));

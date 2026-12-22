@@ -60,7 +60,8 @@ struct PsxActor {
     int tri_count;
     float* pos[2];        // two poses' vertices, xyz
     Mat* mats[2];         // and their part matrices
-    int fit_first, fit_last;             // the poses `fit` was measured over
+    int fit_first, fit_last, fit_still;  // the poses `fit` was measured over, and how
+    float stride[2];                     // x, z taken off per pose after fit_first
     float fit_radius, fit_lo, fit_hi, fit_x, fit_z;
     float* depth;         // drawing scratch, grown as needed
     uint8_t* color;
@@ -300,18 +301,51 @@ static void pose(PsxActor* a, int f, int slot) {
 
 static int clamp_pose(const PsxActor* a, int f) { return f < 0 ? 0 : f >= a->poses ? a->poses - 1 : f; }
 
+// Where the middle of the pose in slot 0 is on the ground.
+static void middle(const PsxActor* a, float out[2]) {
+    out[0] = out[1] = 0.0f;
+    for (int i = 0; i < a->vert_count; ++i) {
+        out[0] += a->pos[0][3 * i] / (float)a->vert_count;
+        out[1] += a->pos[0][3 * i + 2] / (float)a->vert_count;
+    }
+}
+
+// A pose as `fit` measured it: with in_place, the ground it has covered since
+// the first pose is taken off.
+static void placed_pose(PsxActor* a, int f, int slot) {
+    pose(a, f, slot);
+    const float n = (float)(f - a->fit_first), dx = a->stride[0] * n, dz = a->stride[1] * n;
+    if (dx == 0.0f && dz == 0.0f) return;
+    for (int i = 0; i < a->vert_count; ++i) {
+        a->pos[slot][3 * i] -= dx;
+        a->pos[slot][3 * i + 2] -= dz;
+    }
+}
+
 // The upright cylinder that holds poses first..last.
-static void fit(PsxActor* a, int first, int last) {
+static void fit(PsxActor* a, int first, int last, int in_place) {
     first = clamp_pose(a, first);
     last = clamp_pose(a, last);
     if (last < first) last = first;
-    if (a->fit_first == first && a->fit_last == last) return;
+    if (a->fit_first == first && a->fit_last == last && a->fit_still == in_place) return;
+    a->fit_first = first;
+    a->fit_last = last;
+    a->fit_still = in_place;
+    a->stride[0] = a->stride[1] = 0.0f;
+    if (in_place && last > first) {
+        float p[2], q[2];
+        pose(a, first, 0);
+        middle(a, p);
+        pose(a, last, 0);
+        middle(a, q);
+        for (int i = 0; i < 2; ++i) a->stride[i] = (q[i] - p[i]) / (float)(last - first);
+    }
     float lo[3] = {FLT_MAX, FLT_MAX, FLT_MAX}, hi[3] = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
     float r2 = 0.0f;
     for (int pass = 0; pass < 2; ++pass) {
         const float cx = (lo[0] + hi[0]) * 0.5f, cz = (lo[2] + hi[2]) * 0.5f;
         for (int f = first; f <= last; ++f) {
-            pose(a, f, 0);
+            placed_pose(a, f, 0);
             for (int t = 0; t < a->tri_count; ++t)
                 for (int j = 0; j < 3; ++j) {
                     const float* v = a->pos[0] + 3 * a->tris[t].v[j];
@@ -332,13 +366,11 @@ static void fit(PsxActor* a, int first, int last) {
     a->fit_lo = lo[1];
     a->fit_hi = hi[1] > lo[1] ? hi[1] : lo[1] + 1.0f;
     a->fit_radius = r2 > 0.0f ? sqrtf(r2) : 1.0f;
-    a->fit_first = first;
-    a->fit_last = last;
 }
 
 float psx_actor_aspect(PsxActor* a, int first, int last) {
     if (!a) return 1.0f;
-    fit(a, first, last);
+    fit(a, first, last, 0);
     return 2.0f * a->fit_radius / (a->fit_hi - a->fit_lo);
 }
 
@@ -432,7 +464,7 @@ static Camera camera(const PsxActor* a, const PsxActorView* v, float w, float h)
 void psx_actor_floor(PsxActor* a, const PsxActorView* view, float w, float h, float out[4]) {
     memset(out, 0, 4 * sizeof(float));
     if (!a || !view) return;
-    fit(a, view->first, view->last);
+    fit(a, view->first, view->last, view->in_place != 0);
     const Camera c = camera(a, view, w, h);
     const float cp = cosf(view->pitch), sp = sinf(view->pitch);
     const float below = c.mid - a->fit_lo, s = c.scale / (c.dist + sp * below);
@@ -444,7 +476,7 @@ void psx_actor_floor(PsxActor* a, const PsxActorView* view, float w, float h, fl
 
 int psx_actor_render(PsxActor* a, const PsxActorView* view, uint8_t* rgba, int w, int h) {
     if (!a || !view || !rgba || w < 1 || h < 1 || w > 4096 || h > 4096) return 0;
-    fit(a, view->first, view->last);
+    fit(a, view->first, view->last, view->in_place != 0);
     // Drawn at twice the size and averaged down for smooth edges; as the
     // console would, about 160 lines tall (a close-up on its 240-line screen) and blown up in
     // whole pixels.
@@ -458,8 +490,8 @@ int psx_actor_render(PsxActor* a, const PsxActorView* view, uint8_t* rgba, int w
 
     const int from = clamp_pose(a, view->from), to = clamp_pose(a, view->to);
     const float blend = from == to ? 0.0f : fminf(1.0f, fmaxf(0.0f, view->blend));
-    pose(a, from, 0);
-    if (blend > 0.0f) pose(a, to, 1);
+    placed_pose(a, from, 0);
+    if (blend > 0.0f) placed_pose(a, to, 1);
     else memcpy(a->mats[1], a->mats[0], (size_t)a->part_count * sizeof(Mat));
 
     const Camera cam = camera(a, view, (float)dw, (float)dh);

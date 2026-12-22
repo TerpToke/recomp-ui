@@ -155,16 +155,19 @@ static int test_finds_section(void) {
     launcher_finds_parse("[finds]\ntitle = Hidden Finds\nkicker = Still on the disc\n"
                          "model = Nigel, GAME.BAF, 0x507800, 0xF258, 2-21, Tall, and never seen. ; a note\n"
                          "model = Throne, A/B.BIN, 16, 32, 0\n"
+                         "more = Runner, GAME.BAF, 0x20, 16, 4-21 in place, Off it goes.\n"
                          "model = No size, GAME.BAF, 0x10, 0, 0\n"
                          "model = Backwards, GAME.BAF, 0x10, 16, 9-2\n"
                          "model = Too few, GAME.BAF, 0x10\n[map]\nmodel = Elsewhere, A, 1, 1, 0\n", &f);
     int ok = expect(strcmp(f.title, "Hidden Finds") == 0 && strcmp(f.kicker, "Still on the disc") == 0, "[finds] words");
-    ok &= expect(f.count == 2, "[finds] only whole model lines count");
+    ok &= expect(f.count == 3, "[finds] only whole model lines count");
     ok &= expect(strcmp(f.model[0].name, "Nigel") == 0 && strcmp(f.model[0].file, "GAME.BAF") == 0 &&
                  f.model[0].offset == 0x507800 && f.model[0].size == 0xF258, "[finds] where a model is");
     ok &= expect(f.model[0].first == 2 && f.model[0].last == 21, "[finds] poses");
     ok &= expect(strcmp(f.model[0].about, "Tall, and never seen.") == 0, "[finds] about keeps its commas");
     ok &= expect(f.model[1].first == 0 && f.model[1].last == 0 && !f.model[1].about[0], "[finds] one pose, nothing said");
+    ok &= expect(f.model[2].small && f.model[2].in_place && f.model[2].first == 4 && f.model[2].last == 21 &&
+                 !f.model[0].small && !f.model[0].in_place, "[finds] a small one, kept in place");
     launcher_finds_parse(NULL, &f);
     ok &= expect(f.count == 0, "[finds] absent");
     return ok;

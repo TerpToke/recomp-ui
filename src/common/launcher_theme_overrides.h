@@ -222,12 +222,16 @@ const LauncherMap* launcher_theme_game_map(void);
 //   about  = Made for the game, then left out.   ; a line or two beside the list
 //   model  = Nigel, GAME.BAF, 0x507800, 0xF258, 2-21, What it is, in a line.
 //            ; name, file, offset, size, the poses to play (first-last, from 0;
-//            ; one number holds still), then anything to say about it
+//            ; one number holds still), then anything to say about it.
+//            ; "4-21 in place" keeps a run that covers ground on the spot
+//   more   = Throne, ...                     ; the same, as a small tile under
+//            ; the models: they get the big cards and come first
 #define LAUNCHER_FINDS 24
 typedef struct {
     char name[32], file[64], about[200];
     unsigned offset, size;
-    int first, last;
+    int first, last, in_place;
+    int small;   // a `more` line
 } LauncherFind;
 typedef struct {
     char title[24], kicker[64], about[240];

@@ -74,6 +74,12 @@ int main(void) {
     v.first = 0; v.last = v.from = v.to = 1;   /* both poses fit; the second is shown */
     psx_actor_render(a, &v, rgba, W, H);
     expect(at(rgba, 25, 32)[3] == 0 && at(rgba, 40, 32)[3] == 255, "the second pose has moved right");
+    v.in_place = 1;
+    psx_actor_render(a, &v, rgba, W, H);
+    expect(at(rgba, 25, 32)[3] == 255 && at(rgba, 39, 32)[3] == 255, "in place, it stays in the middle");
+    v.in_place = 0;
+    psx_actor_render(a, &v, rgba, W, H);
+    expect(at(rgba, 25, 32)[3] == 0, "and moves again without it");
     v.console = 1;
     expect(psx_actor_render(a, &v, rgba, W, H), "draws as the console would");
     psx_actor_free(a);
@@ -93,7 +99,7 @@ int main(void) {
         PsxActor* b = psx_actor_parse(exact, len);
         if (b) {
             PsxActorView w = {0};
-            w.last = 1; w.to = 1; w.blend = 0.5f; w.zoom = 1.0f; w.yaw = 0.4f; w.console = n & 1;
+            w.last = 1; w.to = 1; w.blend = 0.5f; w.zoom = 1.0f; w.yaw = 0.4f; w.console = n & 1; w.in_place = n & 2;
             psx_actor_render(b, &w, rgba, 24, 24);
             psx_actor_free(b);
         }

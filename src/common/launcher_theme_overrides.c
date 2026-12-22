@@ -675,6 +675,13 @@ static int find_model(const char* b, const char* e, LauncherFind* f) {
     unsigned long offset = 0, size = 0, first = 0, last = 0;
     if (!f->name[0] || !f->file[0] || !parse_uint(fb[2], fe[2], 0xFFFFFFFFul, &offset) ||
         !parse_uint(fb[3], fe[3], 16ul * 1024 * 1024, &size) || size == 0) return 0;
+    trim(&fb[4], &fe[4]);
+    static const char stay[] = " in place";
+    const size_t stay_len = sizeof stay - 1;
+    if ((size_t)(fe[4] - fb[4]) > stay_len && memcmp(fe[4] - stay_len, stay, stay_len) == 0) {
+        fe[4] -= stay_len;
+        f->in_place = 1;
+    }
     const char* dash = memchr(fb[4], '-', (size_t)(fe[4] - fb[4]));
     if (!parse_uint(fb[4], dash ? dash : fe[4], 1023, &first)) return 0;
     last = first;
@@ -705,9 +712,10 @@ static int finds_entry(const char* line, const char* end, LauncherFinds* out) {
         copy_field(keys[i].dst, keys[i].cap, vb, ve);
         return 1;
     }
-    if (klen == 5 && strncmp(kb, "model", 5) == 0 && out->count < LAUNCHER_FINDS &&
+    const int small = klen == 4 && strncmp(kb, "more", 4) == 0;
+    if ((small || (klen == 5 && strncmp(kb, "model", 5) == 0)) && out->count < LAUNCHER_FINDS &&
         find_model(vb, ve, &out->model[out->count])) {
-        ++out->count;
+        out->model[out->count++].small = small;
         return 1;
     }
     fprintf(stderr, OVERRIDE_WARN_PREFIX "skipped \"%.*s\"\n", (int)(end - line), line);
