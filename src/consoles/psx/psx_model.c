@@ -292,6 +292,8 @@ int psx_model_render(PsxModel* a, const PsxModelView* view, uint8_t* rgba, int w
             c[j].v = t->t[j];
         }
         if (!ok) continue;
+        const int sheet = view->texture > 0 && view->texture <= a->texture_count && a->textures[view->texture - 1].rgba
+                              ? view->texture - 1 : t->texture;
         // One light per face, over the viewer's shoulder: it stays put as the model turns.
         const PsxModelMat* m = &a->mats[0][t->part];
         float n[3];
@@ -300,7 +302,7 @@ int psx_model_render(PsxModel* a, const PsxModelView* view, uint8_t* rgba, int w
         const float vy = cp * n[1] - sp * nz, vz = sp * n[1] + cp * nz;
         const float shade = 0.72f + 0.46f * fmaxf(0.0f, -0.35f * nx + 0.45f * vy + 0.82f * vz);
         const float light[3] = {t->c[0] * shade, t->c[1] * shade, t->c[2] * shade};
-        raster(a, dw, dh, c, &a->textures[t->texture], light, view->console);
+        raster(a, dw, dh, c, &a->textures[sheet], light, view->console);
     }
 
     if (view->console) {

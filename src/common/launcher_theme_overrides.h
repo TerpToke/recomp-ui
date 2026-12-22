@@ -223,9 +223,13 @@ const LauncherMap* launcher_theme_game_map(void);
 //   model  = Nigel, GAME.BAF, 0x507800, 0xF258, 2-21, What it is, in a line.
 //            ; name, file, offset, size, the poses to play (first-last, from 0;
 //            ; one number holds still), then anything to say about it.
-//            ; "4-21 in place" keeps a run that covers ground on the spot
+//            ; "4-21 in place" keeps a run that covers ground on the spot.
+//            ; "0 textures 0-6" shows its textures 0 to 6 in turn, for a
+//            ; sign the game would have changed the words on
 //   more   = Throne, ...                     ; the same, as a small tile under
 //            ; the models: they get the big cards and come first
+//   move   = Howl, ...                       ; the same, in a list of its own:
+//            ; a move nobody sees, on a model that is in the game
 //   sound  = Clip 1, XA/XA1.XA, 12, What it is, in a line.
 //            ; name, file, channel, then anything to say about it (PS1:
 //            ; consoles/psx/psx_xa.h)
@@ -235,6 +239,9 @@ const LauncherMap* launcher_theme_game_map(void);
 //            ; psx_vab.h). Listed with the sounds.
 //   kit    = Bongo Sounds, GAME.BAF, 0x2000, 0x1000, What it is.
 //            ; a bank on its own: header, sounds. One entry, a pad each.
+//            ; "0x1000 only 4 5 13" leaves out the rest of the bank, counted
+//            ; from 1 in its own order. A kit with the name of the one before
+//            ; it adds to that one
 //   picture = Old Map, GAME.BAF, 0x3000, 27680, 512x240, What it is.
 //            ; name, file, offset, size, pixels (an MDEC still), shown 4:3
 //   note   = A secret reset, Hold Select, then Start.
@@ -247,16 +254,19 @@ const LauncherMap* launcher_theme_game_map(void);
 //            ; (slimmer around a small stage). Corners keep
 //            ; their shape; the sides repeat to fit. tools/launcher_frame.py
 //            ; makes the picture and this line from frame art.
-//   pictures_about, sounds_about, notes_about = ...   ; `about` for those lists
+//   moves_about, pictures_about, sounds_about, notes_about = ...
+//            ; `about` for those lists
 //
-// The models, pictures, sounds and notes are four lists, with a switch
+// The models, moves, pictures, sounds and notes are five lists, with a switch
 // between them once there is more than one.
-#define LAUNCHER_FINDS 24
+#define LAUNCHER_FINDS 96   // models and moves together
 typedef struct {
     char name[32], file[64], about[200];
     unsigned offset, size;
     int first, last, in_place;
+    int texture_first, texture_last;   // -1: each its own
     int small;   // a `more` line
+    int move;    // a `move` line
 } LauncherFind;
 #define LAUNCHER_FIND_SOUNDS 32
 enum { LAUNCHER_FIND_CHANNEL, LAUNCHER_FIND_TUNE, LAUNCHER_FIND_KIT };
@@ -264,6 +274,7 @@ typedef struct {
     char name[32], file[64], about[200];
     int kind, channel;        // `channel` for a `sound` line
     unsigned seq, vh, vb;     // where a `tune` or a `kit` is
+    uint64_t only;            // a kit's sounds, a bit each; 0 = all
 } LauncherFindSound;
 #define LAUNCHER_FIND_PICTURES 16
 typedef struct {
@@ -276,7 +287,7 @@ typedef struct {
     char title[48], text[480];
 } LauncherFindNote;
 typedef struct {
-    char title[24], kicker[64], about[240], pictures_about[240], sounds_about[240], notes_about[240];
+    char title[24], kicker[64], about[240], moves_about[240], pictures_about[240], sounds_about[240], notes_about[240];
     char frame[96];   // empty: no frame
     int frame_corner, frame_side, frame_shown;
     int count, pictures, sounds, notes;
