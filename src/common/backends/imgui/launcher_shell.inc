@@ -2367,19 +2367,122 @@ void shell_finds_words(const LauncherTheme& th, const char* words, ImVec2 at, fl
     }
 }
 
+// The theme's picture frame, if it has one. The launcher draws pictures without
+// mipmaps, so halved copies are kept and the closest one is used: a finely
+// carved frame stays clean at any size.
+struct ShellFindFrame {
+    bool loaded = false;
+    int count = 0;
+    LauncherTexture size[4]{};
+};
+ShellFindFrame g_shell_find_frame;
+
+bool shell_find_framed() {
+    ShellFindFrame& f = g_shell_find_frame;
+    if (f.loaded) return f.count > 0;
+    f.loaded = true;
+    const LauncherFinds* finds = launcher_theme_game_finds();
+    if (!finds->frame[0]) return false;
+    int w = 0, h = 0;
+    unsigned char* file = launcher_image_load_rgba(shell_asset(finds->frame).c_str(), &w, &h);
+    if (!file) return false;
+    std::vector<uint8_t> at(file, file + (size_t)w * (size_t)h * 4u);
+    launcher_image_free(file);
+    if (std::min(w, h) < finds->frame_corner * 2 + 1) return false;   // no side left between the corners
+    while (f.count < 4 && w > 1 && h > 1) {
+        f.size[f.count] = launcher_texture_from_rgba(at.data(), w, h);
+        if (!f.size[f.count].id) break;
+        ++f.count;
+        const int hw = w / 2, hh = h / 2;
+        std::vector<uint8_t> half((size_t)hw * (size_t)hh * 4u);
+        for (int y = 0; y < hh; ++y) {
+            for (int x = 0; x < hw; ++x) {
+                int c[4] = {0, 0, 0, 0};   // colours count by how solid they are
+                for (int k = 0; k < 4; ++k) {
+                    const uint8_t* p = &at[((size_t)(y * 2 + k / 2) * w + (size_t)(x * 2 + k % 2)) * 4u];
+                    for (int j = 0; j < 3; ++j) c[j] += p[j] * p[3];
+                    c[3] += p[3];
+                }
+                uint8_t* q = &half[((size_t)y * hw + x) * 4u];
+                for (int j = 0; j < 3; ++j) q[j] = c[3] ? (uint8_t)(c[j] / c[3]) : at[((size_t)y * 2 * w + (size_t)x * 2) * 4u + j];
+                q[3] = (uint8_t)(c[3] / 4);
+            }
+        }
+        at.swap(half);
+        w = hw;
+        h = hh;
+    }
+    return f.count > 0;
+}
+
+// Where the stage goes beside the list; a frame's sides sit just outside it.
+std::pair<ImVec2, ImVec2> shell_find_box(ImVec2 o, float w, float h, float list_w, float gap) {
+    if (!shell_find_framed()) return {ImVec2(o.x + list_w + gap, o.y + px(6.0f)), ImVec2(o.x + w - px(6.0f), o.y + h - px(6.0f))};
+    const float side = px((float)launcher_theme_game_finds()->frame_shown);
+    return {ImVec2(o.x + list_w + gap * 0.5f + side, o.y + side), ImVec2(o.x + w - side, o.y + h - side)};
+}
+
+// The frame around [a, b]: corners as they are, and between them one stretch
+// of side over and over, every other one mirrored so the joins don't show.
+void shell_find_frame(ImDrawList* dl, ImVec2 a, ImVec2 b) {
+    const ShellFindFrame& f = g_shell_find_frame;
+    const LauncherFinds* finds = launcher_theme_game_finds();
+    const float side = px((float)finds->frame_shown), scale = side / (float)finds->frame_side;
+    const float dense = scale * std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.y);
+    int use = 0;
+    while (use + 1 < f.count && 1.0f / (float)(2 << use) >= dense * 0.99f) ++use;
+    const ImTextureID t = tid(f.size[use]);
+    const float iw = (float)f.size[0].w, ih = (float)f.size[0].h, cut = (float)finds->frame_corner;
+    const ImVec2 A(std::floor(a.x - side), std::floor(a.y - side)), B(std::ceil(b.x + side), std::ceil(b.y + side));
+    const float c = std::floor(std::min({cut * scale, (B.x - A.x) * 0.5f, (B.y - A.y) * 0.5f}));
+    const float u = cut / iw, v = cut / ih;
+
+    // Its shadow on what it holds.
+    for (int i = 0; i < 6; ++i) {
+        const float d = px(1.5f) * (float)i;
+        dl->AddRect(ImVec2(a.x + d, a.y + d), ImVec2(b.x - d, b.y - d), IM_COL32(0, 0, 0, 90 - i * 15), 0.0f, 0, px(1.6f));
+    }
+    const auto run = [&](float length, float piece, auto&& put) {
+        int n = std::max(1, (int)std::lround(length / piece));
+        n += n % 2 == 0;   // odd, so the last one meets its corner the right way round
+        for (int i = 0; i < n; ++i) put(std::round(length * i / n), std::round(length * (i + 1) / n), i % 2 != 0);
+    };
+    run(B.x - A.x - c * 2.0f, (iw - cut * 2.0f) * scale, [&](float from, float to, bool turned) {
+        const float u0 = turned ? 1.0f - u : u, u1 = turned ? u : 1.0f - u, x0 = A.x + c + from, x1 = A.x + c + to;
+        dl->AddImage(t, ImVec2(x0, A.y), ImVec2(x1, A.y + c), ImVec2(u0, 0.0f), ImVec2(u1, v));
+        dl->AddImage(t, ImVec2(x0, B.y - c), ImVec2(x1, B.y), ImVec2(u0, 1.0f - v), ImVec2(u1, 1.0f));
+    });
+    run(B.y - A.y - c * 2.0f, (ih - cut * 2.0f) * scale, [&](float from, float to, bool turned) {
+        const float v0 = turned ? 1.0f - v : v, v1 = turned ? v : 1.0f - v, y0 = A.y + c + from, y1 = A.y + c + to;
+        dl->AddImage(t, ImVec2(A.x, y0), ImVec2(A.x + c, y1), ImVec2(0.0f, v0), ImVec2(u, v1));
+        dl->AddImage(t, ImVec2(B.x - c, y0), ImVec2(B.x, y1), ImVec2(1.0f - u, v0), ImVec2(1.0f, v1));
+    });
+    dl->AddImage(t, A, ImVec2(A.x + c, A.y + c), ImVec2(0.0f, 0.0f), ImVec2(u, v));
+    dl->AddImage(t, ImVec2(B.x - c, A.y), ImVec2(B.x, A.y + c), ImVec2(1.0f - u, 0.0f), ImVec2(1.0f, v));
+    dl->AddImage(t, ImVec2(A.x, B.y - c), ImVec2(A.x + c, B.y), ImVec2(0.0f, 1.0f - v), ImVec2(u, 1.0f));
+    dl->AddImage(t, ImVec2(B.x - c, B.y - c), B, ImVec2(1.0f - u, 1.0f - v), ImVec2(1.0f, 1.0f));
+}
+
 // A stage's frame, with its name and a line or two along the top; returns
 // where what it shows can start.
 float shell_find_stage(const LauncherTheme& th, ImVec2 sa, ImVec2 sb, float pad, const char* name, const char* about) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(sa, sb, imcol(th.background, 0.78f), px(12.0f));
+    const bool framed = shell_find_framed();
+    // Under a frame it is square, and runs in below the sides.
+    const float tuck = framed ? px((float)launcher_theme_game_finds()->frame_shown) * 0.5f : 0.0f;
+    dl->AddRectFilled(ImVec2(sa.x - tuck, sa.y - tuck), ImVec2(sb.x + tuck, sb.y + tuck), imcol(th.background, 0.78f), framed ? 0.0f : px(12.0f));
     {   // light from above, as on a stage
         const float mid = (sa.x + sb.x) * 0.5f, reach = (sb.x - sa.x) * 0.5f;
         const ImU32 lit = imcol(th.accent2, 0.07f), dark = imcol(th.accent2, 0.0f);
         dl->AddRectFilledMultiColor(ImVec2(mid - reach, sa.y), ImVec2(mid, sb.y), dark, lit, dark, dark);
         dl->AddRectFilledMultiColor(ImVec2(mid, sa.y), ImVec2(mid + reach, sb.y), lit, dark, dark, dark);
     }
-    dl->AddRect(sa, sb, imcol(th.border), px(12.0f), 0, px(1.0f));
-    shell_corners(dl, th, sa, sb);
+    if (framed) {
+        shell_find_frame(dl, sa, sb);
+    } else {
+        dl->AddRect(sa, sb, imcol(th.border), px(12.0f), 0, px(1.0f));
+        shell_corners(dl, th, sa, sb);
+    }
     float ty = sa.y + pad - px(6.0f);
     ty += shell_text(dl, g_shell_display, ImVec2(sa.x + pad, ty), imcol(th.text), name, nullptr, 0.6f).y + px(2.0f);
     for (const std::string& t : shell_wrap_text(about, sb.x - sa.x - pad * 2.0f, 2)) {
@@ -2444,7 +2547,7 @@ float shell_draw_find_models(const LauncherTheme& th, ImVec2 o, float w, float l
 
     // The stage: what it is along the top, the switches along the bottom.
     const LauncherFind& e = finds->model[f.open];
-    const ImVec2 sa(o.x + list_w + gap, o.y + px(6.0f)), sb(o.x + w - px(6.0f), o.y + h - px(6.0f));
+    const auto [sa, sb] = shell_find_box(o, w, h, list_w, gap);
     const float ty = shell_find_stage(th, sa, sb, pad, e.name, e.about);
     const float foot = sb.y - pad - px(22.0f);
     if (PsxModel* actor = f.model[f.open].actor)
@@ -2515,7 +2618,7 @@ float shell_draw_find_sounds(const LauncherTheme& th, ImVec2 o, float w, float l
     ShellFindClip& entry = f.clip[f.clip_open];
     const ShellFindClip& c = entry.on_stage();
     const bool playing = f.clip_playing == f.clip_open;
-    const ImVec2 sa(o.x + list_w + gap, o.y + px(6.0f)), sb(o.x + w - px(6.0f), o.y + h - px(6.0f));
+    const auto [sa, sb] = shell_find_box(o, w, h, list_w, gap);
     char where[128];
     if (e.kind == LAUNCHER_FIND_CHANNEL) snprintf(where, sizeof where, "%s, %s %d", e.file, ui_text("channel"), e.channel);
     else snprintf(where, sizeof where, "%s", e.file);
@@ -2610,7 +2713,7 @@ float shell_draw_find_pictures(const LauncherTheme& th, ImVec2 o, float w, float
         shell_finds_words(th, finds->pictures_about, ImVec2(o.x + px(4.0f), o.y + rows * (tile_h + tile_gap) + px(6.0f)), list_w - px(8.0f), o.y + h);
 
     const LauncherFindPicture& e = finds->picture[f.picture_open];
-    const ImVec2 sa(o.x + list_w + gap, o.y + px(6.0f)), sb(o.x + w - px(6.0f), o.y + h - px(6.0f));
+    const auto [sa, sb] = shell_find_box(o, w, h, list_w, gap);
     const float top = shell_find_stage(th, sa, sb, pad, e.name, e.about) + px(12.0f);
     const float tall = std::min(sb.y - pad - top, (sb.x - sa.x - pad * 2.0f) * 0.75f), wide = tall * 4.0f / 3.0f;   // as a TV showed it
     const ImVec2 a((sa.x + sb.x - wide) * 0.5f, (top + sb.y - pad - tall) * 0.5f);
@@ -2640,7 +2743,7 @@ float shell_draw_find_notes(const LauncherTheme& th, ImVec2 o, float w, float li
         y += row + row_gap;
     }
     if (finds->notes_about[0]) shell_finds_words(th, finds->notes_about, ImVec2(o.x + px(4.0f), y + px(6.0f)), list_w - px(8.0f), o.y + h);
-    const ImVec2 sa(o.x + list_w + gap, o.y + px(6.0f)), sb(o.x + w - px(6.0f), o.y + h - px(6.0f));
+    const auto [sa, sb] = shell_find_box(o, w, h, list_w, gap);
     float ty = shell_find_stage(th, sa, sb, pad, e.title, "") - line + px(14.0f);
     for (const std::string& t : text) {
         shell_text(dl, nullptr, ImVec2(sa.x + pad, ty), imcol(th.text), t.c_str(), nullptr, size);

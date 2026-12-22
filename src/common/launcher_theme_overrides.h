@@ -239,6 +239,13 @@ const LauncherMap* launcher_theme_game_map(void);
 //            ; name, file, offset, size, pixels (an MDEC still), shown 4:3
 //   note   = A secret reset, Hold Select, then Start.
 //            ; a find there is nothing to show of: title, then the words
+//   frame  = img/frame.png, 160, 64, 20
+//            ; a picture frame around what is on show, instead of the plain
+//            ; border: a square-on frame with a clear middle and outside, how
+//            ; far its corners reach, how wide its sides are (both in the
+//            ; picture's pixels), and how wide to show the sides. Corners keep
+//            ; their shape; the sides repeat to fit. tools/launcher_frame.py
+//            ; makes the picture and this line from frame art.
 //   pictures_about, sounds_about, notes_about = ...   ; `about` for those lists
 //
 // The models, pictures, sounds and notes are four lists, with a switch
@@ -269,6 +276,8 @@ typedef struct {
 } LauncherFindNote;
 typedef struct {
     char title[24], kicker[64], about[240], pictures_about[240], sounds_about[240], notes_about[240];
+    char frame[96];   // empty: no frame
+    int frame_corner, frame_side, frame_shown;
     int count, pictures, sounds, notes;
     LauncherFind model[LAUNCHER_FINDS];
     LauncherFindPicture picture[LAUNCHER_FIND_PICTURES];

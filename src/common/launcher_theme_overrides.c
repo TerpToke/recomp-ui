@@ -764,6 +764,22 @@ static int find_note(const char* b, const char* e, LauncherFindNote* n) {
     return n->title[0] && n->text[0];
 }
 
+// "picture, corner, side, shown"
+static int find_frame(const char* b, const char* e, LauncherFinds* out) {
+    const char *fb[4], *fe[4], *p;
+    unsigned long corner = 0, side = 0, shown = 0;
+    char file[sizeof out->frame];
+    if (!find_fields(b, e, 4, fb, fe, &p) || p) return 0;
+    copy_field(file, sizeof file, fb[0], fe[0]);
+    if (!file[0] || !parse_uint(fb[1], fe[1], 4096, &corner) || !parse_uint(fb[2], fe[2], corner, &side) ||
+        !parse_uint(fb[3], fe[3], 64, &shown) || !side || !shown) return 0;
+    memcpy(out->frame, file, sizeof file);
+    out->frame_corner = (int)corner;
+    out->frame_side = (int)side;
+    out->frame_shown = (int)shown;
+    return 1;
+}
+
 static int finds_entry(const char* line, const char* end, LauncherFinds* out) {
     const char* eq = memchr(line, '=', (size_t)(end - line));
     if (!eq) return 0;
@@ -790,6 +806,7 @@ static int finds_entry(const char* line, const char* end, LauncherFinds* out) {
         ++out->sounds;
         return 1;
     }
+    if (klen == 5 && strncmp(kb, "frame", 5) == 0 && find_frame(vb, ve, out)) return 1;
     const int kind = klen == 4 && strncmp(kb, "tune", 4) == 0 ? LAUNCHER_FIND_TUNE
                      : klen == 3 && strncmp(kb, "kit", 3) == 0 ? LAUNCHER_FIND_KIT : 0;
     if (kind && out->sounds < LAUNCHER_FIND_SOUNDS && find_bank(vb, ve, kind, &out->sound[out->sounds])) {
