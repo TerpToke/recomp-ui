@@ -248,6 +248,7 @@ function(recomp_target_launcher_ui TGT)
         ${RUI_SRC}/consoles/psx/psx_model.c        # 3D models read from the player's disc ([finds] model)
         ${RUI_SRC}/consoles/psx/psx_model_3dactor.c # ...one file for each game's model format
         ${RUI_SRC}/consoles/psx/psx_xa.c           # sounds read from the player's disc ([finds] sound)
+        ${RUI_SRC}/consoles/psx/psx_vab.c          # ...and its sound banks and sequenced music
         ${RUI_SRC}/consoles/psx/psx_start_from.cpp # "Start from": a title's save states
         ${RUI_SRC}/consoles/psx/psx_binds.c        # PSX-native keybind persistence bridge
         ${RUI_SRC}/consoles/psx/psx_kb_profiles.c  # PSX adapter of the named keyboard profiles

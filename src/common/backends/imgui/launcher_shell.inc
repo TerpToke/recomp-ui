@@ -206,7 +206,7 @@ bool shell_tab_offered(const LauncherModel* m, int tab) {
         case SHELL_TAB_ASSIST: return m->has_assist_tools;
         case SHELL_TAB_NETPLAY: return m->netplay_supported;
         case SHELL_TAB_CREDITS: return m->credits_text && m->credits_text[0];
-        case SHELL_TAB_FINDS: return launcher_theme_game_finds()->count + launcher_theme_game_finds()->sounds + launcher_theme_game_finds()->notes > 0;
+        case SHELL_TAB_FINDS: return launcher_theme_game_finds()->count + launcher_theme_game_finds()->pictures + launcher_theme_game_finds()->sounds + launcher_theme_game_finds()->notes > 0;
         default: return true;
     }
 }
@@ -2071,16 +2071,19 @@ void shell_draw_cards_page(LauncherModel* m, const LauncherTheme& th) {
 }
 
 // ---- the finds page ([finds]) ---------------------------------------------------
-// What sits unused on the game's disc, in up to three lists: models to turn
-// on a stage, sounds to play, and notes on finds with nothing to show. Models
-// and sounds are read from the disc the player chose when the page is first
+// What sits unused on the game's disc, in up to four lists: models to turn
+// on a stage, pictures, sounds to play, and notes on finds with nothing to
+// show. All but the notes are read from the disc the player chose when the page is first
 // opened, and kept only in memory: nothing is copied or written.
-enum { SHELL_FINDS_MODELS, SHELL_FINDS_SOUNDS, SHELL_FINDS_NOTES, SHELL_FINDS_LISTS };
+enum { SHELL_FINDS_MODELS, SHELL_FINDS_PICTURES, SHELL_FINDS_SOUNDS, SHELL_FINDS_NOTES, SHELL_FINDS_LISTS };
 struct ShellFindClip {
     ui_sound::Engine::Clip samples;   // null: couldn't be read
     int sides = 1, rate = 1;
     float seconds = 0.0f;
     std::vector<float> shape;         // how loud, start to end, 0..1
+    std::vector<ShellFindClip> pads;  // a kit's sounds; it has none itself
+    int pad = 0;                      // the one on the stage
+    const ShellFindClip& on_stage() const { return pads.empty() ? *this : pads[pad]; }
 };
 struct ShellFind {
     PsxModel* actor = nullptr;
@@ -2099,6 +2102,8 @@ struct ShellFinds {
     int list = SHELL_FINDS_MODELS;
     ShellFindClip clip[LAUNCHER_FIND_SOUNDS];
     int clip_open = 0, clip_playing = -1, clips = 0, note_open = 0;
+    LauncherTexture picture[LAUNCHER_FIND_PICTURES];
+    int picture_open = 0, pictures = 0;
     int seen = 0;             // the last frame the page was drawn in
     bool silent = false;      // no sound device
 };
@@ -2107,7 +2112,6 @@ ShellFinds g_shell_finds;
 constexpr float kShellFindPitch = 0.12f;       // from a little above
 constexpr float kShellFindPosesPerSecond = 15.0f;
 constexpr int kShellFindBars = 96;             // in a sound's picture
-constexpr int kShellFindTiles = 4;             // small ones to a row
 
 void shell_finds_face_front(ShellFinds& f) {
     f.yaw = -0.45f;
@@ -2129,7 +2133,7 @@ void shell_finds_tick() {
 
 void shell_finds_play(int i, double at = 0.0) {
     ShellFinds& f = g_shell_finds;
-    const ShellFindClip& c = f.clip[i];
+    const ShellFindClip& c = f.clip[i].on_stage();
     if (!c.samples) return;
     f.silent = !ui_sound::engine().play_clip(c.samples, c.sides, c.rate, at);
     f.clip_playing = f.silent ? -1 : i;
@@ -2145,10 +2149,33 @@ void shell_finds_release() {
         launcher_texture_free(&s.thumb);
         s = ShellFind();
     }
+    for (LauncherTexture& t : f.picture) launcher_texture_free(&t);
+    f.pictures = 0;
     launcher_texture_free(&f.stage);
     f.disc.clear();
     f.loaded = 0;
     f.drawn_at = -1.0;
+}
+
+// Takes over a sound read off the disc, and frees it.
+ShellFindClip shell_find_clip(PsxXaSound& s) {
+    ShellFindClip c;
+    c.samples = std::make_shared<const std::vector<int16_t>>(s.samples, s.samples + (size_t)s.frames * s.channels);
+    c.sides = s.channels;
+    c.rate = s.rate;
+    c.seconds = (float)s.frames / (float)s.rate;
+    c.shape.assign(kShellFindBars, 0.0f);
+    const size_t count = c.samples->size();
+    for (int b = 0; b < kShellFindBars; ++b) {
+        const size_t from = count * b / kShellFindBars, to = count * (b + 1) / kShellFindBars;
+        double sum = 0.0;
+        for (size_t k = from; k < to; ++k) sum += (double)(*c.samples)[k] * (*c.samples)[k];
+        c.shape[b] = to > from ? (float)(std::sqrt(sum / (double)(to - from)) / 32768.0) : 0.0f;
+    }
+    const float most = *std::max_element(c.shape.begin(), c.shape.end());
+    for (float& v : c.shape) v = most > 0.0f ? v / most : 0.0f;
+    psx_xa_free(&s);
+    return c;
 }
 
 void shell_finds_poll(LauncherModel* m) {
@@ -2185,29 +2212,37 @@ void shell_finds_poll(LauncherModel* m) {
         if (psx_model_render(s.actor, &v, rgba.data(), side, side)) s.thumb = launcher_texture_from_rgba(rgba.data(), side, side);
     }
     for (int i = 0; i < finds->sounds; ++i) {
-        PsxXaSound s;
-        if (!psx_xa_read(d, finds->sound[i].file, finds->sound[i].channel, &s)) continue;
+        const LauncherFindSound& e = finds->sound[i];
         ShellFindClip& c = f.clip[i];
-        c.samples = std::make_shared<const std::vector<int16_t>>(s.samples, s.samples + (size_t)s.frames * s.channels);
-        c.sides = s.channels;
-        c.rate = s.rate;
-        c.seconds = (float)s.frames / (float)s.rate;
-        c.shape.assign(kShellFindBars, 0.0f);
-        const size_t count = c.samples->size();
-        for (int b = 0; b < kShellFindBars; ++b) {
-            const size_t from = count * b / kShellFindBars, to = count * (b + 1) / kShellFindBars;
-            double sum = 0.0;
-            for (size_t k = from; k < to; ++k) sum += (double)(*c.samples)[k] * (*c.samples)[k];
-            c.shape[b] = to > from ? (float)(std::sqrt(sum / (double)(to - from)) / 32768.0) : 0.0f;
+        PsxXaSound s;
+        if (e.kind == LAUNCHER_FIND_CHANNEL) {
+            if (psx_xa_read(d, e.file, e.channel, &s)) c = shell_find_clip(s);
+        } else if (PsxVab* bank = psx_vab_open(d, e.file, e.vh, e.vb)) {
+            if (e.kind == LAUNCHER_FIND_TUNE) {
+                if (psx_vab_tune(bank, d, e.file, e.seq, &s)) c = shell_find_clip(s);
+            } else {
+                for (int k = 0; k < psx_vab_sounds(bank); ++k)
+                    if (psx_vab_sound(bank, k, &s)) c.pads.push_back(shell_find_clip(s));
+            }
+            psx_vab_free(bank);
         }
-        const float most = *std::max_element(c.shape.begin(), c.shape.end());
-        for (float& v : c.shape) v = most > 0.0f ? v / most : 0.0f;
-        psx_xa_free(&s);
+        if (!c.on_stage().samples) continue;
         ++f.clips;
     }
-    if (f.clips && !f.clip[f.clip_open].samples)
+    if (f.clips && !f.clip[f.clip_open].on_stage().samples)
         for (int i = finds->sounds - 1; i >= 0; --i)
-            if (f.clip[i].samples) f.clip_open = i;
+            if (f.clip[i].on_stage().samples) f.clip_open = i;
+    for (int i = 0; i < finds->pictures; ++i) {
+        const LauncherFindPicture& e = finds->picture[i];
+        std::vector<uint8_t> file(e.size), rgba((size_t)e.w * (size_t)e.h * 4u);
+        if (psx_disc_read_file(d, e.file, e.offset, file.data(), file.size()) != file.size() ||
+            !psx_bs_decode(file.data(), file.size(), e.w, e.h, rgba.data())) continue;
+        f.picture[i] = launcher_texture_from_rgba(rgba.data(), e.w, e.h);
+        if (f.picture[i].id) ++f.pictures;
+    }
+    if (f.pictures && !f.picture[f.picture_open].id)
+        for (int i = finds->pictures - 1; i >= 0; --i)
+            if (f.picture[i].id) f.picture_open = i;
     psx_disc_close(d);
     if (!f.model[f.open].actor)
         for (int i = finds->count - 1; i >= 0; --i)
@@ -2366,8 +2401,8 @@ float shell_draw_find_models(const LauncherTheme& th, ImVec2 o, float w, float l
     int cards = 0, tiles = 0;
     for (int i = 0; i < finds->count; ++i)
         if (f.model[i].actor) ++(finds->model[i].small ? tiles : cards);
-    const int tile_rows = (tiles + kShellFindTiles - 1) / kShellFindTiles;
-    const float tile_gap = px(8.0f), tile_w = (list_w - tile_gap * (kShellFindTiles - 1)) / kShellFindTiles;
+    const int across = tiles > 8 ? 5 : 4, tile_rows = (tiles + across - 1) / across;
+    const float tile_gap = px(8.0f), tile_w = (list_w - tile_gap * (across - 1)) / across;
     const float row_min = std::max(px(52.0f), line * 2.0f + px(14.0f));
     const float tile_h = tiles ? std::clamp((room - words - cards * (row_min + row_gap)) / tile_rows - tile_gap, px(46.0f), std::min(tile_w, px(76.0f))) : 0.0f;
     const float tiles_h = tile_rows * (tile_h + tile_gap);
@@ -2395,7 +2430,7 @@ float shell_draw_find_models(const LauncherTheme& th, ImVec2 o, float w, float l
     for (int i = 0; i < finds->count; ++i) {
         const LauncherFind& e = finds->model[i];
         if (!f.model[i].actor || !e.small) continue;
-        const ImVec2 a(o.x + (tile % kShellFindTiles) * (tile_w + tile_gap), y + (tile / kShellFindTiles) * (tile_h + tile_gap));
+        const ImVec2 a(o.x + (tile % across) * (tile_w + tile_gap), y + (tile / across) * (tile_h + tile_gap));
         const ShellFindSpot at = shell_find_button(th, i, f.open == i, a, ImVec2(a.x + tile_w, a.y + tile_h));
         if (at.pressed) shell_find_show(i);
         if (at.hovered) ImGui::SetTooltip("%s", e.name);
@@ -2439,7 +2474,7 @@ float shell_draw_find_sounds(const LauncherTheme& th, ImVec2 o, float w, float l
     const float line = ImGui::GetTextLineHeight(), tile_gap = px(6.0f);
     const float words = finds->sounds_about[0] ? line * 3.0f + px(8.0f) : 0.0f;
     const float room = ImGui::GetContentRegionAvail().y - px(8.0f);
-    const int rows = (f.clips + 1) / 2;
+    const int across = f.clips > 12 ? 3 : 2, rows = (f.clips + across - 1) / across;
     const float row = std::clamp((room - words) / rows - tile_gap, line * 2.0f + px(3.0f), px(62.0f));
     const float h = std::max({px(340.0f), rows * (row + tile_gap) + words, room});
     double at = f.clip_playing >= 0 ? ui_sound::engine().clip_position() : -1.0;
@@ -2450,11 +2485,13 @@ float shell_draw_find_sounds(const LauncherTheme& th, ImVec2 o, float w, float l
         if (playing) dl->AddRectFilled(ImVec2(c.x - r * 0.75f, c.y - r * 0.75f), ImVec2(c.x + r * 0.75f, c.y + r * 0.75f), col, px(2.0f));
         else dl->AddTriangleFilled(ImVec2(c.x - r * 0.6f, c.y - r), ImVec2(c.x + r, c.y), ImVec2(c.x - r * 0.6f, c.y + r), col);
     };
-    const float tile_w = (list_w - tile_gap) * 0.5f;
+    const float tile_w = (list_w - tile_gap * (across - 1)) / across;
+    const float mark_x = across > 2 ? px(16.0f) : px(24.0f), text_x = across > 2 ? px(29.0f) : px(44.0f);
     int n = 0;
     for (int i = 0; i < finds->sounds; ++i) {
-        if (!f.clip[i].samples) continue;
-        const ImVec2 a(o.x + (n % 2) * (tile_w + tile_gap), o.y + (n / 2) * (row + tile_gap));
+        ShellFindClip& c = f.clip[i];
+        if (!c.on_stage().samples) continue;
+        const ImVec2 a(o.x + (n % across) * (tile_w + tile_gap), o.y + (n / across) * (row + tile_gap));
         const ShellFindSpot s = shell_find_button(th, LAUNCHER_FINDS + i, f.clip_open == i, a, ImVec2(a.x + tile_w, a.y + row));
         const bool playing = f.clip_playing == i;
         if (s.pressed) {
@@ -2462,10 +2499,12 @@ float shell_draw_find_sounds(const LauncherTheme& th, ImVec2 o, float w, float l
             if (playing) shell_finds_hush();
             else shell_finds_play(i);
         }
-        mark(ImVec2(a.x + px(24.0f), a.y + row * 0.5f), px(7.0f), playing, imcol(playing || s.hovered ? th.accent2 : th.text_muted));
-        const float tx = a.x + px(44.0f), ty = a.y + (row - line * 2.0f - px(2.0f)) * 0.5f;
+        if (s.hovered) ImGui::SetTooltip("%s", finds->sound[i].name);
+        mark(ImVec2(a.x + mark_x, a.y + row * 0.5f), px(7.0f), playing, imcol(playing || s.hovered ? th.accent2 : th.text_muted));
+        const float tx = a.x + text_x, ty = a.y + (row - line * 2.0f - px(2.0f)) * 0.5f;
         shell_text(dl, g_shell_bold, ImVec2(tx, ty), imcol(th.text), shell_fit_text(finds->sound[i].name, s.b.x - px(8.0f) - tx).c_str());
-        dl->AddText(ImVec2(tx, ty + line + px(2.0f)), imcol(th.text_muted), shell_find_time(f.clip[i].seconds).c_str());
+        const std::string meta = c.pads.empty() ? shell_find_time(c.seconds) : std::to_string(c.pads.size()) + " " + ui_text("sounds");
+        dl->AddText(ImVec2(tx, ty + line + px(2.0f)), imcol(th.text_muted), shell_fit_text(meta.c_str(), s.b.x - px(6.0f) - tx).c_str());
         ++n;
     }
     if (finds->sounds_about[0])
@@ -2473,15 +2512,39 @@ float shell_draw_find_sounds(const LauncherTheme& th, ImVec2 o, float w, float l
 
     // The stage: the sound's shape, filling as it plays. A press plays it from there.
     const LauncherFindSound& e = finds->sound[f.clip_open];
-    const ShellFindClip& c = f.clip[f.clip_open];
+    ShellFindClip& entry = f.clip[f.clip_open];
+    const ShellFindClip& c = entry.on_stage();
     const bool playing = f.clip_playing == f.clip_open;
     const ImVec2 sa(o.x + list_w + gap, o.y + px(6.0f)), sb(o.x + w - px(6.0f), o.y + h - px(6.0f));
     char where[128];
-    snprintf(where, sizeof where, "%s, %s %d", e.file, ui_text("channel"), e.channel);
+    if (e.kind == LAUNCHER_FIND_CHANNEL) snprintf(where, sizeof where, "%s, %s %d", e.file, ui_text("channel"), e.channel);
+    else snprintf(where, sizeof where, "%s", e.file);
     const float top = shell_find_stage(th, sa, sb, pad, e.name, e.about[0] ? e.about : where) + px(16.0f);
     const float button = px(40.0f), foot = sb.y - pad - button;
-    const float left = sa.x + pad * 1.5f, right = sb.x - pad * 1.5f, mid = (top + foot) * 0.5f;
-    const float tall = std::max(px(20.0f), std::min((foot - top) * 0.5f - px(12.0f), px(130.0f)));
+    const float left = sa.x + pad * 1.5f, right = sb.x - pad * 1.5f;
+
+    // A kit's pads, over the play button. Each press plays one.
+    float low = foot;
+    int press = -1;
+    if (const int pads = (int)entry.pads.size()) {
+        const float pad_gap = px(8.0f), wide = sb.x - sa.x - pad * 2.0f;
+        const int in_row = std::clamp((int)((wide + pad_gap) / (px(64.0f) + pad_gap)), 1, 8), pad_rows = (pads + in_row - 1) / in_row;
+        const float pad_w = (wide - pad_gap * (in_row - 1)) / in_row;
+        const float pad_h = std::clamp((foot - top) * 0.55f / pad_rows - pad_gap, line + px(8.0f), px(58.0f));
+        low = foot - px(8.0f) - pad_rows * (pad_h + pad_gap);
+        for (int i = 0; i < pads; ++i) {
+            const ImVec2 a(sa.x + pad + (i % in_row) * (pad_w + pad_gap), low + (i / in_row) * (pad_h + pad_gap));
+            const ShellFindSpot s = shell_find_button(th, 2000 + i, entry.pad == i, a, ImVec2(a.x + pad_w, a.y + pad_h));
+            const std::string label = std::to_string(i + 1);
+            const float lw = shell_text_size(g_shell_bold, label.c_str()).x;
+            shell_text(dl, g_shell_bold, ImVec2(a.x + (pad_w - lw) * 0.5f, a.y + (pad_h - line) * 0.5f),
+                       imcol(playing && entry.pad == i ? th.accent2 : th.text), label.c_str());
+            if (s.pressed) press = i;
+        }
+    }
+
+    const float mid = (top + low) * 0.5f;
+    const float tall = std::max(px(20.0f), std::min((low - top) * 0.5f - px(12.0f), px(130.0f)));
     ImGui::SetCursorScreenPos(ImVec2(left, mid - tall));
     if (ImGui::InvisibleButton("##shell_find_shape", ImVec2(right - left, tall * 2.0f)))
         shell_finds_play(f.clip_open, c.seconds * std::clamp((ImGui::GetIO().MousePos.x - left) / (right - left), 0.0f, 0.99f));
@@ -2511,6 +2574,47 @@ float shell_draw_find_sounds(const LauncherTheme& th, ImVec2 o, float w, float l
         if (p.b.x + px(18.0f) + ImGui::CalcTextSize(time.c_str()).x + px(24.0f) + ww <= sb.x - pad)
             dl->AddText(ImVec2(sb.x - pad - ww, foot + (button - line) * 0.5f), imcol(th.text_muted, 0.8f), where);
     }
+    if (press >= 0) {   // last, so this frame keeps to one sound
+        entry.pad = press;
+        shell_finds_play(f.clip_open);
+    }
+    return h;
+}
+
+float shell_draw_find_pictures(const LauncherTheme& th, ImVec2 o, float w, float list_w, float gap, float pad) {
+    ShellFinds& f = g_shell_finds;
+    const LauncherFinds* finds = launcher_theme_game_finds();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float line = ImGui::GetTextLineHeight(), tile_gap = px(8.0f);
+    const float words = finds->pictures_about[0] ? line * 3.0f + px(8.0f) : 0.0f;
+    const float room = ImGui::GetContentRegionAvail().y - px(8.0f);
+    const int across = f.pictures > 8 ? 3 : 2, rows = (f.pictures + across - 1) / across;
+    const float tile_w = (list_w - tile_gap * (across - 1)) / across;
+    const float tile_h = std::clamp((room - words) / rows - tile_gap, px(56.0f), tile_w * 0.75f);
+    const float h = std::max({px(340.0f), rows * (tile_h + tile_gap) + words, room});
+    int n = 0;
+    for (int i = 0; i < finds->pictures; ++i) {
+        if (!f.picture[i].id) continue;
+        const ImVec2 a(o.x + (n % across) * (tile_w + tile_gap), o.y + (n / across) * (tile_h + tile_gap));
+        const ImVec2 b(a.x + tile_w, a.y + tile_h);
+        const ShellFindSpot s = shell_find_button(th, 1000 + i, f.picture_open == i, a, b);
+        if (s.pressed) f.picture_open = i;
+        if (s.hovered) ImGui::SetTooltip("%s", finds->picture[i].name);
+        // The middle of it, filling the tile.
+        const float in = px(4.0f), show = std::min(1.0f, (tile_h - in * 2.0f) / ((tile_w - in * 2.0f) * 0.75f));
+        dl->AddImageRounded(tid(f.picture[i]), ImVec2(a.x + in, a.y + in), ImVec2(b.x - in, b.y - in), ImVec2(0.0f, 0.5f - show * 0.5f),
+                            ImVec2(1.0f, 0.5f + show * 0.5f), IM_COL32(255, 255, 255, f.picture_open == i || s.hovered ? 255 : 190), px(10.0f));
+        ++n;
+    }
+    if (finds->pictures_about[0])
+        shell_finds_words(th, finds->pictures_about, ImVec2(o.x + px(4.0f), o.y + rows * (tile_h + tile_gap) + px(6.0f)), list_w - px(8.0f), o.y + h);
+
+    const LauncherFindPicture& e = finds->picture[f.picture_open];
+    const ImVec2 sa(o.x + list_w + gap, o.y + px(6.0f)), sb(o.x + w - px(6.0f), o.y + h - px(6.0f));
+    const float top = shell_find_stage(th, sa, sb, pad, e.name, e.about) + px(12.0f);
+    const float tall = std::min(sb.y - pad - top, (sb.x - sa.x - pad * 2.0f) * 0.75f), wide = tall * 4.0f / 3.0f;   // as a TV showed it
+    const ImVec2 a((sa.x + sb.x - wide) * 0.5f, (top + sb.y - pad - tall) * 0.5f);
+    dl->AddImageRounded(tid(f.picture[f.picture_open]), a, ImVec2(a.x + wide, a.y + tall), ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, px(6.0f));
     return h;
 }
 
@@ -2557,11 +2661,11 @@ void shell_draw_finds_page(LauncherModel* m, const LauncherTheme& th) {
     const float line = ImGui::GetTextLineHeight();
 
     // The switch between the lists, over the stage's right end.
-    const bool has[SHELL_FINDS_LISTS] = {finds->count > 0, finds->sounds > 0, finds->notes > 0};
-    if (!has[f.list]) f.list = has[SHELL_FINDS_MODELS] ? SHELL_FINDS_MODELS : has[SHELL_FINDS_SOUNDS] ? SHELL_FINDS_SOUNDS : SHELL_FINDS_NOTES;
-    if (has[0] + has[1] + has[2] > 1) {
-        static const char* const names[SHELL_FINDS_LISTS] = {"Models", "Sounds", "Notes"};
-        const int counts[SHELL_FINDS_LISTS] = {finds->count, finds->sounds, finds->notes};
+    const bool has[SHELL_FINDS_LISTS] = {finds->count > 0, finds->pictures > 0, finds->sounds > 0, finds->notes > 0};
+    if (!has[f.list]) f.list = (int)(std::find(has, has + SHELL_FINDS_LISTS - 1, true) - has);
+    if (std::count(has, has + SHELL_FINDS_LISTS, true) > 1) {
+        static const char* const names[SHELL_FINDS_LISTS] = {"Models", "Pictures", "Sounds", "Notes"};
+        const int counts[SHELL_FINDS_LISTS] = {finds->count, finds->pictures, finds->sounds, finds->notes};
         const float tall = px(34.0f);
         float x = o.x + w - px(6.0f);
         for (int i = SHELL_FINDS_LISTS - 1; i >= 0; --i) {
@@ -2582,7 +2686,8 @@ void shell_draw_finds_page(LauncherModel* m, const LauncherTheme& th) {
         ImGui::SetCursorScreenPos(o);
     }
 
-    if ((f.list == SHELL_FINDS_MODELS && !f.loaded) || (f.list == SHELL_FINDS_SOUNDS && !f.clips)) {   // no disc, or one these can't be read from
+    if ((f.list == SHELL_FINDS_MODELS && !f.loaded) || (f.list == SHELL_FINDS_PICTURES && !f.pictures) ||
+        (f.list == SHELL_FINDS_SOUNDS && !f.clips)) {   // no disc, or one these can't be read from
         const bool none = f.disc.empty();
         const float h = px(150.0f), pad = px(24.0f);
         shell_card_rect(dl, th, o, ImVec2(o.x + w, o.y + h));
@@ -2601,6 +2706,7 @@ void shell_draw_finds_page(LauncherModel* m, const LauncherTheme& th) {
 
     const float gap = px(24.0f), list_w = std::min(px(360.0f), w * 0.34f), pad = px(22.0f);
     const float h = f.list == SHELL_FINDS_MODELS   ? shell_draw_find_models(th, o, w, list_w, gap, pad)
+                    : f.list == SHELL_FINDS_PICTURES ? shell_draw_find_pictures(th, o, w, list_w, gap, pad)
                     : f.list == SHELL_FINDS_SOUNDS ? shell_draw_find_sounds(th, o, w, list_w, gap, pad)
                                                    : shell_draw_find_notes(th, o, w, list_w, gap, pad);
     ImGui::SetCursorScreenPos(o);

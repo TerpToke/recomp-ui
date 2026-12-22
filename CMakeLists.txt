@@ -246,6 +246,15 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME recomp-ui-psx-xa COMMAND $<TARGET_FILE:recomp-ui-psx-xa-test>)
 
+    # A PS1 sound bank and a tune, both made up here.
+    add_executable(recomp-ui-psx-vab-test tests/psx_vab_test.c src/consoles/psx/psx_vab.c
+        src/consoles/psx/psx_xa.c src/consoles/psx/psx_disc_art.c)
+    target_include_directories(recomp-ui-psx-vab-test PRIVATE src/consoles/psx)
+    if(NOT WIN32)
+        target_link_libraries(recomp-ui-psx-vab-test PRIVATE m)
+    endif()
+    add_test(NAME recomp-ui-psx-vab COMMAND $<TARGET_FILE:recomp-ui-psx-vab-test>)
+
     # The photosensitivity flash guard. Pure arithmetic on two ARGB frames --
     # no SDL, no window, no ROM -- so it runs anywhere the rest of these do.
     add_executable(recomp-ui-flash-guard-test

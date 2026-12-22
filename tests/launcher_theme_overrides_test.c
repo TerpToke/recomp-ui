@@ -174,6 +174,13 @@ static int test_finds_section(void) {
     ok &= expect(f.sounds == 2 && strcmp(f.sound[0].file, "XA/XA1.XA") == 0 && f.sound[0].channel == 12 && !f.sound[0].about[0] &&
                  strcmp(f.sound[1].about, "Two words, maybe three.") == 0 && strcmp(f.sounds_about, "Unheard.") == 0, "[finds] sounds");
     ok &= expect(f.notes == 1 && strcmp(f.note[0].title, "A reset") == 0 && strcmp(f.note[0].text, "Hold Select, then Start.") == 0, "[finds] notes");
+    launcher_finds_parse("[finds]\ntune = Tune, A.BIN, 0x10, 0x20, 48, Loud, and short.\nkit = Kit, A.BIN, 32, 64\n"
+                         "tune = No body, A.BIN, 1, 2\npicture = Map, A.BIN, 0x100, 99, 512x240, A map.\n"
+                         "picture = Odd, A.BIN, 1, 9, 500x240\n", &f);
+    ok &= expect(f.sounds == 2 && f.sound[0].kind == LAUNCHER_FIND_TUNE && f.sound[0].seq == 16 && f.sound[0].vh == 32 && f.sound[0].vb == 48 &&
+                 strcmp(f.sound[0].about, "Loud, and short.") == 0, "[finds] a tune");
+    ok &= expect(f.sound[1].kind == LAUNCHER_FIND_KIT && f.sound[1].vh == 32 && f.sound[1].vb == 64, "[finds] a kit");
+    ok &= expect(f.pictures == 1 && f.picture[0].offset == 256 && f.picture[0].size == 99 && f.picture[0].w == 512 && f.picture[0].h == 240, "[finds] a picture");
     launcher_finds_parse(NULL, &f);
     ok &= expect(f.count == 0, "[finds] absent");
     return ok;

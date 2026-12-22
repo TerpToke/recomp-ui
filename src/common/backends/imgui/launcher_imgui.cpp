@@ -40,6 +40,7 @@
 #include "consoles/n64/n64_binds.h"   // RUI_N64_FIELD_* for the pad-capture path
 #include "consoles/psx/psx_disc_art.h" // pictures read from the player's disc ([map] card)
 #include "consoles/psx/psx_model.h"    // 3D models read from the player's disc ([finds] model)
+#include "consoles/psx/psx_vab.h"      // ...and its music and sound banks (tune, kit)
 #include "consoles/psx/psx_xa.h"       // sounds read from the player's disc ([finds] sound)
 
 #include "launcher_sdlcompat.h"   // pulls the right SDL header + event shim

@@ -229,12 +229,20 @@ const LauncherMap* launcher_theme_game_map(void);
 //   sound  = Clip 1, XA/XA1.XA, 12, What it is, in a line.
 //            ; name, file, channel, then anything to say about it (PS1:
 //            ; consoles/psx/psx_xa.h)
+//   tune   = Title Tune, GAME.BAF, 0x100, 0x2000, 0x1000, What it is.
+//            ; a .SEQ and the bank it is played on: name, file, where the
+//            ; tune, the bank's header and its sounds start (consoles/psx/
+//            ; psx_vab.h). Listed with the sounds.
+//   kit    = Bongo Sounds, GAME.BAF, 0x2000, 0x1000, What it is.
+//            ; a bank on its own: header, sounds. One entry, a pad each.
+//   picture = Old Map, GAME.BAF, 0x3000, 27680, 512x240, What it is.
+//            ; name, file, offset, size, pixels (an MDEC still), shown 4:3
 //   note   = A secret reset, Hold Select, then Start.
 //            ; a find there is nothing to show of: title, then the words
-//   sounds_about, notes_about = ...          ; `about` for those two lists
+//   pictures_about, sounds_about, notes_about = ...   ; `about` for those lists
 //
-// The models, sounds and notes are three lists, with a switch between them
-// once there is more than one.
+// The models, pictures, sounds and notes are four lists, with a switch
+// between them once there is more than one.
 #define LAUNCHER_FINDS 24
 typedef struct {
     char name[32], file[64], about[200];
@@ -243,18 +251,27 @@ typedef struct {
     int small;   // a `more` line
 } LauncherFind;
 #define LAUNCHER_FIND_SOUNDS 32
+enum { LAUNCHER_FIND_CHANNEL, LAUNCHER_FIND_TUNE, LAUNCHER_FIND_KIT };
 typedef struct {
     char name[32], file[64], about[200];
-    int channel;
+    int kind, channel;        // `channel` for a `sound` line
+    unsigned seq, vh, vb;     // where a `tune` or a `kit` is
 } LauncherFindSound;
+#define LAUNCHER_FIND_PICTURES 16
+typedef struct {
+    char name[32], file[64], about[200];
+    unsigned offset, size;
+    int w, h;
+} LauncherFindPicture;
 #define LAUNCHER_FIND_NOTES 16
 typedef struct {
     char title[48], text[480];
 } LauncherFindNote;
 typedef struct {
-    char title[24], kicker[64], about[240], sounds_about[240], notes_about[240];
-    int count, sounds, notes;
+    char title[24], kicker[64], about[240], pictures_about[240], sounds_about[240], notes_about[240];
+    int count, pictures, sounds, notes;
     LauncherFind model[LAUNCHER_FINDS];
+    LauncherFindPicture picture[LAUNCHER_FIND_PICTURES];
     LauncherFindSound sound[LAUNCHER_FIND_SOUNDS];
     LauncherFindNote note[LAUNCHER_FIND_NOTES];
 } LauncherFinds;
