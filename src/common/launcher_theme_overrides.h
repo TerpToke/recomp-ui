@@ -228,7 +228,9 @@ const LauncherMap* launcher_theme_game_map(void);
 //            ; sign the game would have changed the words on
 //   model  = Knarf, LEVEL0/KNARF04.BZZ#8, 0, 0, 0-131, What it is.
 //            ; a file that holds many models: # and which one, and size 0 for
-//            ; the whole file (PS1: consoles/psx/psx_model_bzz.c)
+//            ; the whole file (PS1: consoles/psx/psx_model_bzz.c).
+//            ; "A.BZZ#8@77" plays only animation 77 on it, and "A.BZZ+B.BZZ#8"
+//            ; is for a model that needs something from a second file
 //   more   = Throne, ...                     ; the same, as a small tile under
 //            ; the models: they get the big cards and come first
 //   move   = Howl, ...                       ; the same, in a list of its own:
@@ -276,13 +278,13 @@ const LauncherMap* launcher_theme_game_map(void);
 typedef struct {
     char name[32], file[64], about[200];
     unsigned offset, size;   // size 0: the whole file
-    int item;                // which model in it, 0 for a file of one
+    int item;                // which model in it, 0 for a file of one; upper 16 bits: one animation, 0 for all
     int first, last, in_place;
     int texture_first, texture_last;   // -1: each its own
     int small;   // a `more` line
     int move;    // a `move` line
 } LauncherFind;
-#define LAUNCHER_FIND_SOUNDS 32
+#define LAUNCHER_FIND_SOUNDS 64
 enum { LAUNCHER_FIND_CHANNEL, LAUNCHER_FIND_TUNE, LAUNCHER_FIND_KIT, LAUNCHER_FIND_TRACK, LAUNCHER_FIND_SAMPLE };
 typedef struct {
     char name[32], file[64], about[200];

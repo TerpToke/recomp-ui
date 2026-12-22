@@ -2219,6 +2219,13 @@ bool shell_find_goes_on(const LauncherFinds* finds, int i) {
 
 // Part of a file on the disc, or all of it for a size of 0. Empty when it isn't there.
 std::vector<uint8_t> shell_find_file(PsxDisc* d, const char* name, unsigned offset, unsigned size) {
+    if (const char* plus = size ? nullptr : strchr(name, '+')) {   // two files, one after the other
+        std::vector<uint8_t> both = shell_find_file(d, std::string(name, plus).c_str(), 0, 0);
+        const std::vector<uint8_t> second = shell_find_file(d, plus + 1, 0, 0);
+        if (both.empty() || second.empty()) return {};
+        both.insert(both.end(), second.begin(), second.end());
+        return both;
+    }
     uint32_t lba = 0, whole = 0;
     if (!size && (!psx_disc_find_file(d, name, &lba, &whole) || whole > 16u * 1024 * 1024)) return {};
     std::vector<uint8_t> file(size ? size : whole);

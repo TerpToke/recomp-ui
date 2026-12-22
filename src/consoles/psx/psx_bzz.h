@@ -32,6 +32,8 @@ typedef struct {
 
 // Is this one? Only looks.
 int psx_bzz_is(const uint8_t* data, size_t len);
+// Where it ends, for one with another after it. 0 when it isn't one.
+size_t psx_bzz_end(const uint8_t* data, size_t len);
 // Unpacks every member. 1 on success; free it with psx_bzz_free.
 int psx_bzz_open(PsxBzz* z, const uint8_t* data, size_t len);
 void psx_bzz_free(PsxBzz* z);
@@ -50,6 +52,10 @@ int psx_bzz_next(const PsxBzz* z, PsxBzzCursor* c, PsxBzzEntry* e);
 // The console's video memory, 1024 x 512, with every picture where the script
 // loads it. NULL when out of memory; free() it.
 uint16_t* psx_bzz_vram(const PsxBzz* z);
+
+// Puts picture `number` (counted from 0, in the script's order) into `vram` at
+// x, y and its palette at px, py. 0 when it isn't there or doesn't fit.
+int psx_bzz_put(const PsxBzz* z, int number, uint16_t* vram, int x, int y, int px, int py);
 
 // Draws a menu screen out of the archive's pictures: "45@0:0 10@144:16" puts
 // picture 45 (counted from 0, in the script's order) at the top left and

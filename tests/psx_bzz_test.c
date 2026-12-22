@@ -86,6 +86,12 @@ static size_t build(uint8_t* file) {
         w16(m, 6); w16(m, 1); w32(m, (unsigned)i);
         w16(m, 1); w8(m, 0x81); w8(m, 4); w32(m, i ? 100 : 0); w32(m, 0); w32(m, 0);
     }
+    const int blink = m->n;
+    w32(m, 0x30050); w32(m, 2);                                  /* there, then hidden */
+    w16(m, 6); w16(m, 1); w32(m, 0);
+    w16(m, 1); w8(m, 0x81); w8(m, 4); w32(m, 0); w32(m, 0); w32(m, 0);
+    w16(m, 3); w16(m, 1); w32(m, 1);
+    w16(m, 1); w8(m, 0xB8); w8(m, 1);
     const int end = m->n;
 
     Buf* s = &script;
@@ -95,13 +101,13 @@ static size_t build(uint8_t* file) {
     w32(s, 0x30); w32(s, 0); w32(s, 1); w32(s, (unsigned)pictures_end); w32(s, (unsigned)(body - pictures_end));
     w32(s, 2); w32(s, (unsigned)body); w32(s, (unsigned)(pictures.n - body)); w32(s, 0x31);
     w32(s, 0x2F);
-    const unsigned at[4] = {0, (unsigned)skeleton, (unsigned)motion, (unsigned)end};
-    for (unsigned i = 0; i < 3; ++i) {
+    const unsigned at[5] = {0, (unsigned)skeleton, (unsigned)motion, (unsigned)blink, (unsigned)end};
+    for (unsigned i = 0; i < 4; ++i) {
         w32(s, 0x30); w32(s, 0x22); w32(s, i ? 0x25 : 0x24); w32(s, at[i]); w32(s, at[i + 1] - at[i]);
         w32(s, 0x2A); w32(s, (i + 7) << 16 | 4); w32(s, 0x31);
     }
     w32(s, 0x30); w32(s, 0x07);
-    for (unsigned i = 0; i < 3; ++i) { w32(s, 0x0F); w32(s, i + 7); }
+    for (unsigned i = 0; i < 4; ++i) { w32(s, 0x0F); w32(s, i + 7); }
     w32(s, 0x31); w32(s, 0x32);
 
     const Buf* member[3] = {s, &pictures, m};
@@ -124,7 +130,7 @@ int main(void) {
     const size_t len = build(file);
     PsxModel* a = psx_model_parse_item(file, len, 7);
     expect(a != NULL, "finds model 7");
-    expect(psx_model_triangles(a) == 2 && psx_model_frames(a) == 2 && psx_model_rate(a) == 30.0f, "its triangles and poses");
+    expect(psx_model_triangles(a) == 2 && psx_model_frames(a) == 4 && psx_model_rate(a) == 30.0f, "its triangles and poses");
     PsxModelView v = {0};
     v.last = 1;
     v.zoom = 1.0f;
@@ -139,6 +145,18 @@ int main(void) {
     for (int x = W - 1; x >= 0; --x) if (at(rgba, x, 32)[3]) second = x;
     expect(second < first, "pose 1 is to the left");
     psx_model_free(a);
+    a = psx_model_parse_item(file, len, 7 | 10 << 16);
+    expect(a && psx_model_frames(a) == 2, "one animation of its two");
+    int shown[2] = {0, 0};
+    for (int i = 0; a && i < 2; ++i) {
+        v.from = v.to = i;
+        expect(psx_model_render(a, &v, rgba, W, H), "draws it");
+        for (int x = 0; x < W * H; ++x) shown[i] += rgba[4 * x + 3] != 0;
+    }
+    expect(shown[0] > 100 && shown[1] == 0, "a part the animation hides");
+    psx_model_free(a);
+    expect(!psx_model_parse_item(file, len, 7 | 8 << 16), "a skeleton is not an animation");
+    expect(!psx_model_parse_item(file, len, 7 | 11 << 16), "an animation that isn't there");
     expect(!psx_model_parse_item(file, len, 8), "a skeleton is not a model");
     expect(!psx_model_parse(file, len), "it has to be told which");
 
@@ -149,6 +167,16 @@ int main(void) {
     expect(rgba[4 * 31] == 0 && rgba[4 * 31 + 3] == 255, "black elsewhere");
     expect(!psx_bzz_screen(file, len, "2@0:0", 8, 4, rgba), "a picture that isn't there");
     expect(!psx_bzz_screen(file, len, "0@0", 8, 4, rgba), "a place that makes no sense");
+
+    PsxBzz z;
+    uint16_t* vram = NULL;
+    expect(psx_bzz_end(file, len) == len && psx_bzz_end(file, len - 1) == len - 1 && !psx_bzz_end(file + 1, len - 1), "where it ends");
+    if (psx_bzz_open(&z, file, len)) vram = psx_bzz_vram(&z);
+    expect(vram && psx_bzz_put(&z, 1, vram, 100, 200, 32, 300) && vram[200 * 1024 + 100] == 0x1110 && vram[300 * 1024 + 33] == 31 << 10,
+           "a picture put somewhere else");
+    expect(vram && !psx_bzz_put(&z, 2, vram, 100, 200, 32, 300) && !psx_bzz_put(&z, 1, vram, 1024, 0, 0, 0), "or nowhere");
+    free(vram);
+    psx_bzz_free(&z);
 
     PsxXaSound sound;
     expect(psx_bzz_sound(file, len, 1, &sound), "a sound");

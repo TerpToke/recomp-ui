@@ -67,6 +67,13 @@ int psx_bzz_is(const uint8_t* data, size_t len) {
     return 1;
 }
 
+size_t psx_bzz_end(const uint8_t* data, size_t len) {
+    if (!psx_bzz_is(data, len)) return 0;
+    size_t at = ALIGN;
+    for (uint32_t i = 0; i < rd32(data + 4); ++i) at += rd32(data + 12 + 8 * i);
+    return at < len ? at : len;
+}
+
 int psx_bzz_open(PsxBzz* z, const uint8_t* data, size_t len) {
     memset(z, 0, sizeof *z);
     if (!psx_bzz_is(data, len)) return 0;
@@ -222,6 +229,26 @@ uint16_t* psx_bzz_vram(const PsxBzz* z) {
             if (t.palette.at) into_vram(vram, &t.palette);
         }
     return vram;
+}
+
+int psx_bzz_put(const PsxBzz* z, int number, uint16_t* vram, int x, int y, int px, int py) {
+    PsxBzzCursor c = {0};
+    PsxBzzEntry e;
+    Tim t;
+    while (psx_bzz_next(z, &c, &e)) {
+        if (e.block != PICTURES || e.tag != PICTURE || number--) continue;
+        if (!read_tim(z, &e, &t) || !t.palette.at) return 0;
+        t.pixels.x = x;
+        t.pixels.y = y;
+        t.palette.x = px;
+        t.palette.y = py;
+        if (x < 0 || y < 0 || px < 0 || py < 0 || x + t.pixels.w > VRAM_W || y + t.pixels.h > VRAM_H ||
+            px + t.palette.w > VRAM_W || py + t.palette.h > VRAM_H) return 0;
+        into_vram(vram, &t.pixels);
+        into_vram(vram, &t.palette);
+        return 1;
+    }
+    return 0;
 }
 
 static void draw_tim(const Tim* t, int left, int top, int w, int h, uint8_t* rgba) {
