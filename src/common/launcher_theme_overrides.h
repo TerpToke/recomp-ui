@@ -240,8 +240,9 @@ const LauncherMap* launcher_theme_game_map(void);
 //   kit    = Bongo Sounds, GAME.BAF, 0x2000, 0x1000, What it is.
 //            ; a bank on its own: header, sounds. One entry, a pad each.
 //            ; "0x1000 only 4 5 13" leaves out the rest of the bank, counted
-//            ; from 1 in its own order. A kit with the name of the one before
-//            ; it adds to that one
+//            ; from 1 in its own order, then the sounds nothing in the bank
+//            ; plays. A kit with the name of the one before it adds to
+//            ; that one
 //   picture = Old Map, GAME.BAF, 0x3000, 27680, 512x240, What it is.
 //            ; name, file, offset, size, pixels (an MDEC still), shown 4:3
 //   note   = A secret reset, Hold Select, then Start.
