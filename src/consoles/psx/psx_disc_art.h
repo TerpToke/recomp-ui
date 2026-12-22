@@ -42,6 +42,14 @@ int psx_disc_find_file(PsxDisc* d, const char* name, uint32_t* lba, uint32_t* si
 // which doesn't have them.
 int psx_disc_read_raw(PsxDisc* d, uint32_t lba, uint8_t out[2352]);
 
+// CD audio, the music tracks that follow the data: how many sectors track
+// `number` holds, 75 a second, or 0 when it isn't an audio track. They are in
+// the files a .cue names, or in a .chd; a .bin opened by itself has none.
+uint32_t psx_disc_audio_sectors(PsxDisc* d, int number);
+// Reads `count` of them from sector `first` on, 2352 bytes each: 16-bit
+// little-endian stereo at 44100. Returns how many it read.
+uint32_t psx_disc_read_audio(PsxDisc* d, int number, uint32_t first, uint32_t count, uint8_t* out);
+
 // Decodes a BS (MDEC still, version 1 or 2) frame of `w` x `h` pixels (both
 // multiples of 16) into `rgba` (w*h*4 bytes, opaque). Returns 1 on success,
 // 0 if the data isn't a frame of that size.

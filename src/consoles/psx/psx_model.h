@@ -24,10 +24,13 @@ typedef struct PsxModel PsxModel;
 
 // Parses a whole model file. NULL if no format knows it or it is damaged.
 PsxModel* psx_model_parse(const uint8_t* data, size_t len);
+// The same, for a file that holds many models: `item` says which (0 = the only one).
+PsxModel* psx_model_parse_item(const uint8_t* data, size_t len, int item);
 void psx_model_free(PsxModel* a);
 
 int psx_model_triangles(const PsxModel* a);
 int psx_model_frames(const PsxModel* a);   // poses in the file, at least 1
+float psx_model_rate(const PsxModel* a);   // poses a second, 0 when the file doesn't say
 
 typedef struct {
     int first, last;     // the poses that must all fit in the picture

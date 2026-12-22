@@ -1,9 +1,10 @@
 // psx_vab.c — see psx_vab.h.
 //
-// References: psx-spx "SPU ADPCM Samples", "SPU ADPCM Pitch", "SPU Volume and
+// References: psx-spx "SPU ADPCM Pitch", "SPU Volume and
 // ADSR Generator"; the volume sums are libsnd's.
 
 #include "psx_vab.h"
+#include "psx_spu_adpcm.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -40,36 +41,6 @@ static unsigned r16(const uint8_t* p) { return p[0] | (unsigned)p[1] << 8; }
 
 // ---- the bank
 
-// The SPU's compression: 16-byte blocks of 28 samples.
-static int decode_body(const uint8_t* p, size_t size, Body* b) {
-    static const int k0[5] = {0, 60, 115, 98, 122}, k1[5] = {0, 0, -52, -55, -60};
-    const size_t blocks = size / 16;
-    b->loop = -1;
-    if (!blocks) return 0;
-    b->pcm = (int16_t*)malloc(blocks * 28 * sizeof *b->pcm);
-    if (!b->pcm) return 0;
-    int h1 = 0, h2 = 0, start = 0;
-    for (size_t i = 0; i < blocks; ++i, p += 16) {
-        const int filter = p[0] >> 4 > 4 ? 4 : p[0] >> 4;
-        const int shift = (p[0] & 15) > 12 ? 9 : p[0] & 15;
-        if (p[1] & 4) start = b->frames;
-        for (int k = 0; k < 28; ++k) {
-            const int nibble = p[2 + k / 2] >> (k & 1 ? 4 : 0) & 15;
-            int s = (nibble >= 8 ? nibble - 16 : nibble) * 4096 / (1 << shift);
-            s += (h1 * k0[filter] + h2 * k1[filter] + 32) >> 6;
-            s = s < -32768 ? -32768 : s > 32767 ? 32767 : s;
-            h2 = h1;
-            h1 = s;
-            b->pcm[b->frames++] = (int16_t)s;
-        }
-        if (p[1] & 1) {   // the last block: over, or back to the start mark
-            if (p[1] & 2) b->loop = start;
-            break;
-        }
-    }
-    return 1;
-}
-
 static size_t header_size(const uint8_t* vh) { return VH_FIXED + (size_t)r16(vh + 18) * TONES * TONE_SIZE + BODIES * 2; }
 
 static size_t body_size(const uint8_t* vh) {
@@ -98,7 +69,7 @@ PsxVab* psx_vab_parse(const uint8_t* vh, size_t vh_size, const uint8_t* vb, size
     for (int i = 0; i <= (int)r16(vh + 22) && i < BODIES; ++i) {
         const size_t size = (size_t)r16(sizes + i * 2) * 8;
         if (at + size > vb_size) break;
-        if (i) decode_body(vb + at, size, &v->body[i]);   // body 0 is never one
+        if (i) psx_spu_decode(vb + at, size, &v->body[i].pcm, &v->body[i].frames, &v->body[i].loop);   // body 0 is never one
         at += size;
     }
 

@@ -680,9 +680,15 @@ static int find_model(const char* b, const char* e, LauncherFind* f) {
     copy_field(f->name, sizeof f->name, fb[0], fe[0]);
     copy_field(f->file, sizeof f->file, fb[1], fe[1]);
     if (p) copy_field(f->about, sizeof f->about, p, e);
-    unsigned long offset = 0, size = 0, first = 0, last = 0;
+    unsigned long offset = 0, size = 0, first = 0, last = 0, item = 0;
+    char* hash = strchr(f->file, '#');
+    if (hash) {
+        if (!parse_uint(hash + 1, hash + strlen(hash), 0xFFFF, &item) || !item) return 0;
+        *hash = '\0';
+    }
     if (!f->name[0] || !f->file[0] || !parse_uint(fb[2], fe[2], 0xFFFFFFFFul, &offset) ||
-        !parse_uint(fb[3], fe[3], 16ul * 1024 * 1024, &size) || size == 0) return 0;
+        !parse_uint(fb[3], fe[3], 16ul * 1024 * 1024, &size) || (size == 0 && (!hash || offset))) return 0;
+    f->item = (int)item;
     trim(&fb[4], &fe[4]);
     static const char stay[] = " in place";
     const size_t stay_len = sizeof stay - 1;
@@ -701,9 +707,10 @@ static int find_model(const char* b, const char* e, LauncherFind* f) {
     return 1;
 }
 
-// "name, file, channel[, about]"
-static int find_sound(const char* b, const char* e, LauncherFindSound* s) {
+// "name, file, channel[, about]"; for a `sample`, its number for the channel.
+static int find_sound(const char* b, const char* e, int kind, LauncherFindSound* s) {
     memset(s, 0, sizeof *s);
+    s->kind = kind;
     const char *fb[3], *fe[3], *p;
     unsigned long channel = 0;
     if (!find_fields(b, e, 3, fb, fe, &p)) return 0;
@@ -712,6 +719,20 @@ static int find_sound(const char* b, const char* e, LauncherFindSound* s) {
     if (p) copy_field(s->about, sizeof s->about, p, e);
     if (!s->name[0] || !s->file[0] || !parse_uint(fb[2], fe[2], 255, &channel)) return 0;
     s->channel = (int)channel;
+    return 1;
+}
+
+// "name, number[, about]": a CD audio track.
+static int find_track(const char* b, const char* e, LauncherFindSound* s) {
+    memset(s, 0, sizeof *s);
+    s->kind = LAUNCHER_FIND_TRACK;
+    const char *fb[2], *fe[2], *p;
+    unsigned long number = 0;
+    if (!find_fields(b, e, 2, fb, fe, &p)) return 0;
+    copy_field(s->name, sizeof s->name, fb[0], fe[0]);
+    if (p) copy_field(s->about, sizeof s->about, p, e);
+    if (!s->name[0] || !parse_uint(fb[1], fe[1], 99, &number) || !number) return 0;
+    s->channel = (int)number;
     return 1;
 }
 
@@ -749,6 +770,26 @@ static int find_picture(const char* b, const char* e, LauncherFindPicture* f) {
         !parse_uint(x + 1, fe[4], 1024, &h) || !size || !w || !h || w % 16 || h % 16) return 0;
     f->offset = (unsigned)offset;
     f->size = (unsigned)size;
+    f->w = (int)w;
+    f->h = (int)h;
+    return 1;
+}
+
+// "name, file, pictures, WxH[, about]"
+static int find_screen(const char* b, const char* e, LauncherFindPicture* f) {
+    memset(f, 0, sizeof *f);
+    const char *fb[4], *fe[4], *p;
+    unsigned long w = 0, h = 0;
+    if (!find_fields(b, e, 4, fb, fe, &p)) return 0;
+    trim(&fb[2], &fe[2]);
+    if ((size_t)(fe[2] - fb[2]) >= sizeof f->parts) return 0;   // half a screen is no find
+    copy_field(f->name, sizeof f->name, fb[0], fe[0]);
+    copy_field(f->file, sizeof f->file, fb[1], fe[1]);
+    copy_field(f->parts, sizeof f->parts, fb[2], fe[2]);
+    if (p) copy_field(f->about, sizeof f->about, p, e);
+    const char* x = memchr(fb[3], 'x', (size_t)(fe[3] - fb[3]));
+    if (!f->name[0] || !f->file[0] || !f->parts[0] || !x || !parse_uint(fb[3], x, 1024, &w) ||
+        !parse_uint(x + 1, fe[3], 1024, &h) || !w || !h) return 0;
     f->w = (int)w;
     f->h = (int)h;
     return 1;
@@ -802,8 +843,19 @@ static int finds_entry(const char* line, const char* end, LauncherFinds* out) {
         copy_field(keys[i].dst, keys[i].cap, vb, ve);
         return 1;
     }
-    if (klen == 5 && strncmp(kb, "sound", 5) == 0 && out->sounds < LAUNCHER_FIND_SOUNDS && find_sound(vb, ve, &out->sound[out->sounds])) {
+    const int sample = klen == 6 && strncmp(kb, "sample", 6) == 0;
+    if ((sample || (klen == 5 && strncmp(kb, "sound", 5) == 0)) && out->sounds < LAUNCHER_FIND_SOUNDS &&
+        find_sound(vb, ve, sample ? LAUNCHER_FIND_SAMPLE : LAUNCHER_FIND_CHANNEL, &out->sound[out->sounds])) {
         ++out->sounds;
+        return 1;
+    }
+    if (klen == 5 && strncmp(kb, "track", 5) == 0 && out->sounds < LAUNCHER_FIND_SOUNDS && find_track(vb, ve, &out->sound[out->sounds])) {
+        ++out->sounds;
+        return 1;
+    }
+    if (klen == 6 && strncmp(kb, "screen", 6) == 0 && out->pictures < LAUNCHER_FIND_PICTURES &&
+        find_screen(vb, ve, &out->picture[out->pictures])) {
+        ++out->pictures;
         return 1;
     }
     if (klen == 5 && strncmp(kb, "frame", 5) == 0 && find_frame(vb, ve, out)) return 1;
