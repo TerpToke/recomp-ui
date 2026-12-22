@@ -181,6 +181,13 @@ static int test_finds_section(void) {
                  strcmp(f.sound[0].about, "Loud, and short.") == 0, "[finds] a tune");
     ok &= expect(f.sound[1].kind == LAUNCHER_FIND_KIT && f.sound[1].vh == 32 && f.sound[1].vb == 64, "[finds] a kit");
     ok &= expect(f.pictures == 1 && f.picture[0].offset == 256 && f.picture[0].size == 99 && f.picture[0].w == 512 && f.picture[0].h == 240, "[finds] a picture");
+    launcher_finds_parse("[finds]\nmoves_about = Unseen.\nmove = Howl, A.BIN, 1, 16, 87-100, Up it goes.\n"
+                         "more = Sign, A.BIN, 2, 16, 0 textures 0-6, Seven names.\nmore = Odd, A.BIN, 2, 16, 0 textures 6-2\n"
+                         "kit = Some, A.BIN, 32, 0x40 only 1 3 64, Three.\nkit = Odd, A.BIN, 32, 64 only 65\n", &f);
+    ok &= expect(f.count == 2 && f.model[0].move && f.model[0].first == 87 && f.model[0].texture_first == -1 && f.model[0].texture_last == -1 &&
+                 strcmp(f.moves_about, "Unseen.") == 0, "[finds] a move");
+    ok &= expect(!f.model[1].move && f.model[1].first == 0 && f.model[1].last == 0 && f.model[1].texture_first == 0 && f.model[1].texture_last == 6, "[finds] a sign's textures");
+    ok &= expect(f.sounds == 1 && f.sound[0].vb == 0x40 && f.sound[0].only == (5ull | 1ull << 63), "[finds] part of a kit");
     launcher_finds_parse("[finds]\nframe = img/frame.png, 160, 64, 20\nframe = img/odd.png, 40, 64, 20\n", &f);
     ok &= expect(strcmp(f.frame, "img/frame.png") == 0 && f.frame_corner == 160 && f.frame_side == 64 && f.frame_shown == 20, "[finds] a frame");
     launcher_finds_parse(NULL, &f);

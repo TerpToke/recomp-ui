@@ -15,14 +15,14 @@ static void matrix(uint8_t* f, int at, int x) {
     w32(f, at + 20, x);
 }
 
-/* body: +60 two part offsets and a texture offset; the parts, then sections. */
+/* body: +60 two part offsets and two texture offsets; the parts, then sections. */
 static void build(uint8_t* f) {
-    enum { ROOT = 80, CARD = 180, TEX = 280, CLUT = 320, MATS = 380, MESH = 460 };
+    enum { ROOT = 80, CARD = 180, TEX = 280, CLUT = 320, MATS = 380, MESH = 460, BLUE = 540 };
     memset(f, 0, SIZE);
     memcpy(f + 16, "3DACTOR_MAX", 12);
-    w32(f, 4, 2); w32(f, 8, 1); w32(f, 12, 1); w32(f, 16, 0);
+    w32(f, 4, 2); w32(f, 8, 2); w32(f, 12, 1); w32(f, 16, 0);
     w32(f, 32, MATS); w32(f, 52, CLUT); w32(f, 56, MESH);
-    w32(f, 60, ROOT); w32(f, 64, CARD); w32(f, 68, TEX);
+    w32(f, 60, ROOT); w32(f, 64, CARD); w32(f, 68, TEX); w32(f, 72, BLUE);
     memcpy(f + BODY + ROOT, "root", 4);
     matrix(f, ROOT + 28, 9999);              /* where a level would put it: ignored */
     w32(f, ROOT + 68, -1);
@@ -34,6 +34,9 @@ static void build(uint8_t* f) {
     /* a 4x4 texture: red on the left, blue on the right */
     w16(f, TEX + 16, 4); w16(f, TEX + 18, 4); f[BODY + TEX + 21] = 4;
     for (int i = 0; i < 4; ++i) { f[BODY + TEX + 24 + 2 * i] = 0x11; f[BODY + TEX + 25 + 2 * i] = 0x22; }
+    /* and one all blue */
+    w16(f, BLUE + 16, 4); w16(f, BLUE + 18, 4); f[BODY + BLUE + 21] = 4;
+    memset(f + BODY + BLUE + 24, 0x22, 8);
     w16(f, CLUT + 2, 31); w16(f, CLUT + 4, 31 << 10);
     static const int xy[4][2] = {{-100, 100}, {100, 100}, {-100, -100}, {100, -100}};
     static const int uv[4] = {0, 4, 4 << 8, 4 | 4 << 8};
@@ -80,6 +83,14 @@ int main(void) {
     v.in_place = 0;
     psx_model_render(a, &v, rgba, W, H);
     expect(at(rgba, 25, 32)[3] == 0, "and moves again without it");
+    v.first = v.last = v.from = v.to = 0;
+    v.texture = 2;
+    psx_model_render(a, &v, rgba, W, H);
+    expect(at(rgba, 25, 32)[2] > 150 && at(rgba, 39, 32)[2] > 150, "all of it in the second texture");
+    v.texture = 99;
+    psx_model_render(a, &v, rgba, W, H);
+    expect(at(rgba, 25, 32)[0] > 150 && at(rgba, 39, 32)[2] > 150, "a texture it doesn't have changes nothing");
+    v.texture = 0;
     v.console = 1;
     expect(psx_model_render(a, &v, rgba, W, H), "draws as the console would");
     psx_model_free(a);
