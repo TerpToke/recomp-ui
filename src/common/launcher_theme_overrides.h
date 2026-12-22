@@ -212,6 +212,32 @@ typedef struct {
 int launcher_map_parse(const char* text, LauncherMap* out);
 const LauncherMap* launcher_theme_game_map(void);
 
+// [finds]: an extra shell tab showing 3D models that sit unused on the game's
+// disc (PS1: consoles/psx/psx_actor.h), read from the player's own disc when
+// the tab is opened and never stored. No model lines, no tab.
+//
+//   [finds]
+//   title  = Hidden Finds                    ; the tab and its page
+//   kicker = Still on the disc               ; the handwritten line over it
+//   about  = Made for the game, then left out.   ; a line or two beside the list
+//   model  = Nigel, GAME.BAF, 0x507800, 0xF258, 2-21, What it is, in a line.
+//            ; name, file, offset, size, the poses to play (first-last, from 0;
+//            ; one number holds still), then anything to say about it
+#define LAUNCHER_FINDS 24
+typedef struct {
+    char name[32], file[64], about[200];
+    unsigned offset, size;
+    int first, last;
+} LauncherFind;
+typedef struct {
+    char title[24], kicker[64], about[240];
+    int count;
+    LauncherFind model[LAUNCHER_FINDS];
+} LauncherFinds;
+
+int launcher_finds_parse(const char* text, LauncherFinds* out);
+const LauncherFinds* launcher_theme_game_finds(void);
+
 // Parses the [ambient] section (defaults first); returns the keys read.
 int launcher_ambient_parse(const char* text, LauncherAmbient* out);
 // The loaded game's ambient settings (defaults until loaded).

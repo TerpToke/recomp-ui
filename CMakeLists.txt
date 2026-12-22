@@ -228,6 +228,14 @@ if(BUILD_TESTING)
     target_link_libraries(recomp-ui-theme-overrides-test PRIVATE m)
     add_test(NAME recomp-ui-theme-overrides COMMAND $<TARGET_FILE:recomp-ui-theme-overrides-test>)
 
+    # 3D models off a PS1 disc: a model made up here, no game data.
+    add_executable(recomp-ui-psx-actor-test tests/psx_actor_test.c src/consoles/psx/psx_actor.c)
+    target_include_directories(recomp-ui-psx-actor-test PRIVATE src/consoles/psx)
+    if(NOT WIN32)
+        target_link_libraries(recomp-ui-psx-actor-test PRIVATE m)
+    endif()
+    add_test(NAME recomp-ui-psx-actor COMMAND $<TARGET_FILE:recomp-ui-psx-actor-test>)
+
     # The photosensitivity flash guard. Pure arithmetic on two ARGB frames --
     # no SDL, no window, no ROM -- so it runs anywhere the rest of these do.
     add_executable(recomp-ui-flash-guard-test

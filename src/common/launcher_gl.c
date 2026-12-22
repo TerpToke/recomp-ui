@@ -104,6 +104,20 @@ LauncherTexture launcher_texture_from_rgba(const unsigned char* rgba, int w, int
     return t;
 }
 
+int launcher_texture_update(LauncherTexture* t, const unsigned char* rgba, int w, int h) {
+    if (!t || !rgba || w <= 0 || h <= 0) return 0;
+    if (!t->id || t->w != w || t->h != h) {
+        launcher_texture_free(t);
+        *t = launcher_texture_from_rgba(rgba, w, h);
+        return t->id != 0;
+    }
+    glBindTexture(GL_TEXTURE_2D, (GLuint)t->id);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return 1;
+}
+
 void launcher_texture_free(LauncherTexture* t) {
     if (t && t->id) {
         GLuint id = (GLuint)t->id;
