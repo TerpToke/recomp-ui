@@ -43,7 +43,9 @@ psxrecomp tracker beads-eio.3.398.)
    A PSX title can show one of its own mods as a switch at the top of
    Settings > Display instead of on the Mods page (`[shell] display_mods` in
    `theme_game.ini`). It is still a mod with the mod's saved state, and still
-   has one control.
+   has one control. `[shell] best_mods` makes mods part of the picture presets:
+   Best turns them on, Faithful turns them off, and nothing changes until the
+   player presses one.
 
 Hosts follow the standard through the existing ABI: a row is offered only when
 the host sets its capability (`GameInfo.has_*`, the profile's video caps and

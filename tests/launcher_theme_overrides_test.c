@@ -136,13 +136,15 @@ static int test_shell_display_mods(void) {
     int ok = expect(!launcher_theme_game_display_mod("a.title.fps"), "[shell] display_mods unset");
     FILE* f = fopen(path, "wb");
     if (!expect(f != NULL, "display_mods test file")) return 0;
-    fputs("[shell]\nstyle = expedition\ndisplay_mods = a.title.fps , b.title.crop ; two\n", f);
+    fputs("[shell]\nstyle = expedition\ndisplay_mods = a.title.fps , b.title.crop ; two\nbest_mods = a.title.fps\n", f);
     fclose(f);
     launcher_theme_load_game_overrides(path);
     remove(path);
     ok &= expect(launcher_theme_game_display_mod("a.title.fps"), "[shell] display_mods first");
     ok &= expect(launcher_theme_game_display_mod("b.title.crop"), "[shell] display_mods second");
     ok &= expect(!launcher_theme_game_display_mod("a.title"), "[shell] display_mods whole names only");
+    ok &= expect(launcher_theme_game_best_mod("a.title.fps"), "[shell] best_mods listed");
+    ok &= expect(!launcher_theme_game_best_mod("b.title.crop"), "[shell] best_mods is its own list");
     ok &= expect(!launcher_theme_game_display_mod(""), "[shell] display_mods empty name");
     launcher_theme_load_game_overrides(NULL);
     return ok;

@@ -604,6 +604,25 @@ std::string shell_fit_text(const char* text, float width) {
     }
     return t + "\xE2\x80\xA6";
 }
+// The text on up to `lines` lines, broken at spaces; only the last is cut short.
+std::vector<std::string> shell_wrap_text(std::string text, float width, int lines) {
+    std::vector<std::string> out;
+    while (--lines > 0 && ImGui::CalcTextSize(text.c_str()).x > width) {
+        size_t cut = 0;   // the last space that still fits
+        for (size_t at = text.find(' '); at != std::string::npos; at = text.find(' ', at + 1)) {
+            if (ImGui::CalcTextSize(text.c_str(), text.c_str() + at).x > width) break;
+            cut = at;
+        }
+        if (!cut) break;
+        std::string line = text.substr(0, cut);
+        const size_t end = line.find_last_not_of(" \xC2\xB7");   // no dangling dot separator
+        line.resize(end == std::string::npos ? 0 : end + 1);
+        out.push_back(line);
+        text.erase(0, text.find_first_not_of(' ', cut));
+    }
+    out.push_back(shell_fit_text(text.c_str(), width));
+    return out;
+}
 
 
 // A card: the panel colour a touch translucent so the scene shows through.
@@ -640,11 +659,16 @@ void shell_draw_picture_card(LauncherModel* m, const LauncherTheme& th, float w)
     const ImVec2 o = ImGui::GetCursorScreenPos();
     const float h = px(92.0f), pad = px(18.0f);
     shell_card_rect(dl, th, o, ImVec2(o.x + w, o.y + h));
-    const int cur = psx_current_preset(m);
+    bool best_but_mods = false;
+    const int cur = psx_current_preset(m, &best_but_mods);
     shell_text(dl, g_shell_bold, ImVec2(o.x + pad, o.y + pad - px(2.0f)), imcol(th.text), ui_text("Picture"));
-    const char* note = cur == 0 ? "Native resolution, as the PlayStation drew it."
-                     : cur == 1 ? "High resolution, corrected geometry and filtering."
-                                : "Custom: set in Settings.";
+    const std::string mods = psx_preset_mod_names(m);   // what the title adds to Best, by name
+    std::string note = ui_text(cur == 0 ? "Native resolution, as the PlayStation drew it."
+                             : cur == 1 ? "High resolution, corrected geometry and filtering."
+                                        : "Custom: set in Settings.");
+    if (!mods.empty() && cur == 0) note = ui_text("Native resolution and frame rate, as the PlayStation drew it.");
+    if (!mods.empty() && cur == 1) note = mods + ui_text(", high resolution, corrected geometry and filtering.");
+    if (best_but_mods) note = std::string(ui_text("Best, without")) + " " + mods + ". " + ui_text("Press Best to add it.");
     // Faithful | Best, a segmented control on the right.
     const char* names[2] = {ui_text("Faithful"), ui_text("Best")};
     bool tip = false;
@@ -652,22 +676,11 @@ void shell_draw_picture_card(LauncherModel* m, const LauncherTheme& th, float w)
     // The note keeps clear of the control: it wraps onto a second line where
     // the card is narrow, and only then is cut short.
     const float note_w = std::max(px(40.0f), w - pad * 2.0f - seg_w * 2.0f - px(16.0f));
-    const float note_y = o.y + pad + px(22.0f);
-    const std::string text = ui_text(note);
-    if (ImGui::CalcTextSize(text.c_str()).x <= note_w) {
-        shell_text(dl, nullptr, ImVec2(o.x + pad, note_y), imcol(th.text_muted), text.c_str());
-    } else {
-        size_t cut = 0;   // the last space that still fits on the first line
-        for (size_t at = text.find(' '); at != std::string::npos; at = text.find(' ', at + 1)) {
-            if (ImGui::CalcTextSize(text.c_str(), text.c_str() + at).x > note_w) break;
-            cut = at;
-        }
-        const std::string first = cut ? text.substr(0, cut) : shell_fit_text(text.c_str(), note_w);
-        const std::string rest = cut ? shell_fit_text(text.c_str() + cut + 1, note_w) : std::string();
-        shell_text(dl, nullptr, ImVec2(o.x + pad, note_y - px(8.0f)), imcol(th.text_muted), first.c_str());
-        if (!rest.empty())
-            shell_text(dl, nullptr, ImVec2(o.x + pad, note_y - px(8.0f) + ImGui::GetTextLineHeight()),
-                       imcol(th.text_muted), rest.c_str());
+    const std::vector<std::string> lines = shell_wrap_text(note, note_w, 2);
+    float note_y = o.y + pad + px(22.0f) - (lines.size() > 1 ? px(8.0f) : 0.0f);
+    for (const std::string& line : lines) {
+        shell_text(dl, nullptr, ImVec2(o.x + pad, note_y), imcol(th.text_muted), line.c_str());
+        note_y += ImGui::GetTextLineHeight();
     }
     const ImVec2 sa(o.x + w - pad - seg_w * 2.0f, o.y + (h - seg_h) * 0.5f);
     dl->AddRectFilled(sa, ImVec2(sa.x + seg_w * 2.0f, sa.y + seg_h), imcol(th.background, 0.6f), seg_h * 0.5f);
@@ -1474,16 +1487,19 @@ void shell_draw_save_card(LauncherModel* m, const LauncherTheme& th, ImVec2 o, f
 // The line under the headline: what the save says, in a few words.
 std::string shell_progress_line(const LauncherMap* map) {
     std::string complete, partial;
+    int whole = 0;
     for (int i = 0; i < map->stop_count; ++i) {
         const LauncherMapStop& stop = map->stops[i];
         const int d = shell_stop_done(stop);
-        if (stop.flag_count && d == stop.flag_count) complete += (complete.empty() ? "" : ", ") + std::string(stop.name);
+        if (stop.flag_count && d == stop.flag_count) ++whole, complete += (complete.empty() ? "" : ", ") + std::string(stop.name);
         else if (d > 0 && partial.empty()) {
             char buf[64];
             snprintf(buf, sizeof buf, "%s %d of %d", stop.name, d, stop.flag_count);
             partial = buf;
         }
     }
+    // All of them: the list would only repeat the map beside it.
+    if (whole > 1 && whole == map->stop_count) return ui_text("The whole map is complete");
     std::string out = complete.empty() ? "" : complete + " " + ui_text("complete");
     if (!partial.empty()) out += (out.empty() ? "" : "  \xC2\xB7  ") + partial;
     return out;
@@ -1703,8 +1719,10 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
         }
         y += px(10.0f);
         if (!progress.empty()) {
-            if (draw) dl->AddText(ImVec2(o.x, y), imcol(th.text_muted), shell_fit_text(progress.c_str(), left_w).c_str());
-            y += ImGui::GetTextLineHeight();
+            for (const std::string& line : shell_wrap_text(progress, left_w, 2)) {
+                if (draw) dl->AddText(ImVec2(o.x, y), imcol(th.text_muted), line.c_str());
+                y += ImGui::GetTextLineHeight();
+            }
         }
         y += px(30.0f);
         if (draw) {
