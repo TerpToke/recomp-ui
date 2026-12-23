@@ -247,7 +247,7 @@ int main() {
             {RECOMP_RUNTIME_UI_KEY_QUIT, "Game"},
             {"no.such.row", "Nowhere"},
             {"title.*", nullptr},
-            {"graphics.vsync", "Display"},
+            {"graphics.vsync", "Display", "Screen sync"},
         };
         RecompUiPsxTitleRows laid = rows;
         laid.layout = kLayout;
@@ -261,6 +261,8 @@ int main() {
         for (size_t i = 0; i < u->section_count; ++i) CHECK(std::strcmp(u->sections[i], "Nowhere"));
         CHECK(!std::strcmp(u->config.items[0].key, RECOMP_RUNTIME_UI_KEY_RESUME));
         CHECK(go("Display", "graphics.vsync"));
+        const RecompRuntimeUiItem *renamed = recomp_runtime_ui_page_entry(u, u->row_index, nullptr, 0);
+        CHECK(renamed && !std::strcmp(renamed->label, "Screen sync"));   // a layout can rename a row
         CHECK(!go("Graphics", "graphics.vsync"));
         CHECK(go("System", RECOMP_RUNTIME_UI_KEY_PAUSE_IN_MENU));   // not named: stays put
         CHECK(go("Smashing", "title.perf"));

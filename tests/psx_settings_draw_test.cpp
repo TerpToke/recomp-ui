@@ -118,17 +118,23 @@ static void capture(const std::filesystem::path& path,float dpi) {
     assert(stbi_write_png(path.u8string().c_str(),surface->w,surface->h,4,surface->pixels,surface->pitch));
     SDL_DestroyTexture(texture); SDL_DestroySurface(font_surface); SDL_DestroyRenderer(renderer); SDL_DestroySurface(surface);
 }
-// Opens one sidebar section by clicking it, the way a player does.
-static void click_section(LauncherModel& model,const LauncherTheme& theme,int section) {
+// Where tab number `tab` of a page is, from the names of the tabs before it.
+static ImVec2 tab_at(const char* nav_name,const std::vector<const char*>& names,int tab) {
     ImGuiWindow* nav=nullptr;
     for(auto* w:ImGui::GetCurrentContext()->Windows)
-        if(w->Active && std::string(w->Name).find("psx_settings_nav")!=std::string::npos)nav=w;
+        if(w->Active && std::string(w->Name).find(nav_name)!=std::string::npos)nav=w;
     assert(nav);
-    int row=0;
-    for(int i=0;i<section;++i)row+=psx_section_shown(&model,i);
+    float x=0;
+    for(int i=0;i<tab;++i)x+=ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize(),FLT_MAX,0,names[i]).x+px(28);
+    return ImVec2(nav->DC.CursorStartPos.x+x+px(6),nav->DC.CursorStartPos.y+px(19));
+}
+// Opens one section by clicking its tab, the way a player does.
+static void click_section(LauncherModel& model,const LauncherTheme& theme,int section) {
+    std::vector<const char*> names;
+    for(int i=0;i<section;++i)if(psx_section_shown(&model,i))names.push_back(kPsxSectionNames[i]);
+    const ImVec2 at=tab_at("psx_settings_nav",names,(int)names.size());
     auto& io=ImGui::GetIO();
-    // An entry is 38 logical pixels high with 3 between (psx_nav_item).
-    io.AddMousePosEvent(nav->DC.CursorStartPos.x+px(20),nav->DC.CursorStartPos.y+px(41.0f*row+19.0f));frame(model,theme);
+    io.AddMousePosEvent(at.x,at.y);frame(model,theme);
     io.AddMouseButtonEvent(0,true);frame(model,theme);
     io.AddMouseButtonEvent(0,false);frame(model,theme);frame(model,theme);
 }
@@ -211,7 +217,7 @@ static void preset_mods(LauncherModel& model,RecompLauncherCGameInfo& game){
     preset_mod_on=true;assert(psx_current_preset(&model)==-1); // Faithful with the mod on is neither
     model.mods=saved;game.mods=saved;
 }
-// A title's mod whose option also sits under General ([shell] general_mods).
+// A title's mod whose option sits under System ([shell] general_mods).
 static bool home_mod_on=true;
 static std::string home_value="old";
 static int general_features(void*){return 10;}
@@ -243,6 +249,7 @@ static void general_mods(LauncherModel& model,const LauncherTheme& theme,RecompL
     provider.feature_choice_get=general_choice;provider.feature_enable=enable;provider.feature_set_option=set;
     const auto* saved=model.mods;model.mods=&provider;game.mods=&provider;
     frame(model,theme,false);frame(model,theme);
+    click_section(model,theme,PSX_SEC_SYSTEM);
     // Nothing moves until the title asks.
     assert(!has(page_text(model,theme),"Home between levels"));
     const char* ini="psx_settings_draw_test.ini";
@@ -250,7 +257,7 @@ static void general_mods(LauncherModel& model,const LauncherTheme& theme,RecompL
     launcher_theme_load_game_overrides(ini);std::remove(ini);
     std::string text=page_text(model,theme);
     assert(has(text,"Home between levels") && has(text,"Only the old room (the original game)"));
-    assert(text.find("Home between levels")<text.find("BIOS"));
+    assert(text.find("Home between levels")<text.find("Rewind"));
     assert(!launcher_settings_group("a.title.home")); // still on the Mods page
     home_value="new";assert(has(page_text(model,theme),"The new room"));
     home_mod_on=false;assert(has(page_text(model,theme),"Home between levels")); // greyed, not gone
@@ -260,7 +267,36 @@ static void general_mods(LauncherModel& model,const LauncherTheme& theme,RecompL
         render_sections(model,theme,(std::string(folder)+"/general-mods").c_str());
     model.mods=saved;game.mods=saved;
 }
-// The Mods page: the Settings layout, a section per group, tools and Manage last.
+// A title leaves out the host settings it has no use for ([shell] hide_settings).
+static void hidden_settings(LauncherModel& model,const LauncherTheme& theme){
+    click_section(model,theme,PSX_SEC_AUDIO);
+    assert(has(page_text(model,theme),"Audio buffer"));
+    const char* ini="psx_settings_draw_test.ini";
+    {std::ofstream out(ini);out<<"[shell]\nstyle = expedition\nhide_settings = controller.mouse_capture, audio.buffer_ms\n";}
+    launcher_theme_load_game_overrides(ini);std::remove(ini);
+    const std::string text=page_text(model,theme);
+    assert(!has(text,"Audio buffer") && has(text,"Enhanced audio"));
+}
+// The search covers every tab's rows, and a result opens the tab it is on.
+static void search(LauncherModel& model,const LauncherTheme& theme){
+    frame(model,theme);frame(model,theme);
+    click_section(model,theme,PSX_SEC_DISPLAY);
+    std::snprintf(g_psx_search,sizeof g_psx_search,"DITHER");
+    std::string text=page_text(model,theme);
+    assert(has(text,"Dithering") && has(text,"Graphics > Picture") && !has(text,"Advanced > "));
+    std::snprintf(g_psx_search,sizeof g_psx_search,"no such thing");
+    assert(has(page_text(model,theme),"No setting by that name."));
+    // Rows recomp-ui draws itself are found too.
+    std::snprintf(g_psx_search,sizeof g_psx_search,"bios file");
+    assert(has(page_text(model,theme),"Advanced > Console"));
+    std::snprintf(g_psx_search,sizeof g_psx_search,"pgxp tuning");
+    assert(has(page_text(model,theme),"Tolerance"));
+    std::snprintf(g_psx_search,sizeof g_psx_search,"hotkeys");
+    assert(has(page_text(model,theme),"Controls > While you play"));
+    g_psx_search[0]=0;
+    assert(has(page_text(model,theme),"Fullscreen"));
+}
+// The Mods page: the Settings layout, a tab per group, tools and Manage last.
 static bool mods_on[3]={true,false,false};
 static int mods_features(void*){return 12;}
 static int mods_feature(void* ctx,int index,RecompLauncherCModFeature* out){
@@ -304,12 +340,7 @@ static std::string mods_text(LauncherModel& model,const LauncherTheme& theme,ImV
     }
     return text;
 }
-static ImVec2 mods_entry(int row){
-    for(auto* w:ImGui::GetCurrentContext()->Windows)
-        if(w->Active && std::string(w->Name).find("psx_mods_nav")!=std::string::npos)
-            return ImVec2(w->DC.CursorStartPos.x+px(20),w->DC.CursorStartPos.y+px(41.0f*row+19.0f));
-    assert(!"no Mods sidebar");return ImVec2();
-}
+static ImVec2 mods_entry(int tab){ return tab_at("psx_mods_nav",{"Extras","Diagnostics","Manage"},tab); }
 static void mods_page(LauncherModel& model,const LauncherTheme& theme,RecompLauncherCGameInfo& game){
     RecompLauncherCModProvider provider{};
     provider.feature_count=mods_features;provider.feature_get=mods_feature;provider.feature_option_get=mods_option;
@@ -352,22 +383,28 @@ int main() {
     else io.Fonts->AddFontDefault(&font);
     unsigned char* pixels;int width,height;io.Fonts->GetTexDataAsRGBA32(&pixels,&width,&height);
     frame(model,theme);frame(model,theme);
-    // Settings opens on General; each section holds its own rows and no others.
+    // Settings opens on Display; each section holds its own rows and no others.
     std::string text=page_text(model,theme);
-    assert(has(text,"BIOS") && !has(text,"Renderer") && !has(text,"Fullscreen"));
-    click_section(model,theme,PSX_SEC_DISPLAY);text=page_text(model,theme);
     for(const char* label:{"Fullscreen","VSync","Aspect ratio"})assert(has(text,label));
-    for(const char* label:{"Renderer","Render thread","Internal resolution","Picture preset"})assert(!has(text,label));
+    for(const char* label:{"Renderer","Render thread","Internal resolution","Picture preset","BIOS file"})assert(!has(text,label));
     click_section(model,theme,PSX_SEC_GRAPHICS);text=page_text(model,theme);
-    for(const char* label:{"Picture preset","Renderer","Render thread","Present thread","Internal resolution",
-                           "Automatic resolution","Texture filtering","Dithering","Scanlines"})assert(has(text,label));
-    for(const char* label:{"Fullscreen","VSync","Aspect ratio"})assert(!has(text,label));
-    assert(text.find("Renderer")<text.find("Internal resolution") &&
-           text.find("Internal resolution")<text.find("Texture filtering"));
-    click_section(model,theme,PSX_SEC_PGXP);text=page_text(model,theme);
-    assert(has(text,"PGXP vertex correction") && has(text,"PGXP tolerance"));
-    click_section(model,theme,PSX_SEC_AUDIO);assert(has(page_text(model,theme),"Volume"));
-    click_section(model,theme,PSX_SEC_REWIND);assert(has(page_text(model,theme),"Rewind buffer"));
+    for(const char* label:{"Picture preset","Internal resolution","Antialiasing","PGXP (steadier 3D)",
+                           "Texture filtering","Dithering","CRT filter","Scanlines","Renderer"})assert(has(text,label));
+    for(const char* label:{"Fullscreen","VSync","Aspect ratio","Render thread","Automatic resolution"})assert(!has(text,label));
+    assert(text.find("Internal resolution")<text.find("Texture filtering") &&
+           text.find("Texture filtering")<text.find("Renderer"));
+    click_section(model,theme,PSX_SEC_AUDIO);text=page_text(model,theme);
+    assert(has(text,"Volume") && has(text,"Audio buffer"));
+    // No shell in this fixture, so Controls is a section and the card folder is under System.
+    click_section(model,theme,PSX_SEC_CONTROLS);text=page_text(model,theme);
+    assert(has(text,"Select button shortcuts") && has(text,"Lower input delay"));
+    click_section(model,theme,PSX_SEC_SYSTEM);text=page_text(model,theme);
+    for(const char* label:{"Rewind buffer","Skip PlayStation intro","Default card folder"})assert(has(text,label));
+    click_section(model,theme,PSX_SEC_ADVANCED);text=page_text(model,theme);
+    for(const char* label:{"BIOS file","Fast BIOS calls","Automatic resolution","Tolerance","Render thread",
+                           "Present thread","Projection scale"})assert(has(text,label));
+    // Everything the host offers has a place in the table.
+    assert(!has(text,"Other"));
     assert(visited_general.size()+visited_display.size()+visited_pgxp.size()==provider_controls());
     assert(visited_packages.size()==6);
     assert(visited_general.count("video.fast_boot") && visited_general.count("audio.buffer_ms"));
@@ -390,8 +427,8 @@ int main() {
     assert(!launcher_settings_group("third.party.game-plugin"));
     assert(!memcmp(&before,&model.s,sizeof before));
     frame(model,theme,false);frame(model,theme); // ImGui queues programmatic tab selection for the next frame.
-    // Leaving Settings and coming back starts at General again.
-    assert(has(page_text(model,theme),"BIOS"));
+    // Leaving Settings and coming back starts at Display again.
+    assert(has(page_text(model,theme),"Fullscreen"));
     // A host that lists its own resolutions gets the native row, not the package.
     {
         static const char* labels[]={"Native","720p","1080p","Match display"};
@@ -411,11 +448,13 @@ int main() {
         model.internal_resolution_labels=nullptr;model.internal_resolution_values=nullptr;
         model.num_internal_resolutions=0;model.has_supersampling=had_supersampling;
     }
+    search(model,theme);
     general_mods(model,theme,game);
+    hidden_settings(model,theme);
     preset_mods(model,game);
     mods_page(model,theme,game);
     if (const char* folder=std::getenv("RUI_LAYOUT_CAPTURE_DIR")) render_sections(model,theme,folder);
     ImGui::DestroyContext();
-    puts("PASS: production Settings drawer General default/reentry,rows in their own Display/Graphics/PGXP sections,every provider control+6 real widgets,preserved values,built-in grouping,plugin boundary;CPU-only");
+    puts("PASS: production Settings drawer Display default/reentry,rows in their own sections,search,hidden settings,every provider control+6 real widgets,preserved values,built-in grouping,plugin boundary;CPU-only");
     return 0;
 }

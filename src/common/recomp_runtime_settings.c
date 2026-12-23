@@ -67,6 +67,7 @@ static int apply_layout(RecompRuntimeUiItem *items, const char **prompts, size_t
             taken[i] = 1;
             moved[out] = items[i];
             if (place && place->section) moved[out].section = place->section;
+            if (place && place->label) moved[out].label = place->label;
             if (prompts) moved_prompts[out] = prompts[i];
             ++out;
         }

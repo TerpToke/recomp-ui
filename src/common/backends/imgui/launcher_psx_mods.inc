@@ -1,5 +1,5 @@
-// PSX Mods page: laid out as PSX Settings is (draw_psx_sidebar), so the two
-// read as one launcher. The mods' own groups are the sections on the left. A
+// PSX Mods page: laid out as PSX Settings is (draw_psx_tabs), so the two
+// read as one launcher. The mods' own groups are the tabs. A
 // mod is a row with its switch in the control column, what it does underneath,
 // and its options as rows of their own, greyed while it is off. "Manage" holds
 // what is about the packages rather than the game: adding one, turning
@@ -40,15 +40,19 @@ static void psx_mod_source(const char* name,const char* url,const LauncherTheme&
 
 // A mod's name in the page's full text colour: it heads the rows under it.
 static void psx_mod_row(const char* name,const LauncherTheme& th,float control_w) {
-    LauncherTheme head=th;
-    head.text_muted=th.text;
-    row_label_right(name,head,control_w);
+    g_psx_row_strong=true;
+    row_label_right(name,th,control_w);
+    g_psx_row_strong=false;
 }
 
 static void psx_mod_options(LauncherModel* m,const RecompLauncherCModFeature& f) {
     const auto* p=m->mods;
     if (!p->feature_option_get || !p->feature_set_option) return;
-    // Greyed while the mod is off, as its rows under Settings > General are.
+    if (launcher_theme_game_general_mod(f.package_id)) {   // one home for each option
+        if (f.option_count) psx_mod_note(ui_text("Its choices are in Settings > System."),col(g_th->text_muted));
+        return;
+    }
+    // Greyed while the mod is off, so the player sees what it offers.
     ImGui::BeginDisabled(!f.enabled);
     std::string heading;
     for (int i=0;i<f.option_count;++i) {
@@ -58,6 +62,7 @@ static void psx_mod_options(LauncherModel* m,const RecompLauncherCModFeature& f)
         const std::string next=psx_option_headed(f,o) ? o.group : "";
         if (next!=heading && !next.empty()) psx_subgroup(next.c_str());
         heading=next;
+        g_psx_row_tip=o.description;
         draw_mod_feature_option(m,f,o);
     }
     ImGui::EndDisabled();
@@ -69,6 +74,7 @@ static void psx_mod_feature(LauncherModel* m,const LauncherTheme& th,const Recom
     bool enabled=f.enabled!=0;
     psx_mod_row(f.name,th,ImGui::GetFrameHeight());
     if (ImGui::Checkbox("##enabled",&enabled)) change_mod_feature(m,f,enabled);
+    psx_on_off(enabled);
     // The description belongs to the name: closer to it than a new row would be.
     ImGui::SetCursorPosY(ImGui::GetCursorPosY()-ImGui::GetStyle().ItemSpacing.y);
     psx_mod_note(f.description,col(th.text_muted));
@@ -185,7 +191,7 @@ static void psx_mods_manage(LauncherModel* m,const LauncherTheme& th) {
     }
 }
 
-static void draw_psx_mods_sidebar(LauncherModel* m,const LauncherTheme& th) {
+static void draw_psx_mods_tabs(LauncherModel* m,const LauncherTheme& th) {
     if (m->setup_preparing) return;
     const auto* p=m->mods;
     // The same features the shared page lists, under the same groups.
@@ -208,10 +214,10 @@ static void draw_psx_mods_sidebar(LauncherModel* m,const LauncherTheme& th) {
     });
 
     // A search box only once there is something to search through.
+    PsxTabsPage look;
+    look.kicker="Change how it plays"; look.title="Mods";
     if (features.size()>10 || m->mod_search[0]) {
-        ImGui::SetNextItemWidth(px(300));
-        ImGui::InputTextWithHint("##mod_search",ui_text("Search mods..."),m->mod_search,sizeof m->mod_search);
-        ImGui::Spacing();
+        look.search_hint="Search mods"; look.search=m->mod_search; look.search_size=sizeof m->mod_search;
     }
     const bool searching=m->mod_search[0]!=0;
 
@@ -221,8 +227,8 @@ static void draw_psx_mods_sidebar(LauncherModel* m,const LauncherTheme& th) {
     names.push_back(kPsxModsManage);
     const int manage=(int)names.size()-1;
 
-    static PsxSidebar page{"psx_mods"};
-    draw_psx_sidebar(page,th,names,[&](int section) {
+    static PsxTabs page{"psx_mods"};
+    draw_psx_tabs(page,th,names,look,[&](int section) {
         if (m->mod_status[0]) {
             ImGui::PushStyleColor(ImGuiCol_Text,col(th.warn));
             ImGui::TextWrapped("%s",m->mod_status);

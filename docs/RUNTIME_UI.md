@@ -184,7 +184,9 @@ the same.
   Enhanced Audio and Rewind mods (the Mods page; SETTINGS_STANDARD.md).
 - Order: provider rows, then the title's. A title can lay out the whole menu
   with `RecompUiPsxTitleRows.layout` (row key, or a prefix ending in `*`, and
-  the section to file it in): the rows it names come first, in its order.
+  the section to file it in, and optionally another name for it): the rows it
+  names come first, in its order. Use the names and sections of the launcher's
+  Settings (SETTINGS_STANDARD.md, "PSX") so the two menus agree.
 - Opens with F10 or Ctrl+L, or Select + L3; arrows / Enter / Esc or D-pad /
   Cross / Circle navigate. Each opening starts at the first section.
 - Selection: psxrecomp uses it when the title registers no provider, so

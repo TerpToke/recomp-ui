@@ -136,7 +136,7 @@ static int test_shell_display_mods(void) {
     int ok = expect(!launcher_theme_game_display_mod("a.title.fps"), "[shell] display_mods unset");
     FILE* f = fopen(path, "wb");
     if (!expect(f != NULL, "display_mods test file")) return 0;
-    fputs("[shell]\nstyle = expedition\ndisplay_mods = a.title.fps , b.title.crop ; two\ngeneral_mods = c.title.home\nbest_mods = a.title.fps\n", f);
+    fputs("[shell]\nstyle = expedition\ndisplay_mods = a.title.fps , b.title.crop ; two\ngeneral_mods = c.title.home\nbest_mods = a.title.fps\nhide_settings = controller.mouse, video.bloom\n", f);
     fclose(f);
     launcher_theme_load_game_overrides(path);
     remove(path);
@@ -148,6 +148,8 @@ static int test_shell_display_mods(void) {
     ok &= expect(!launcher_theme_game_display_mod("c.title.home"), "[shell] general_mods stays off Display");
     ok &= expect(launcher_theme_game_best_mod("a.title.fps"), "[shell] best_mods listed");
     ok &= expect(!launcher_theme_game_best_mod("b.title.crop"), "[shell] best_mods is its own list");
+    ok &= expect(launcher_theme_game_hides_setting("video.bloom"), "[shell] hide_settings listed");
+    ok &= expect(!launcher_theme_game_hides_setting("video.bloom_x"), "[shell] hide_settings whole names only");
     ok &= expect(!launcher_theme_game_display_mod(""), "[shell] display_mods empty name");
     launcher_theme_load_game_overrides(NULL);
     return ok;

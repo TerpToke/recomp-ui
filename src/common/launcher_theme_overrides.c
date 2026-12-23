@@ -302,6 +302,7 @@ static int shell_entry(const char* line, const char* end, LauncherShell* out) {
         {"display_mods", out->display_mods, sizeof out->display_mods, 0},
         {"general_mods", out->general_mods, sizeof out->general_mods, 0},
         {"best_mods", out->best_mods, sizeof out->best_mods, 0},
+        {"hide_settings", out->hide_settings, sizeof out->hide_settings, 0},
     };
     for (size_t i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
         if (klen != strlen(keys[i].key) || strncmp(kb, keys[i].key, klen) != 0) continue;
@@ -357,6 +358,10 @@ int launcher_theme_game_general_mod(const char* package) {
 
 int launcher_theme_game_best_mod(const char* package) {
     return shell_list_has(g_game_shell.best_mods, package);
+}
+
+int launcher_theme_game_hides_setting(const char* id) {
+    return shell_list_has(g_game_shell.hide_settings, id);
 }
 
 int launcher_theme_game_wants_frameless(void) {

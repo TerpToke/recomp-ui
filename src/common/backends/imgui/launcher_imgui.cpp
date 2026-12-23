@@ -1786,6 +1786,8 @@ static void apply_theme_style(const LauncherTheme& th) {
     style.Colors[ImGuiCol_HeaderHovered]   = col(th.control_hovered);
     style.Colors[ImGuiCol_HeaderActive]    = col(th.accent);
     style.Colors[ImGuiCol_CheckMark]       = col(th.accent);
+    style.Colors[ImGuiCol_SliderGrab]      = col(th.accent);
+    style.Colors[ImGuiCol_SliderGrabActive] = col(th.text);
     style.Colors[ImGuiCol_Text]            = col(th.text);
     style.Colors[ImGuiCol_TextDisabled]    = col(th.text_muted);
 #if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM >= 19100
@@ -2025,11 +2027,31 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
 
 // Uppercase section eyebrow with letter-spacing + a short accent tick, e.g.
 //   ▎ CONTROLLERS   — encodes "this is a section header", arcade panel style.
-/* PSX Settings sidebar state (launcher_psx_settings.inc). While a section is
+// The shell's fonts and page title (launcher_shell.inc), which the PSX pages
+// use when the title has the shell on.
+extern ImFont* g_shell_kicker_sm;
+extern ImFont* g_shell_bold;
+bool shell_on();
+void shell_page_title(const LauncherTheme& th, const char* kicker, const char* title);
+
+/* PSX Settings and Mods state (launcher_psx_settings.inc). While a section is
  * drawn, its rows are ruled with hairlines (row_label_right), a sub-heading
  * gets room above it, and an eyebrow that only repeats the section's own title
- * ("SYSTEM" under General, "AUDIO" under Audio) is left out. */
+ * ("AUDIO" under Audio) is left out. */
 static bool g_psx_rows_ruled = false;
+// Row names in the page's full text colour rather than the quiet one.
+static bool g_psx_row_strong = false;
+/* What the next row's name says when pointed at: what it does, and why it is
+ * greyed out when it is. Set just before the row, taken by row_label_right. */
+static std::string g_psx_row_tip;
+/* The settings search: while `rows` is set, every row drawn is noted in it. */
+struct PsxFoundRow { std::string label, tip, group; int section; };
+static std::vector<PsxFoundRow>* g_psx_rows_found = nullptr;
+static int g_psx_found_section = 0;
+static std::string g_psx_group;          // the heading the next rows are under
+// The row a search result leads to: scrolled to and lit for a moment.
+static std::string g_psx_goto_row;
+static double g_psx_goto_until = 0.0;
 static bool g_psx_row_rule_next = false;
 static bool g_psx_section_has_content = false;
 static const char* g_psx_section_title = nullptr;
@@ -2052,8 +2074,61 @@ static bool psx_eyebrow_repeats_title(const char* s) {
             if (std::toupper((unsigned char)*a) != std::toupper((unsigned char)*b)) return false;
         return !*a && !*b;
     };
-    return same(s, g_psx_section_title) ||
-           (same(g_psx_section_title, "General") && same(s, "SYSTEM"));
+    return same(s, g_psx_section_title);
+}
+// Help for the rows recomp-ui draws itself; a host's rows bring their own.
+static const char* row_help(const char* text) {
+    static const struct { const char *row, *help; } kHelp[] = {
+        {"Volume", "Adjust output volume without changing game speed."},
+        {"Sample rate", "Choose the host audio output sample rate; game speed is unchanged."},
+        {"High-quality SPU", "Enhanced audio processing where supported; audible differences can be subtle."},
+        {"VSync", "Synchronize presentation with the display to reduce tearing. This does not increase game simulation speed."},
+        {"Renderer", "Choose the graphics backend. OpenGL is needed for external texture replacements."},
+        {"Internal resolution", "Choose the resolution used to draw the game; higher settings require more GPU work."},
+        {"Dynamic resolution", "Allow internal resolution to decrease when the GPU cannot keep up."},
+        {"Lowest resolution", "Lowest resolution permitted by dynamic resolution."},
+        {"Antialiasing", "Smooth polygon edges; higher quality can require more GPU work."},
+        {"FMV filtering", "Choose how original video frames are scaled. This does not add video detail."},
+        {"Language", "Select the launcher interface language. The game's own language may be selected separately."},
+    };
+    for (const auto& h : kHelp) if (!strcmp(text, h.row)) return h.help;
+    if (!g_psx_rows_ruled) return nullptr;
+    static const struct { const char *row, *help; } kPsxHelp[] = {
+        {"Fullscreen", "Borderless fills the screen and lets you switch windows freely. Exclusive takes the screen over."},
+        {"Window size", "How big the game's window opens when it is not fullscreen."},
+        {"Render thread", "Draws on a separate thread so the game keeps running while a frame renders. Turn off if you see stutter or glitches."},
+        {"Present thread", "Shows finished frames from another thread, so waiting for the display never stalls drawing. Needs Render thread."},
+        {"BIOS file", "The PlayStation BIOS the game starts with."},
+        {"Skip launcher", "Start the game straight away next time."},
+    };
+    for (const auto& h : kPsxHelp) if (!strcmp(text, h.row)) return h.help;
+    return nullptr;
+}
+static void row_tooltip(const char* text) {
+    ImGui::BeginTooltip();
+    ImGui::PushTextWrapPos(px(420));
+    ImGui::TextUnformatted(text);
+    ImGui::PopTextWrapPos();
+    ImGui::EndTooltip();
+}
+/* A group's heading: the shell's handwriting with a rule running off to the
+ * right, or the quiet capitals of every other launcher. */
+static bool psx_group_heading(const char* text) {
+    if (!g_shell_kicker_sm) return false;
+    const LauncherTheme& th = *g_th;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float right = p.x + ImGui::GetContentRegionAvail().x;
+    ImGui::PushFont(g_shell_kicker_sm);
+    const ImVec2 size = ImGui::CalcTextSize(text);
+    dl->AddText(p, imcol(th.accent2), text);
+    ImGui::PopFont();
+    const float y = p.y + size.y * 0.55f;
+    if (p.x + size.x + px(14.0f) < right)
+        dl->AddRectFilledMultiColor(ImVec2(p.x + size.x + px(14.0f), y), ImVec2(right, y + px(1.0f)),
+            imcol(th.accent2, 0.55f), imcol(th.accent2, 0.0f), imcol(th.accent2, 0.0f), imcol(th.accent2, 0.55f));
+    ImGui::Dummy(ImVec2(size.x, size.y));
+    return true;
 }
 void eyebrow_tracked(const char* s) {
     const LauncherTheme& th = *g_th;
@@ -2069,6 +2144,8 @@ void eyebrow_tracked(const char* s) {
         sub_heading = g_psx_section_title != nullptr;
     }
     if (sub_heading) {
+        g_psx_group = s;
+        if (psx_group_heading(s)) return;
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 p = ImGui::GetCursorScreenPos();
         float x = p.x;
@@ -2262,11 +2339,15 @@ void row_label(const char* text, const LauncherTheme& th, float col_w = 0.0f) {
  * than colliding with the text.
  */
 static bool g_psx_compact_settings=false;
-// Which half of draw_display_controls the PSX sidebar is drawing.
-enum { PSX_DISPLAY_PART_ALL, PSX_DISPLAY_PART_SCREEN, PSX_DISPLAY_PART_GRAPHICS };
+// Which rows of draw_display_controls the PSX Settings page is drawing: the
+// window, how frames are drawn, the renderer, or its threads.
+enum { PSX_DISPLAY_PART_ALL, PSX_DISPLAY_PART_SCREEN, PSX_DISPLAY_PART_GRAPHICS,
+       PSX_DISPLAY_PART_RENDERER, PSX_DISPLAY_PART_THREADS };
 static int g_psx_display_part=PSX_DISPLAY_PART_ALL;
 static void draw_psx_picture_controls(LauncherModel* m);
+static bool psx_owns_skip_launcher(const LauncherModel* m);
 static void psx_title_display_mods(LauncherModel* m);
+static void psx_subgroup(const char* label);
 /* The label column of a compact (PSX) settings row. Labels take whatever the
  * card leaves beside a full-width control, so a wide card keeps its labels on
  * one line and every control starts at the same x -- checkboxes, fields and
@@ -2282,6 +2363,11 @@ void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
     if (g_psx_compact_settings) {
         const float x = ImGui::GetCursorPosX(), y = ImGui::GetCursorPosY();
         const float label_w = settings_label_width();
+        std::string tip;
+        std::swap(tip, g_psx_row_tip);
+        if (tip.empty()) if (const char* help = row_help(text)) tip = ui_text(help);
+        if (g_psx_rows_found && g_psx_rows_ruled)
+            g_psx_rows_found->push_back({ui_text(text), tip, g_psx_group, g_psx_found_section});
         float lit = 0.0f;   // 0..1, the row under the pointer brightens
         if (g_psx_rows_ruled) {
             const float gap = ImGui::GetStyle().ItemSpacing.y;
@@ -2300,6 +2386,8 @@ void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
                                   my < span->second.y1 + gap * 0.5f &&
                                   mx >= 0.0f && mx < ImGui::GetWindowWidth();
                 lit = ui_motion::fade(rid, over);
+                // The help belongs to the name; the control keeps its own.
+                if (over && lit > 0.9f && mx < x + label_w && !tip.empty()) row_tooltip(tip.c_str());
                 if (lit > 0.0f) {
                     const ImVec2 at = ImGui::GetCursorScreenPos();
                     const float top = at.y - gap * 0.5f + 1.0f;
@@ -2309,6 +2397,18 @@ void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
                         ImVec2(at.x - inset, top),
                         ImVec2(at.x + ImGui::GetContentRegionAvail().x + inset, bottom),
                         imcol(th.control_hovered, 0.45f * lit), px(th.radius_sm));
+                }
+            }
+            if (!g_psx_rows_found && !g_psx_goto_row.empty() && g_psx_goto_row == ui_text(text)) {
+                const double left = g_psx_goto_until - ImGui::GetTime();
+                if (left > 1.95) ImGui::SetScrollHereY(0.35f);
+                if (left <= 0.0) g_psx_goto_row.clear();
+                else {
+                    const ImVec2 at = ImGui::GetCursorScreenPos();
+                    const float inset = px(th.spacing_sm);
+                    ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(at.x - inset, at.y - gap * 0.5f),
+                        ImVec2(at.x + ImGui::GetContentRegionAvail().x + inset, at.y + ImGui::GetFrameHeight() + gap * 0.5f),
+                        imcol(th.accent, 0.28f * (float)std::min(1.0, left)), px(th.radius_sm));
                 }
             }
             // A hairline between rows of one group (none above a group's
@@ -2336,7 +2436,9 @@ void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
             const char* open = std::strrchr(shown, '(');
             if (open && open > shown + 1 && open[-1] == ' ') range = open;
         }
-        ImVec4 label_col = col(th.text_muted);
+        ImVec4 label_col = col(g_psx_row_strong ? th.text : th.text_muted);
+        ImFont* strong = g_psx_row_strong ? g_shell_bold : nullptr;
+        if (strong) ImGui::PushFont(strong);
         if (lit > 0.0f) {
             const ImVec4 bright = col(th.text);
             const float k = 0.8f * lit;
@@ -2357,6 +2459,7 @@ void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
         } else {
             ImGui::TextColored(label_col, "%s", shown);
         }
+        if (strong) ImGui::PopFont();
         ImGui::PopTextWrapPos();
         // A wrapped label reserves its full height before the next row.
         ImGui::SameLine();
@@ -2367,18 +2470,7 @@ void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
     ImGui::TextColored(col(th.text_muted), "%s", ui_text(text));
     // Label help also covers compound widgets (steppers and device pickers).
     if (ImGui::IsItemHovered()) {
-        const char* help = nullptr;
-        if (!strcmp(text, "Volume")) help = "Adjust output volume without changing game speed.";
-        else if (!strcmp(text, "Sample rate")) help = "Choose the host audio output sample rate; game speed is unchanged.";
-        else if (!strcmp(text, "High-quality SPU")) help = "Enhanced audio processing where supported; audible differences can be subtle.";
-        else if (!strcmp(text, "VSync")) help = "Synchronize presentation with the display to reduce tearing. This does not increase game simulation speed.";
-        else if (!strcmp(text, "Renderer")) help = "Choose the graphics backend. OpenGL is needed for external texture replacements.";
-        else if (!strcmp(text, "Internal resolution")) help = "Choose the resolution used to draw the game; higher settings require more GPU work.";
-        else if (!strcmp(text, "Dynamic resolution")) help = "Allow internal resolution to decrease when the GPU cannot keep up.";
-        else if (!strcmp(text, "Lowest resolution")) help = "Lowest resolution permitted by dynamic resolution.";
-        else if (!strcmp(text, "Antialiasing")) help = "Smooth polygon edges; higher quality can require more GPU work.";
-        else if (!strcmp(text, "FMV filtering")) help = "Choose how original video frames are scaled. This does not add video detail.";
-        else if (!strcmp(text, "Language")) help = "Select the launcher interface language. The game's own language may be selected separately.";
+        const char* help = row_help(text);
         if (help) ImGui::SetTooltip("%s", ui_text(help));
     }
     ImGui::SameLine(0.0f, 0.0f);
@@ -6241,13 +6333,16 @@ void draw_render_pipeline_controls(LauncherModel* m, const LauncherTheme& th) {
 }
 
 void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
-    // The PSX sidebar shows this list as two sections: Display (the window and
-    // how frames reach the screen) and Graphics (how frames are drawn). Every
-    // other caller leaves the part at ALL and gets one list.
-    const bool on_screen = g_psx_display_part != PSX_DISPLAY_PART_GRAPHICS;
-    const bool drawing   = g_psx_display_part != PSX_DISPLAY_PART_SCREEN;
-    eyebrow(on_screen ? "DISPLAY" : "GRAPHICS");
-    if (g_psx_compact_settings && on_screen) psx_title_display_mods(m);
+    // PSX Settings shows this list in parts: the window and how frames reach
+    // the screen under Display, how frames are drawn and the renderer under
+    // Graphics, the threads under Advanced. Every other caller leaves the part
+    // at ALL and gets one list.
+    const int part = g_psx_display_part;
+    const bool on_screen = part == PSX_DISPLAY_PART_ALL || part == PSX_DISPLAY_PART_SCREEN;
+    const bool drawing   = part == PSX_DISPLAY_PART_ALL || part == PSX_DISPLAY_PART_GRAPHICS;
+    const bool renderer  = part == PSX_DISPLAY_PART_ALL || part == PSX_DISPLAY_PART_RENDERER;
+    const bool threads   = part == PSX_DISPLAY_PART_ALL || part == PSX_DISPLAY_PART_THREADS;
+    if (part == PSX_DISPLAY_PART_ALL) eyebrow("DISPLAY");
 
     // PS2 owns density/aspect in Mods and currently applies only window mode
     // from this card. Legacy scale/filter rows have no host consumer here.
@@ -6257,14 +6352,18 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
     }
 
     if (!any_deep_display(m)) {
-        if (!on_screen) { draw_psx_picture_controls(m); return; }
+        if (!on_screen) {
+            if (drawing) draw_psx_picture_controls(m);
+            if (threads) draw_render_pipeline_controls(m, th);
+            return;
+        }
         // ---- legacy minimal surface (SNES/NES etc.) ---------------------------
         // Labels at the left edge, controls at the right (row_label_right), so
         // no measuring pass over the labels is needed and the card reads as a
         // grid flush on both sides.
         const float cb = ImGui::GetFrameHeight();   // a checkbox is square
         row_window_scale(m, th);
-        draw_render_pipeline_controls(m, th);
+        if (threads) draw_render_pipeline_controls(m, th);
 
     // Universal fullscreen row (every console; Off/Borderless/Exclusive,
         // the legacy launcher's vocabulary). Sits right under Window scale,
@@ -6371,6 +6470,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
     // loads, Fullscreen.
     // Labels left, controls right (row_label_right), same as the legacy card.
     const float cb = ImGui::GetFrameHeight();   // a checkbox is square
+    if (on_screen && g_psx_rows_ruled) row_fullscreen(m, th);   // PSX Settings leads with it
     if (!on_screen) {
         // Graphics starts at the renderer; the window rows are on Display.
     } else if (m->has_window_size) {
@@ -6394,7 +6494,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
 
     /* renderer_offered, not has_renderer: a host that declares its renderers
      * may declare NONE, and an empty dropdown is worse than no row. */
-    if (drawing && launcher_model_renderer_offered(m)) {
+    if (renderer && launcher_model_renderer_offered(m)) {
         /* A list, not a cycle button. The vocabulary is up to five entries on
          * hosts that supply their own (Auto / D3D11 / D3D9 / OpenGL /
          * Software), and reaching the last one by clicking through the other
@@ -6431,7 +6531,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
             ImGui::TextColored(col(th.text_muted), "%s", ui_text(note));
     }
 
-    if (drawing) draw_render_pipeline_controls(m, th);
+    if (threads) draw_render_pipeline_controls(m, th);
     if (g_psx_compact_settings && drawing) draw_psx_picture_controls(m);
     if (drawing && m->has_automatic_quality) {
         row_label_right("Automatic quality", th, cb);
@@ -6497,7 +6597,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
     // Universal fullscreen row (every console — no longer gated on the
     // vestigial has_fullscreen_toggle). A tri-state dropdown, so Exclusive is
     // both reachable and visible without pressing through the other two.
-    if (on_screen) row_fullscreen(m, th);
+    if (on_screen && !g_psx_rows_ruled) row_fullscreen(m, th);
     if (on_screen && m->num_display_layouts > 0) {
         /* These labels come from the HOST, and a button (unlike a combo) does
          * not elide, so it is as wide as the widest layout name it cycles
@@ -6512,6 +6612,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         ImGui::PopID();
     }
     if (on_screen) draw_aspect_row(m, th);
+    if (g_psx_compact_settings && on_screen) psx_title_display_mods(m);
 
     if (!drawing) {
         // Filters are Graphics rows.
@@ -6823,8 +6924,10 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
             launcher_model_cycle_freq(m);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Choose the host audio output sample rate. Game and music speed stay unchanged.");
     }
-    row_label_right("Volume", th, px(SETTINGS_CTRL_W));
-    int dv = 0; stepper("vol", m->s.volume, "%", &dv, px(SETTINGS_CTRL_W));
+    // As wide as the boxes above and below it.
+    const float vol_w = g_psx_compact_settings ? settings_fit_w("Volume", th, 0, false) : px(SETTINGS_CTRL_W);
+    row_label_right("Volume", th, vol_w);
+    int dv = 0; stepper("vol", m->s.volume, "%", &dv, vol_w);
     if (dv) launcher_model_volume_delta(m, dv);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Adjust the game's output volume.");
 
@@ -6977,7 +7080,8 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
     // mini-section (mirrors the real PSX launcher's Language cycle).
     if (m->num_languages > 0) {
         ImGui::Dummy(ImVec2(0, px(6)));
-        eyebrow("LOCALIZATION");
+        if (g_psx_rows_ruled) psx_subgroup("Language");
+        else eyebrow("LOCALIZATION");
         const float lw = settings_cycle_w(m, "Language", th,
             launcher_model_cycle_language, launcher_model_language_label);
         row_label_right("Language", th, lw);
@@ -7217,6 +7321,35 @@ void draw_system_controls(LauncherModel* m, const LauncherTheme& th) {
     const float btn_h = px(34);
     const float browse_w = px(96);
 
+    const bool one_line = g_psx_rows_ruled && is_psx;
+    const char* bundled_label = ui_text("Use OpenBIOS");
+    if (one_line) {   // PSX Settings: name, file, then what can be done about it
+        const bool offer = has_pick && launcher_model_bundled_bios_offered(m);
+        const float gap = px(th.spacing_sm);
+        const float extra = offer ? ImGui::CalcTextSize(bundled_label).x + px(28) + gap : 0.0f;
+        // Ends where the boxes of the other rows end.
+        const float row_w = settings_fit_w("BIOS file", th, 0, false);
+        row_label_right("BIOS file", th, browse_w);
+        const float row_y = ImGui::GetCursorPosY();
+        const float row_x = ImGui::GetCursorPosX();
+        const float room = row_w - browse_w - extra - gap;
+        const char* file = has_pick ? m->s.bios_path
+                         : launcher_model_bundled_bios_offered(m) ? "OpenBIOS" : "(none selected)";
+        const char* leaf = file;
+        for (const char* c = file; *c; ++c) if ((*c == '/' || *c == '\\') && c[1]) leaf = c + 1;
+        char shown[192]; elide_left(leaf, std::max(room, px(50)), shown, sizeof shown);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(shown);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", file);
+        ImGui::SameLine();
+        ImGui::SetCursorPos(ImVec2(row_x + row_w - browse_w - extra, row_y));
+        if (offer) {
+            if (ImGui::Button(bundled_label, ImVec2(extra - gap, btn_h))) launcher_model_request_bios_path(m, "");
+            ImGui::SameLine(0, gap);
+        }
+        if (ImGui::Button(ui_text("Browse"), ImVec2(browse_w, btn_h)))
+            request_bios_picker(m, "Select BIOS file", false);
+    } else {
     // Line 1: BIOS label + path + Browse
     row_label("BIOS", th);
     float avail = ImGui::GetContentRegionAvail().x - browse_w - px(th.spacing_sm);
@@ -7268,6 +7401,7 @@ void draw_system_controls(LauncherModel* m, const LauncherTheme& th) {
                                       "included with this build.");
             }
         }
+    }
     }
 
     /* MotK codegen host: local PGO train under SYSTEM (no separate VIDEO card). */
@@ -7583,14 +7717,12 @@ void panel_hotkeys_draw(LauncherModel* m, const LauncherTheme* th) {
 // AUDIO in the same right column in composition order; WIDE panels (HOTKEYS)
 // still stack full-width below that — driven by the composition array + the
 // registry's available() gate.
-static void draw_psx_settings_sidebar(LauncherModel* m, const LauncherTheme& th);
-static bool psx_has_pgxp_page(LauncherModel* m);
+static void draw_psx_settings_page(LauncherModel* m, const LauncherTheme& th);
 void draw_settings(LauncherModel* m, const LauncherTheme& th) {
     const auto* settings_profile = (const SystemProfile*)m->profile;
     if (settings_profile && settings_profile->id && !std::strcmp(settings_profile->id, "psx")) {
-        // A list of sections on the left and one column of rows on the right
-        // (launcher_psx_settings.inc).
-        draw_psx_settings_sidebar(m,th);
+        // Tabs across the top and one column of rows (launcher_psx_settings.inc).
+        draw_psx_settings_page(m,th);
         return;
     }
     if (m->settings_saved_on_exit) {
@@ -16200,7 +16332,7 @@ void draw_mods(LauncherModel* m, const LauncherTheme& th) {
         mods->feature_count && mods->feature_get && mods->feature_enable;
     if (!feature_provider) m->mod_show_packages = true;
     if (psx_mods_page(m)) {   // laid out as PSX Settings is
-        draw_psx_mods_sidebar(m, th);
+        draw_psx_mods_tabs(m, th);
         return;
     }
 
@@ -16747,7 +16879,7 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h, floa
 
     const ImVec2 win = ImGui::GetWindowPos();
     if (m->view == LNG_VIEW_DASHBOARD && !is_ps2_host(m)) {
-        if (!s_host_controls || !s_host_controls->hide_skip_launcher) {
+        if ((!s_host_controls || !s_host_controls->hide_skip_launcher) && !psx_owns_skip_launcher(m)) {
         bool skip = m->s.skip_launcher != 0;
         ImGui::SetCursorScreenPos(ImVec2(origin.x, cta_y + (play_h - ImGui::GetFrameHeight()) * 0.5f));
         if (ImGui::Checkbox(ui_text("Skip launcher on boot"), &skip))

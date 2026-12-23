@@ -220,10 +220,13 @@ enum {
 
 /* Where a row goes in the finished menu (RecompRuntimeUiStandardConfig.layout).
  * `key` names one row, or every row starting with it when it ends in '*'.
- * `section` files the row there; NULL leaves it in its own section. */
+ * `section` files the row there; NULL leaves it in its own section. `label`
+ * renames it, so the menu can use the launcher's names; NULL keeps its own. */
+#define RECOMP_RUNTIME_UI_PLACE_HAS_LABEL 1
 typedef struct RecompRuntimeUiPlace {
     const char *key;
     const char *section;
+    const char *label;
 } RecompRuntimeUiPlace;
 
 typedef struct RecompRuntimeUiStandardConfig {

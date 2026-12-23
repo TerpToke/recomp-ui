@@ -104,14 +104,15 @@ const LauncherSound* launcher_theme_game_sound(void);
 //                                            ; keeping the shape, to this percent of
 //                                            ; the work area (default: don't grow)
 //   display_mods = pkg.id, other.id          ; PSX: mod packages whose switches sit
-//                                            ; at the top of Settings > Display
+//                                            ; in Settings > Display
 //                                            ; instead of on the Mods page
 //   general_mods = pkg.id                    ; PSX: mod packages whose options
-//                                            ; also sit at the top of Settings >
-//                                            ; General; the mod stays on the Mods
-//                                            ; page, with its own switch
+//                                            ; sit in Settings > System; the mod
+//                                            ; keeps its switch on the Mods page
 //   best_mods    = pkg.id                    ; PSX: mod packages the Best picture
 //                                            ; preset turns on and Faithful off
+//   hide_settings = section.key, ...         ; PSX: host settings this game has no
+//                                            ; use for, left out of Settings
 typedef struct {
     char style[16];
     char scene[96], logo[96], icon[96], display_font[96], kicker_font[96];
@@ -122,6 +123,7 @@ typedef struct {
     char display_mods[192];
     char general_mods[192];
     char best_mods[192];
+    char hide_settings[256];
 } LauncherShell;
 
 int launcher_shell_parse(const char* text, LauncherShell* out);
@@ -132,6 +134,8 @@ int launcher_theme_game_display_mod(const char* package);
 int launcher_theme_game_general_mod(const char* package);
 /* Whether the title's [shell] best_mods lists this mod package. */
 int launcher_theme_game_best_mod(const char* package);
+/* Whether the title's [shell] hide_settings lists this host setting. */
+int launcher_theme_game_hides_setting(const char* id);
 /* [shell] style set and frame = borderless: the launcher draws its own title
  * strip, so its window is created without the system frame. */
 int launcher_theme_game_wants_frameless(void);

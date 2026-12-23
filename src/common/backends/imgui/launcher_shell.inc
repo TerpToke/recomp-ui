@@ -248,6 +248,8 @@ void shell_open_tab(LauncherModel* m, int tab) {
     }
 }
 
+static void psx_open_controls_page(LauncherModel* m) { shell_open_tab(m, SHELL_TAB_CONTROLS); }
+
 // A glowing dot, the firefly under the open tab.
 void shell_firefly(ImDrawList* dl, ImVec2 c, const LauncherTheme& th, float pulse) {
     const float r = px(3.0f);
@@ -2051,7 +2053,9 @@ void shell_draw_cards_page(LauncherModel* m, const LauncherTheme& th) {
         m, (prof->save.slots > 0 && prof->save.slots <= 2) ? prof->save.slots : 2);
     const float gap = px(24.0f);
     const ImVec2 o = ImGui::GetCursorScreenPos();
-    const float avail_h = ImGui::GetContentRegionAvail().y - px(4.0f);
+    const bool psx = prof->id && !std::strcmp(prof->id, "psx");
+    const float folder_h = psx ? psx_cards_row_height(m) : 0.0f;
+    const float avail_h = ImGui::GetContentRegionAvail().y - px(4.0f) - folder_h;
     const bool side_by_side = slots == 2 && avail_w >= px(440.0f) * 2.0f + gap;
     const float cw = side_by_side ? (avail_w - gap) * 0.5f : avail_w;
     float need = 0.0f;
@@ -2068,6 +2072,12 @@ void shell_draw_cards_page(LauncherModel* m, const LauncherTheme& th) {
     }
     ImGui::SetCursorScreenPos(o);
     ImGui::Dummy(ImVec2(avail_w, y - o.y));
+    if (folder_h > 0.0f) {
+        ImGui::Dummy(ImVec2(0.0f, px(4.0f)));
+        begin_container("cards_folder", ImVec2(std::min(avail_w, px(860.0f)), 0), ImGuiChildFlags_AutoResizeY);
+        draw_psx_cards_row(m);
+        end_container();
+    }
 }
 
 // ---- the finds page ([finds]) ---------------------------------------------------
@@ -2907,7 +2917,8 @@ void shell_draw_dash_tab(LauncherModel* m, const LauncherTheme& th, int tab) {
                 draw_controllers_row(m, th, true);
                 draw_peripherals(m, th);
                 ImGui::Dummy(ImVec2(0, gap));
-                draw_hotkeys_summary(m, th);   // the keys that work mid-game
+                if (prof->id && !std::strcmp(prof->id, "psx")) draw_psx_controls_panel(m, th);
+                else draw_hotkeys_summary(m, th);   // the keys that work mid-game
             } else {
                 p->draw(m, &th);
             }
@@ -2942,7 +2953,7 @@ void shell_draw_body(LauncherModel* m, const LauncherTheme& th, int logical_w) {
             else shell_draw_dash_tab(m, th, g_shell_dash_tab);
             return;
         case LNG_VIEW_MODS:
-            // The PSX page opens straight on its sections, as Settings does.
+            // The PSX page draws its own title, as Settings does.
             if (!psx_mods_page(m)) shell_page_title(th, ui_text("Change how it plays"), ui_text("Mods"));
             draw_mods(m, th);
             return;

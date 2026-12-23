@@ -44,13 +44,14 @@ psxrecomp tracker beads-eio.3.398.)
    Settings > Display instead of on the Mods page (`[shell] display_mods` in
    `theme_game.ini`). It is still a mod with the mod's saved state, and still
    has one control. `[shell] general_mods` is for an option a player looks for
-   under General while the mod itself belongs on the Mods page: its option rows
-   show at the top of Settings > General too, and both edit the same saved
-   value. `[shell] best_mods` makes mods part of the picture presets:
+   in Settings while the mod itself belongs on the Mods page: its option rows
+   show under Settings > System, and the Mods page keeps the switch and says
+   where they are. `[shell] hide_settings` leaves out host settings the game has
+   no use for. `[shell] best_mods` makes mods part of the picture presets:
    Best turns them on, Faithful turns them off, and nothing changes until the
    player presses one.
 
-   On PSX the Mods page has the Settings page's layout (`draw_psx_sidebar`): a
+   On PSX the Mods page has the Settings page's layout (`draw_psx_tabs`): a
    section for each mod group, a row for each mod with its description and
    options under it, and *Manage* for installing, versions and removal. A mod's
    `group` is therefore the section a player finds it in.
@@ -92,16 +93,31 @@ dashboard card.
 |---|---|---|
 | Language (Audio card, LOCALIZATION; titles that declare languages) | Translates the game's own text | Migration item: a translation mod per title |
 
-The PSX Settings page splits the picture rows the way most emulators and ports
-do. **Display** is the window and how frames reach the screen: a title's display
-mods (60 FPS), window size, fullscreen, aspect, VSync. **Graphics** is how frames
-are drawn: the preset, renderer and threads, resolution, filtering, effects and
-CRT. A title laying out its in-game menu should use the same two names.
+The PSX Settings page has one home for every option, set by the table
+`kPsxRows` in `launcher_psx_settings.inc`: its tab, group, name, help, choices in
+words and the option it depends on. The host's own page and label for an option
+are only used for one the table does not know, which shows under Advanced >
+Other. The tabs:
+
+- **Display**: the window and how frames reach the screen (fullscreen, window
+  size, aspect, a title's display mods such as 60 FPS, VSync).
+- **Graphics**: how frames are drawn (preset, resolution, antialiasing, PGXP,
+  filtering, the CRT look, renderer).
+- **Audio**: volume, enhanced audio, buffer.
+- **Controls**: hotkeys and the finer input options. In a launcher with the
+  expedition shell this is the shell's own Controls page.
+- **System**: a title's general mods, rewind, starting up, the default card
+  folder (on the shell's Memory Cards page when there is one).
+- **Advanced**: what most players never need (BIOS, automatic resolution, PGXP
+  tuning, threads and the rest of the renderer).
+
+A title laying out its in-game menu should use the same sections, order and
+names (`RecompRuntimeUiPlace`).
 
 Frame interpolation, Skip FMVs, the aspect (View mode) row and Turbo loads
 are already off for PSX (mod-owned: `has_frame_interp`, `has_skip_fmv` and
 `aspect_mask` are 0, and Turbo loads draws no row). The Render thread /
-Present thread controls are available on the PSX Graphics section for OpenGL.
+Present thread controls are available on the PSX Advanced section for OpenGL.
 They stay in Settings, alongside the available renderer APIs and VSync
 (including VRR when the host supports it). Failed interpolation, presentation
 rate and Smooth motion controls remain hidden for PSX.
