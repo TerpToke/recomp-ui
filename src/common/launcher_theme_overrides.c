@@ -747,8 +747,9 @@ static int find_sound(const char* b, const char* e, LauncherFindSound* s) {
     return 1;
 }
 
-// "name, file, tune, header, sounds[, about]", or without the tune for a kit,
-// whose sounds can end in " only 1 2 3".
+// "name, file, tune, header, sounds[, about]", or without the tune for a kit.
+// A kit's sounds and a tune's start can end in " only 1 2 3", and after that a
+// tune's in " at 120".
 static int find_bank(const char* b, const char* e, int kind, LauncherFindSound* s) {
     memset(s, 0, sizeof *s);
     s->kind = kind;
@@ -759,16 +760,25 @@ static int find_bank(const char* b, const char* e, int kind, LauncherFindSound* 
     copy_field(s->name, sizeof s->name, fb[0], fe[0]);
     copy_field(s->file, sizeof s->file, fb[1], fe[1]);
     if (p) copy_field(s->about, sizeof s->about, p, e);
-    static const char some[] = " only ";
-    const char* only = kind == LAUNCHER_FIND_KIT ? find_word(fb[3], fe[3], some) : NULL;
+    static const char some[] = " only ", pace[] = " at ";
+    const int part = kind == LAUNCHER_FIND_KIT ? 3 : 2;
+    trim(&fb[part], &fe[part]);
+    const char* at = kind == LAUNCHER_FIND_TUNE ? find_word(fb[part], fe[part], pace) : NULL;
+    if (at) {
+        unsigned long tempo = 0;
+        if (!parse_uint(at + sizeof pace - 1, fe[part], 999, &tempo) || !tempo) return 0;
+        s->tempo = (int)tempo;
+        fe[part] = at;
+    }
+    const char* only = find_word(fb[part], fe[part], some);
     if (only) {
-        const char *q = only + sizeof some - 1, *end = fe[3];
-        fe[3] = only;
+        const char *q = only + sizeof some - 1, *end = fe[part];
+        fe[part] = only;
         while (q < end) {
             const char* stop = q;
             while (stop < end && *stop != ' ') ++stop;
             unsigned long which = 0;
-            if (stop > q && (!parse_uint(q, stop, 64, &which) || which == 0)) return 0;
+            if (stop > q && (!parse_uint(q, stop, kind == LAUNCHER_FIND_KIT ? 64 : 16, &which) || which == 0)) return 0;
             if (which) s->only |= 1ull << (which - 1);
             q = stop + 1;
         }

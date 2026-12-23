@@ -2253,7 +2253,7 @@ void shell_finds_poll(LauncherModel* m) {
             if (psx_xa_read(d, e.file, e.channel, &s)) c = shell_find_clip(s);
         } else if (PsxVab* bank = psx_vab_open(d, e.file, e.vh, e.vb)) {
             if (e.kind == LAUNCHER_FIND_TUNE) {
-                if (psx_vab_tune(bank, d, e.file, e.seq, &s)) c = shell_find_clip(s);
+                if (psx_vab_tune(bank, d, e.file, e.seq, (unsigned)e.only, e.tempo, &s)) c = shell_find_clip(s);
             } else {
                 for (int k = 0; k < psx_vab_sounds(bank); ++k)
                     if ((!e.only || (k < 64 && (e.only >> k & 1))) && psx_vab_sound(bank, k, &s)) c.pads.push_back(shell_find_clip(s));
