@@ -50,6 +50,11 @@ psxrecomp tracker beads-eio.3.398.)
    Best turns them on, Faithful turns them off, and nothing changes until the
    player presses one.
 
+   On PSX the Mods page has the Settings page's layout (`draw_psx_sidebar`): a
+   section for each mod group, a row for each mod with its description and
+   options under it, and *Manage* for installing, versions and removal. A mod's
+   `group` is therefore the section a player finds it in.
+
 Hosts follow the standard through the existing ABI: a row is offered only when
 the host sets its capability (`GameInfo.has_*`, the profile's video caps and
 `hide_audio_freq`). Moving a row to a mod means the host clears that

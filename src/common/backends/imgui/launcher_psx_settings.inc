@@ -578,22 +578,34 @@ static bool psx_nav_item(const char* label,bool selected,const LauncherTheme& th
     ImGui::PopID();
     return clicked;
 }
-/* Settings: a list of sections on the left, one column of rows on the right.
- * Every visit opens on General, as the first tab did. */
-static void draw_psx_settings_sidebar(LauncherModel* m,const LauncherTheme& th) {
-    static int section=PSX_SEC_GENERAL;
-    static int last_frame=-2;
+/* A page laid out as a list of sections on the left and one column of rows on
+ * the right: Settings and Mods. Each page keeps its own chosen section. */
+struct PsxSidebar {
+    const char* id;             // names the page's windows
+    int section=0;
+    int last_frame=-2;
+    int shown_section=-1;
+};
+/* names: one entry per section, null for a section left out of the list.
+ * Every visit opens on the first one, and `body` draws the chosen section's
+ * rows under its title. */
+template <typename Body>
+static void draw_psx_sidebar(PsxSidebar& page,const LauncherTheme& th,
+                             const std::vector<const char*>& names,Body&& body) {
+    int first=-1;
+    for (size_t i=0;i<names.size() && first<0;++i) if (names[i]) first=(int)i;
+    if (first<0) return;
+    int& section=page.section;
     const int frame=ImGui::GetFrameCount();
-    // Settings just opened: start at General, and put the pill straight there.
-    const bool appeared=frame!=last_frame+1;
-    if (appeared) section=PSX_SEC_GENERAL;
-    last_frame=frame;
-    bool shown[PSX_SEC_COUNT];
-    for (int i=0;i<PSX_SEC_COUNT;++i) shown[i]=psx_section_shown(m,i);
-    if (!shown[section]) section=PSX_SEC_GENERAL;
+    // Page just opened: start at the top, and put the pill straight there.
+    const bool appeared=frame!=page.last_frame+1;
+    if (appeared) section=first;
+    page.last_frame=frame;
+    if (section<0 || section>=(int)names.size() || !names[section]) section=first;
 
+    ImGui::PushID(page.id);
     ImGui::PushStyleColor(ImGuiCol_ChildBg,ImVec4(0,0,0,0));
-    ImGui::BeginChild("psx_settings_nav",ImVec2(px(190.0f),0));
+    ImGui::BeginChild((std::string(page.id)+"_nav").c_str(),ImVec2(px(190.0f),0));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(ImGui::GetStyle().ItemSpacing.x,px(3.0f)));
     {
         // The entries draw on the upper channel; the sliding pill goes under
@@ -603,9 +615,9 @@ static void draw_psx_settings_sidebar(LauncherModel* m,const LauncherTheme& th) 
         nav_dl->ChannelsSetCurrent(1);
         const int was=section;
         float sel_y=-1.0f,sel_h=0.0f,item_w=0.0f;
-        for (int i=0;i<PSX_SEC_COUNT;++i) {
-            if (!shown[i]) continue;
-            const bool clicked=psx_nav_item(kPsxSectionNames[i],i==was,th);
+        for (int i=0;i<(int)names.size();++i) {
+            if (!names[i]) continue;
+            const bool clicked=psx_nav_item(names[i],i==was,th);
             if (i==was) {
                 sel_y=ImGui::GetItemRectMin().y-ImGui::GetWindowPos().y;
                 sel_h=ImGui::GetItemRectSize().y;
@@ -634,10 +646,9 @@ static void draw_psx_settings_sidebar(LauncherModel* m,const LauncherTheme& th) 
         ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x-px(th.spacing_lg)*0.5f,p.y),
             ImVec2(p.x-px(th.spacing_lg)*0.5f,p.y+ImGui::GetContentRegionAvail().y),imcol(th.border,0.7f),1.0f);
     }
-    ImGui::BeginChild("psx_settings_body",ImVec2(0,0));
+    ImGui::BeginChild((std::string(page.id)+"_body").c_str(),ImVec2(0,0));
     // One scroll for every section: a new section starts at its top.
-    static int shown_section=-1;
-    if (shown_section!=section) { if (shown_section>=0) ImGui::SetScrollY(0.0f); shown_section=section; }
+    if (page.shown_section!=section) { if (page.shown_section>=0) ImGui::SetScrollY(0.0f); page.shown_section=section; }
     // The new section's rows fade up into place.
     const float section_in=ui_motion::ease_out(ui_motion::intro(ImGui::GetID("##psx-section-intro"),(ImGuiID)section));
     if (section_in<1.0f) ImGui::SetCursorPosY(ImGui::GetCursorPosY()+(1.0f-section_in)*px(8.0f));
@@ -645,18 +656,18 @@ static void draw_psx_settings_sidebar(LauncherModel* m,const LauncherTheme& th) 
     ImGui::PushID(section);
     // One column, never so wide that a label drifts far from its control.
     const float column_w=std::min(ImGui::GetContentRegionAvail().x-ImGui::GetStyle().ScrollbarSize,px(760.0f));
-    ImGui::BeginChild("psx_settings_column",ImVec2(column_w,0),ImGuiChildFlags_AutoResizeY);
+    ImGui::BeginChild((std::string(page.id)+"_column").c_str(),ImVec2(column_w,0),ImGuiChildFlags_AutoResizeY);
     g_psx_compact_settings=true;
     g_psx_rows_ruled=true;
     g_psx_row_rule_next=false;
     g_psx_section_has_content=false;
     g_psx_section_title=nullptr;
-    std::string title=ui_text(kPsxSectionNames[section]);
+    std::string title=ui_text(names[section]);
     for (char& c:title) c=(char)std::toupper((unsigned char)c);
     eyebrow_tracked(title.c_str());
-    g_psx_section_title=kPsxSectionNames[section];
+    g_psx_section_title=names[section];
     g_psx_section_has_content=false;
-    psx_section_body(m,th,section);
+    body(section);
     psx_row_close(ImGui::GetCursorPosY()-ImGui::GetStyle().ItemSpacing.y);
     g_psx_section_title=nullptr;
     g_psx_rows_ruled=false;
@@ -666,4 +677,11 @@ static void draw_psx_settings_sidebar(LauncherModel* m,const LauncherTheme& th) 
     ImGui::PopStyleVar();
     ImGui::EndChild();
     ImGui::PopStyleColor();
+    ImGui::PopID();
+}
+static void draw_psx_settings_sidebar(LauncherModel* m,const LauncherTheme& th) {
+    static PsxSidebar page{"psx_settings"};
+    std::vector<const char*> names(PSX_SEC_COUNT,nullptr);
+    for (int i=0;i<PSX_SEC_COUNT;++i) if (psx_section_shown(m,i)) names[i]=kPsxSectionNames[i];
+    draw_psx_sidebar(page,th,names,[&](int section) { psx_section_body(m,th,section); });
 }

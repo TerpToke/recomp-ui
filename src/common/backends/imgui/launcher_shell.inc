@@ -2942,7 +2942,8 @@ void shell_draw_body(LauncherModel* m, const LauncherTheme& th, int logical_w) {
             else shell_draw_dash_tab(m, th, g_shell_dash_tab);
             return;
         case LNG_VIEW_MODS:
-            shell_page_title(th, ui_text("Change how it plays"), ui_text("Mods"));
+            // The PSX page opens straight on its sections, as Settings does.
+            if (!psx_mods_page(m)) shell_page_title(th, ui_text("Change how it plays"), ui_text("Mods"));
             draw_mods(m, th);
             return;
         default: break;   // the caller draws the rest as it always has

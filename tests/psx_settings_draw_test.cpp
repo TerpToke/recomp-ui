@@ -260,6 +260,78 @@ static void general_mods(LauncherModel& model,const LauncherTheme& theme,RecompL
         render_sections(model,theme,(std::string(folder)+"/general-mods").c_str());
     model.mods=saved;game.mods=saved;
 }
+// The Mods page: the Settings layout, a section per group, tools and Manage last.
+static bool mods_on[3]={true,false,false};
+static int mods_features(void*){return 12;}
+static int mods_feature(void* ctx,int index,RecompLauncherCModFeature* out){
+    if(index<9)return feature(ctx,index,out);
+    if(index>=12)return 0;
+    static const char* names[]={"Input log","Two homes","Big heads"};
+    static const char* groups[]={"Diagnostics","Extras","Extras"};
+    const int i=index-9;
+    *out={};out->enabled=mods_on[i];out->option_count=i==1;
+    std::snprintf(out->package_id,sizeof out->package_id,"a.title.mod%d",i);
+    std::snprintf(out->id,sizeof out->id,"mod%d",i);std::snprintf(out->name,sizeof out->name,"%s",names[i]);
+    std::snprintf(out->group,sizeof out->group,"%s",groups[i]);
+    std::snprintf(out->description,sizeof out->description,"What mod %d does.",i);
+    return 1;
+}
+static int mods_option(void* ctx,const char* package,const char* group,int index,RecompLauncherCModOption* out){
+    if(strcmp(package,"a.title.mod1"))return option(ctx,package,group,index,out);
+    return general_option(ctx,"a.title.home",group,index,out);
+}
+static int mods_enable(void*,const char* package,const char*,int on){mods_on[package[11]-'0']=on!=0;return 1;}
+static int mods_packages(void*){return 1;}
+static int mods_package(void*,int index,RecompLauncherCModPackage* out){
+    if(index)return 0;
+    *out={};std::snprintf(out->id,sizeof out->id,"a.title.mod1");
+    std::snprintf(out->name,sizeof out->name,"Two homes");std::snprintf(out->version,sizeof out->version,"3.2.1");
+    return 1;
+}
+static std::string mods_text(LauncherModel& model,const LauncherTheme& theme,ImVec2 click=ImVec2(-1,-1)){
+    auto& io=ImGui::GetIO();std::string text;
+    for(int step=0;step<4;++step){
+        if(click.x>=0){
+            io.AddMousePosEvent(click.x,click.y);
+            if(step==1 || step==2)io.AddMouseButtonEvent(0,step==1);
+        }
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0,0));ImGui::SetNextWindowSize(ImVec2(probe_width,probe_height));
+        ImGui::Begin("mods-probe",nullptr,ImGuiWindowFlags_NoSavedSettings);
+        ImGui::LogToBuffer(9);draw_mods(&model,theme);
+        text=ImGui::GetCurrentContext()->LogBuffer.c_str();ImGui::LogFinish();
+        ImGui::End();ImGui::Render();
+    }
+    return text;
+}
+static ImVec2 mods_entry(int row){
+    for(auto* w:ImGui::GetCurrentContext()->Windows)
+        if(w->Active && std::string(w->Name).find("psx_mods_nav")!=std::string::npos)
+            return ImVec2(w->DC.CursorStartPos.x+px(20),w->DC.CursorStartPos.y+px(41.0f*row+19.0f));
+    assert(!"no Mods sidebar");return ImVec2();
+}
+static void mods_page(LauncherModel& model,const LauncherTheme& theme,RecompLauncherCGameInfo& game){
+    RecompLauncherCModProvider provider{};
+    provider.feature_count=mods_features;provider.feature_get=mods_feature;provider.feature_option_get=mods_option;
+    provider.feature_choice_get=general_choice;provider.feature_enable=mods_enable;provider.feature_set_option=set;
+    provider.package_count=mods_packages;provider.package_get=mods_package;
+    const auto* saved=model.mods;model.mods=&provider;game.mods=&provider;
+    // Opens on the first group that is not a tool; built-in settings stay out.
+    std::string text=mods_text(model,theme);
+    for(const char* label:{"Big heads","What mod 2 does.","Two homes","Home between levels"})assert(has(text,label));
+    for(const char* label:{"Input log","3.2.1","psx.enhancement"})assert(!has(text,label));
+    text=mods_text(model,theme,mods_entry(1));
+    assert(has(text,"Input log") && !has(text,"Two homes"));
+    text=mods_text(model,theme,mods_entry(2));
+    assert(has(text,"Disable all") && has(text,"3.2.1") && !has(text,"Input log"));
+    // A search looks through every group.
+    std::snprintf(model.mod_search,sizeof model.mod_search,"mod 0 does");
+    text=mods_text(model,theme,mods_entry(0));
+    assert(has(text,"Input log") && !has(text,"Big heads"));
+    model.mod_search[0]=0;
+    assert(mods_on[0] && !mods_on[1] && !mods_on[2]); // looking around changes nothing
+    model.mods=saved;game.mods=saved;
+}
 int main() {
     RecompLauncherCModProvider provider{};
     provider.feature_count=features;provider.feature_get=feature;provider.feature_option_get=option;
@@ -341,6 +413,7 @@ int main() {
     }
     general_mods(model,theme,game);
     preset_mods(model,game);
+    mods_page(model,theme,game);
     if (const char* folder=std::getenv("RUI_LAYOUT_CAPTURE_DIR")) render_sections(model,theme,folder);
     ImGui::DestroyContext();
     puts("PASS: production Settings drawer General default/reentry,rows in their own Display/Graphics/PGXP sections,every provider control+6 real widgets,preserved values,built-in grouping,plugin boundary;CPU-only");

@@ -15666,6 +15666,138 @@ static void draw_mod_catalog_diagnostics(LauncherModel* m,
     ImGui::Spacing();
 }
 
+/* The files a feature needs from the player, with their pickers and verdicts. */
+static void draw_mod_feature_files(LauncherModel* m, const LauncherTheme& th,
+                                   const RecompLauncherCModFeature& feature) {
+    const auto* mods = m->mods;
+    if (mods->feature_resource_count &&
+        mods->feature_resource_get &&
+        (mods->feature_resource_set_path || mods->feature_resource_import)) {
+        const int resource_count = mods->feature_resource_count(
+            mods->ctx, feature.package_id, feature.id);
+        if (resource_count > 0) {
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+            ImGui::TextColored(col(th.accent), "%s", ui_text("Files"));
+            for (int resource_index = 0;
+                 resource_index < resource_count; ++resource_index) {
+                RecompLauncherCModResource resource{};
+                if (!mods->feature_resource_get(
+                        mods->ctx, feature.package_id, feature.id,
+                        resource_index, &resource))
+                    continue;
+                if (recomp_mod_resource_is_managed(&resource)) continue;
+                if (!mods->feature_resource_set_path &&
+                    !(resource.import_on_select && mods->feature_resource_import))
+                    continue;
+                ImGui::PushID(resource.id);
+                if (resource.required) {
+                    ImGui::TextUnformatted(resource.label);
+                } else {
+                    ImGui::Text("%s %s", resource.label,
+                                ui_text("(optional)"));
+                }
+                if (resource.description[0])
+                    ImGui::TextWrapped("%s", resource.description);
+                if (!mod_resource_is_directory(resource)) {
+                    std::vector<std::string> patterns;
+                    std::vector<const char*> filter_patterns;
+                    const std::string list = resource.file_patterns;
+                    size_t start = 0;
+                    while (start < list.size()) {
+                        const size_t end = list.find(',', start);
+                        patterns.push_back(list.substr(start, end == std::string::npos ? end : end - start));
+                        if (end == std::string::npos) break;
+                        start = end + 1;
+                    }
+                    for (const auto& pattern : patterns) filter_patterns.push_back(pattern.c_str());
+                    char types[512];
+                    launcher_file_types_text(filter_patterns.data(), (int)filter_patterns.size(), types, sizeof(types));
+                    ImGui::TextWrapped("File types: %s", types);
+                }
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextColored(
+                    resource.verified && std::strcmp(resource.file_description,"HD texture pack")==0 ? ImVec4(0.25f,0.80f,0.35f,1.0f) :
+                    resource.verified ? col(th.accent2) :
+                        (std::strncmp(resource.status,"Not installed",13)==0 || std::strncmp(resource.status,"No texture pack installed",25)==0) ? col(th.text_muted) :
+                        !resource.required && !resource.path[0] ? col(th.text_muted) : col(th.warn),
+                    "%s", resource.status[0]
+                              ? resource.status : ui_text("Not selected"));
+                ImGui::PopTextWrapPos();
+                if (resource.path[0]) {
+                    const char* basename = resource.path;
+                    for (const char* p = resource.path; *p; ++p)
+                        if (*p == '/' || *p == '\\') basename = p + 1;
+                    ImGui::TextColored(col(th.text_muted), "%s", basename);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", resource.path);
+                }
+                const bool directory_resource =
+                    mod_resource_is_directory(resource);
+                if (ImGui::Button(
+                        std::strcmp(resource.file_description,"HD texture pack")==0 ? "Select Texture Pack Folder" :
+                        resource.path[0]
+                            ? (directory_resource ? ui_text("Change folder")
+                                                  : ui_text("Change file"))
+                            : (directory_resource ? ui_text("Select folder")
+                                                  : ui_text("Select file")))) {
+                    pick_mod_feature_resource(m, feature.package_id,
+                                              feature.id, resource);
+                }
+                if (std::strcmp(resource.format, "file-or-directory") == 0) {
+                    ImGui::SameLine();
+                    if (ImGui::Button(ui_text("Select folder"))) {
+                        RecompLauncherCModResource folder = resource;
+                        std::snprintf(folder.format, sizeof(folder.format), "directory");
+                        pick_mod_feature_resource(m, feature.package_id,
+                                                  feature.id, folder);
+                    }
+                }
+                if (!resource.required && resource.path[0] &&
+                    mods->feature_resource_set_path) {
+                    ImGui::SameLine();
+                    if (ImGui::Button(ui_text("Clear selection"))) {
+                        if (!mods->feature_resource_set_path(
+                                mods->ctx, feature.package_id,
+                                feature.id, resource.id, "")) {
+                            mod_note_error(m);
+                        } else {
+                            std::snprintf(m->mod_status, sizeof(m->mod_status),
+                                "%s selection cleared. Changes apply on PLAY.", resource.label);
+                        }
+                    }
+                }
+                if (directory_resource && resource.path[0]) {
+                    ImGui::SameLine();
+                    if (ImGui::Button(ui_text("Open folder"))) {
+                        std::string url, error;
+                        if (launcher_directory_url(resource.path, url, error)) {
+#if defined(LNG_SDL3)
+                            const bool opened = SDL_OpenURL(url.c_str());
+#else
+                            const bool opened = SDL_OpenURL(url.c_str()) == 0;
+#endif
+                            if (!opened) {
+                                error = SDL_GetError();
+                                if (error.empty()) error = "The system folder opener failed.";
+                            } else {
+                                std::snprintf(m->mod_status, sizeof(m->mod_status),
+                                              "%s opened.", resource.label);
+                            }
+                        }
+                        if (!error.empty())
+                            std::snprintf(m->mod_status, sizeof(m->mod_status),
+                                          "Could not open folder: %s", error.c_str());
+                    }
+                }
+                ImGui::PopID();
+                ImGui::Spacing();
+            }
+        }
+    }
+}
+
 static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
     if (!m || m->setup_preparing) return;
     const auto* mods = m->mods;
@@ -15935,132 +16067,7 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
                 }
                 draw_mod_feature_option(m, feature, option);
             }
-            if (mods->feature_resource_count &&
-                mods->feature_resource_get &&
-                (mods->feature_resource_set_path || mods->feature_resource_import)) {
-                const int resource_count = mods->feature_resource_count(
-                    mods->ctx, feature.package_id, feature.id);
-                if (resource_count > 0) {
-                    ImGui::Spacing();
-                    ImGui::Separator();
-                    ImGui::Spacing();
-                    ImGui::TextColored(col(th.accent), "%s", ui_text("Files"));
-                    for (int resource_index = 0;
-                         resource_index < resource_count; ++resource_index) {
-                        RecompLauncherCModResource resource{};
-                        if (!mods->feature_resource_get(
-                                mods->ctx, feature.package_id, feature.id,
-                                resource_index, &resource))
-                            continue;
-                        if (recomp_mod_resource_is_managed(&resource)) continue;
-                        if (!mods->feature_resource_set_path &&
-                            !(resource.import_on_select && mods->feature_resource_import))
-                            continue;
-                        ImGui::PushID(resource.id);
-                        if (resource.required) {
-                            ImGui::TextUnformatted(resource.label);
-                        } else {
-                            ImGui::Text("%s %s", resource.label,
-                                        ui_text("(optional)"));
-                        }
-                        if (resource.description[0])
-                            ImGui::TextWrapped("%s", resource.description);
-                        if (!mod_resource_is_directory(resource)) {
-                            std::vector<std::string> patterns;
-                            std::vector<const char*> filter_patterns;
-                            const std::string list = resource.file_patterns;
-                            size_t start = 0;
-                            while (start < list.size()) {
-                                const size_t end = list.find(',', start);
-                                patterns.push_back(list.substr(start, end == std::string::npos ? end : end - start));
-                                if (end == std::string::npos) break;
-                                start = end + 1;
-                            }
-                            for (const auto& pattern : patterns) filter_patterns.push_back(pattern.c_str());
-                            char types[512];
-                            launcher_file_types_text(filter_patterns.data(), (int)filter_patterns.size(), types, sizeof(types));
-                            ImGui::TextWrapped("File types: %s", types);
-                        }
-                        ImGui::PushTextWrapPos(0.0f);
-                        ImGui::TextColored(
-                            resource.verified && std::strcmp(resource.file_description,"HD texture pack")==0 ? ImVec4(0.25f,0.80f,0.35f,1.0f) :
-                            resource.verified ? col(th.accent2) :
-                                (std::strncmp(resource.status,"Not installed",13)==0 || std::strncmp(resource.status,"No texture pack installed",25)==0) ? col(th.text_muted) :
-                                !resource.required && !resource.path[0] ? col(th.text_muted) : col(th.warn),
-                            "%s", resource.status[0]
-                                      ? resource.status : ui_text("Not selected"));
-                        ImGui::PopTextWrapPos();
-                        if (resource.path[0]) {
-                            const char* basename = resource.path;
-                            for (const char* p = resource.path; *p; ++p)
-                                if (*p == '/' || *p == '\\') basename = p + 1;
-                            ImGui::TextColored(col(th.text_muted), "%s", basename);
-                            if (ImGui::IsItemHovered())
-                                ImGui::SetTooltip("%s", resource.path);
-                        }
-                        const bool directory_resource =
-                            mod_resource_is_directory(resource);
-                        if (ImGui::Button(
-                                std::strcmp(resource.file_description,"HD texture pack")==0 ? "Select Texture Pack Folder" :
-                                resource.path[0]
-                                    ? (directory_resource ? ui_text("Change folder")
-                                                          : ui_text("Change file"))
-                                    : (directory_resource ? ui_text("Select folder")
-                                                          : ui_text("Select file")))) {
-                            pick_mod_feature_resource(m, feature.package_id,
-                                                      feature.id, resource);
-                        }
-                        if (std::strcmp(resource.format, "file-or-directory") == 0) {
-                            ImGui::SameLine();
-                            if (ImGui::Button(ui_text("Select folder"))) {
-                                RecompLauncherCModResource folder = resource;
-                                std::snprintf(folder.format, sizeof(folder.format), "directory");
-                                pick_mod_feature_resource(m, feature.package_id,
-                                                          feature.id, folder);
-                            }
-                        }
-                        if (!resource.required && resource.path[0] &&
-                            mods->feature_resource_set_path) {
-                            ImGui::SameLine();
-                            if (ImGui::Button(ui_text("Clear selection"))) {
-                                if (!mods->feature_resource_set_path(
-                                        mods->ctx, feature.package_id,
-                                        feature.id, resource.id, "")) {
-                                    mod_note_error(m);
-                                } else {
-                                    std::snprintf(m->mod_status, sizeof(m->mod_status),
-                                        "%s selection cleared. Changes apply on PLAY.", resource.label);
-                                }
-                            }
-                        }
-                        if (directory_resource && resource.path[0]) {
-                            ImGui::SameLine();
-                            if (ImGui::Button(ui_text("Open folder"))) {
-                                std::string url, error;
-                                if (launcher_directory_url(resource.path, url, error)) {
-#if defined(LNG_SDL3)
-                                    const bool opened = SDL_OpenURL(url.c_str());
-#else
-                                    const bool opened = SDL_OpenURL(url.c_str()) == 0;
-#endif
-                                    if (!opened) {
-                                        error = SDL_GetError();
-                                        if (error.empty()) error = "The system folder opener failed.";
-                                    } else {
-                                        std::snprintf(m->mod_status, sizeof(m->mod_status),
-                                                      "%s opened.", resource.label);
-                                    }
-                                }
-                                if (!error.empty())
-                                    std::snprintf(m->mod_status, sizeof(m->mod_status),
-                                                  "Could not open folder: %s", error.c_str());
-                            }
-                        }
-                        ImGui::PopID();
-                        ImGui::Spacing();
-                    }
-                }
-            }
+            draw_mod_feature_files(m, th, feature);
             draw_mod_feature_diagnostics(m, th, feature);
 
         } else {
@@ -16173,6 +16180,8 @@ static void draw_mod_presets(LauncherModel* m, const LauncherTheme& th) {
     ImGui::Spacing();
 }
 
+#include "launcher_psx_mods.inc"
+
 void draw_mods(LauncherModel* m, const LauncherTheme& th) {
     const auto* mods = m ? m->mods : nullptr;
     if (!m || (!mods && !m->rom_patch_supported)) return;
@@ -16190,6 +16199,10 @@ void draw_mods(LauncherModel* m, const LauncherTheme& th) {
     const bool feature_provider =
         mods->feature_count && mods->feature_get && mods->feature_enable;
     if (!feature_provider) m->mod_show_packages = true;
+    if (psx_mods_page(m)) {   // laid out as PSX Settings is
+        draw_psx_mods_sidebar(m, th);
+        return;
+    }
 
     if (feature_provider && is_ps2_host(m)) m->mod_show_packages=false;
     if (feature_provider && !is_ps2_host(m)) {
