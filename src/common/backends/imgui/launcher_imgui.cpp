@@ -48,6 +48,8 @@
 #include "imgui.h"
 // Eased hovers, slides, page fades and wheel scrolling (ui_motion.h).
 #include "ui_motion.h"
+#include "ui_switch.h"
+#include "recomp_ui_psx_launcher_rows.h"
 #include "ui_ambient.h"   // the living background: motes, light shafts, fireflies
 #define UI_SOUND_ENGINE        // SDL is already included (launcher_sdlcompat.h)
 #include "ui_sound.h"     // synthesized cues: hover notes, select, PLAY's swell
@@ -57,6 +59,7 @@
 #include "launcher_mod_button.h"
 #include "launcher_player_tabs.h" // the dashboard tab strips
 #include "launcher_cover.h"       // the cover button: fetch, check, save
+#include "imgui_internal.h"   // where the keyboard focus is (row_label_right)
 #if defined(LNG_SDL3)
   #include "imgui_impl_sdl3.h"
   #define LNG_ImplSDL_InitForOpenGL  ImGui_ImplSDL3_InitForOpenGL
@@ -231,6 +234,16 @@ static void refresh_shader_presets() {
 // The theme pointer is set once per launcher run and read every frame, so the
 // volatile access cost is irrelevant.
 const LauncherTheme* volatile g_th = nullptr;
+
+/* The title's own rows for the PSX Settings pages (recomp_ui_psx_launcher_rows.h). */
+static const RecompUiPsxLauncherRows* g_psx_title_rows = nullptr;
+extern "C" void recomp_ui_psx_launcher_set_rows(const RecompUiPsxLauncherRows* rows) { g_psx_title_rows = rows; }
+
+/* One on/off control for the whole launcher: with the shell on, every
+ * ImGui::Checkbox below is the sliding switch the in-game menu has too
+ * (ui_switch.h). Other launchers keep ImGui's tick box. */
+namespace ImGui { static bool RuiCheckbox(const char* label, bool* on); }
+#define Checkbox RuiCheckbox
 
 namespace {
 
@@ -1932,6 +1945,7 @@ void draw_dot(bool on, const LngColor& good, const LngColor& off) {
 // `arrow` draws the ▶. PLAY wants it; a primary action that is not "start the
 // game" does not -- an Automatch button that already carries ⚡ would show two
 // glyphs arguing about what it does.
+bool shell_on();   // launcher_shell.inc
 bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = true,
               bool arrow = true) {
     const LauncherTheme& th = *g_th;
@@ -1947,7 +1961,8 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
     bool foc = ImGui::IsItemFocused();   // gamepad/keyboard nav focus
     ImVec2 mn = p, mx = ImVec2(p.x + size.x, p.y + size.y);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    float r = px(th.radius_sm);
+    // The shell's PLAY takes the corners of the cards it stands among.
+    float r = px(shell_on() ? 14.0f : th.radius_sm);
 
     // A button that is off is drawn off: the panel's own fill, no glow, a
     // muted label. With the accent fill and only its label faded, a PLAY that
@@ -2049,6 +2064,14 @@ struct PsxFoundRow { std::string label, tip, group; int section; };
 static std::vector<PsxFoundRow>* g_psx_rows_found = nullptr;
 static int g_psx_found_section = 0;
 static std::string g_psx_group;          // the heading the next rows are under
+/* The card beside the rows (psx_side_card) follows the pointer or the keyboard
+ * from row to row and keeps the last one. `id` is the setting's own id, or
+ * "mod:<package>" for a mod and its options; the row's owner sets it. */
+struct PsxCardRow { std::string id, label, tip, group, fresh; };
+static PsxCardRow g_psx_card_now, g_psx_card_first;
+static bool g_psx_card_shown = false;    // it says what a tooltip would
+static std::string g_psx_peek;           // the choice pointed at in an open list
+static std::string g_psx_row_id, g_psx_row_owner, g_psx_row_fresh;
 // The row a search result leads to: scrolled to and lit for a moment.
 static std::string g_psx_goto_row;
 static double g_psx_goto_until = 0.0;
@@ -2105,6 +2128,7 @@ static const char* row_help(const char* text) {
     return nullptr;
 }
 static void row_tooltip(const char* text) {
+    if (g_psx_card_shown) return;
     ImGui::BeginTooltip();
     ImGui::PushTextWrapPos(px(420));
     ImGui::TextUnformatted(text);
@@ -2279,10 +2303,12 @@ void kv(const char* k, const char* v, const LauncherTheme& th,
 // that — which is what lets a right-anchored stepper line its LEFT edge up
 // with the dropdowns above it instead of floating a few pixels inside them.
 // 0 keeps the natural width every other caller has always had.
+static bool g_psx_compact_settings=false;
 void stepper(const char* id, int value, const char* suffix, int* out_delta,
              float total_w = 0.0f) {
     ImGui::PushID(id);
-    const float bh = px(30), bw = px(32), gap = px(6);
+    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
+    const float bh = g_psx_compact_settings ? ImGui::GetFrameHeight() : px(30), bw = px(32), gap = px(6);
     float fw = px(58);
     if (total_w > 0.0f) {
         const float want = total_w - bw * 2.0f - gap * 2.0f;
@@ -2300,6 +2326,7 @@ void stepper(const char* id, int value, const char* suffix, int* out_delta,
     ImGui::SameLine(0, 0);
     ImGui::SetCursorPosX(cx + fw + gap);
     if (ImGui::Button("+", ImVec2(bw, bh))) *out_delta = +5;
+    ImGui::PopStyleVar();
     ImGui::PopID();
 }
 
@@ -2338,7 +2365,6 @@ void row_label(const char* text, const LauncherTheme& th, float col_w = 0.0f) {
  * long to leave room keeps a minimum gap and lets its control run wide rather
  * than colliding with the text.
  */
-static bool g_psx_compact_settings=false;
 // Which rows of draw_display_controls the PSX Settings page is drawing: the
 // window, how frames are drawn, the renderer, or its threads.
 enum { PSX_DISPLAY_PART_ALL, PSX_DISPLAY_PART_SCREEN, PSX_DISPLAY_PART_GRAPHICS,
@@ -2359,12 +2385,24 @@ static float settings_label_width() {
     const float gap = g_th ? px(g_th->spacing_md) : px(12);
     return std::max(fixed, avail - px(230) - gap);
 }
+/* Whether the keyboard or controller is on something between y0 and y1 of the
+ * current window. */
+static bool psx_row_focused(float y0, float y1) {
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    if (!g.NavCursorVisible || !g.NavId || g.NavWindow != g.CurrentWindow) return false;
+    const ImRect at = ImGui::WindowRectRelToAbs(g.NavWindow, g.NavWindow->NavRectRel[g.NavLayer]);
+    const float y = (at.Min.y + at.Max.y) * 0.5f;
+    return y >= y0 && y < y1;
+}
 void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
     if (g_psx_compact_settings) {
         const float x = ImGui::GetCursorPosX(), y = ImGui::GetCursorPosY();
         const float label_w = settings_label_width();
         std::string tip;
+        std::string row_id = g_psx_row_id.empty() ? g_psx_row_owner : g_psx_row_id, fresh;
         std::swap(tip, g_psx_row_tip);
+        std::swap(fresh, g_psx_row_fresh);
+        g_psx_row_id.clear();
         if (tip.empty()) if (const char* help = row_help(text)) tip = ui_text(help);
         if (g_psx_rows_found && g_psx_rows_ruled)
             g_psx_rows_found->push_back({ui_text(text), tip, g_psx_group, g_psx_found_section});
@@ -2386,6 +2424,14 @@ void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
                                   my < span->second.y1 + gap * 0.5f &&
                                   mx >= 0.0f && mx < ImGui::GetWindowWidth();
                 lit = ui_motion::fade(rid, over);
+                if (!g_psx_rows_found) {
+                    const PsxCardRow row{row_id, ui_text(text), tip, g_psx_group, fresh};
+                    if (g_psx_card_first.label.empty()) g_psx_card_first = row;
+                    const bool same = g_psx_card_now.label == row.label && g_psx_card_now.id == row.id;
+                    if (over || same || psx_row_focused(wp.y + span->second.y0 - ImGui::GetScrollY(),
+                                                        wp.y + span->second.y1 - ImGui::GetScrollY()))
+                        g_psx_card_now = row;
+                }
                 // The help belongs to the name; the control keeps its own.
                 if (over && lit > 0.9f && mx < x + label_w && !tip.empty()) row_tooltip(tip.c_str());
                 if (lit > 0.0f) {
@@ -7346,12 +7392,14 @@ void draw_system_controls(LauncherModel* m, const LauncherTheme& th) {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", file);
         ImGui::SameLine();
         ImGui::SetCursorPos(ImVec2(row_x + row_w - browse_w - extra, row_y));
+        ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
         if (offer) {
             if (ImGui::Button(bundled_label, ImVec2(extra - gap, btn_h))) launcher_model_request_bios_path(m, "");
             ImGui::SameLine(0, gap);
         }
         if (ImGui::Button(ui_text("Browse"), ImVec2(browse_w, btn_h)))
             request_bios_picker(m, "Select BIOS file", false);
+        ImGui::PopStyleVar();
     } else {
     // Line 1: BIOS label + path + Browse
     row_label("BIOS", th);
@@ -14970,6 +15018,7 @@ static bool draw_mod_text_option(LauncherModel* m, const char* package_id,
 /* Option descriptions run to several sentences; SetTooltip never wraps, so a
  * long one ran off the screen. */
 static void mod_option_tooltip(const RecompLauncherCModOption& option) {
+    if (g_psx_card_shown) return;
     if (!option.description[0]) return;
     ImGui::BeginTooltip();
     ImGui::PushTextWrapPos(px(420));
@@ -15530,6 +15579,14 @@ static bool mod_feature_less(const ModFeatureListItem& lhs,
     return std::strcmp(lhs.feature.id, rhs.feature.id) < 0;
 }
 
+/* What a choice reads as. A host that has no words for one gives its stored
+ * value ("nearest"); a PSX row shows that as a word, not as a file would. */
+static std::string mod_choice_text(const RecompLauncherCModChoice& choice) {
+    std::string text = choice.label[0] ? choice.label : choice.value;
+    if (g_psx_compact_settings && text == choice.value && !text.empty())
+        text[0] = (char)std::toupper((unsigned char)text[0]);
+    return text;
+}
 static void draw_mod_feature_option(LauncherModel* m,
                                     const RecompLauncherCModFeature& feature,
                                     const RecompLauncherCModOption& option) {
@@ -15565,8 +15622,7 @@ static void draw_mod_feature_option(LauncherModel* m,
                                           feature.id, option.id,
                                           choice_index, &choice) &&
                 std::strcmp(choice.value, option.value) == 0) {
-                std::snprintf(preview, sizeof(preview), "%s",
-                              choice.label[0] ? choice.label : choice.value);
+                std::snprintf(preview, sizeof(preview), "%s", mod_choice_text(choice).c_str());
                 break;
             }
         }
@@ -15582,10 +15638,11 @@ static void draw_mod_feature_option(LauncherModel* m,
                 }
                 const bool selected =
                     std::strcmp(choice.value, option.value) == 0;
-                if (ImGui::Selectable(choice.label, selected)) {
+                if (ImGui::Selectable(mod_choice_text(choice).c_str(), selected)) {
                     std::snprintf(next, sizeof(next), "%s", choice.value);
                     changed = true;
                 }
+                if (ImGui::IsItemHovered()) g_psx_peek = choice.value;
                 if (selected) ImGui::SetItemDefaultFocus();
             }
             ImGui::EndCombo();
@@ -18273,7 +18330,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     ImGui::SetNextWindowSize(vp->Size);
     // CRT ground + scanlines behind everything.
     draw_crt_background(vp->Pos, vp->Size);
-    if (shell_on()) shell_draw_scene(th, vp->Pos, vp->Size);
+    if (shell_on()) shell_draw_scene(m, th, vp->Pos, vp->Size);
     shell_finds_tick();
     {   // Sound: the title's palette (theme_game.ini [sound]), opened once.
         static bool sound_ready = false;
@@ -18995,6 +19052,33 @@ std::string asset(const char* rel) {
 }
 
 } // namespace
+
+#undef Checkbox
+namespace ImGui {
+static bool RuiCheckbox(const char* label, bool* on) {
+    if (!shell_on()) return Checkbox(label, on);
+    const LauncherTheme& th = *g_th;
+    const float frame = GetFrameHeight(), h = std::floor(frame * 0.72f), w = ui_switch::width(h);
+    // In a settings row the name is on the left, so the switch says On or Off.
+    const char* words = label[0] == '#' && label[1] == '#' ? (g_psx_compact_settings ? ui_text(*on ? "On" : "Off") : "") : label;
+    const char* end = FindRenderedTextEnd(words);
+    const float gap = end > words ? px(12.0f) : 0.0f;
+    const ImVec2 p = GetCursorScreenPos(), text = CalcTextSize(words, end);
+    const bool pressed = InvisibleButton(label, ImVec2(w + gap + text.x, frame), ImGuiButtonFlags_EnableNav);
+    if (pressed) {
+        *on = !*on;
+        MarkItemEdited(GetItemID());
+    }
+    const ImGuiID id = GetItemID();
+    const float slid = ui_motion::fade(id, *on), lit = ui_motion::fade(id + 1, IsItemHovered() || IsItemFocused());
+    ImDrawList* dl = GetWindowDrawList();
+    ui_switch::draw(dl, ImVec2(p.x, p.y + std::floor((frame - h) * 0.5f)), h, slid, lit, th);
+    if (end > words)
+        dl->AddText(ImVec2(p.x + w + gap, p.y + (frame - text.y) * 0.5f),
+                    GetColorU32(col(*on ? th.text : th.text_muted)), words, end);
+    return pressed;
+}
+}  // namespace ImGui
 
 // ---- launcher_panels.h contract implementation -------------------------------
 // The panel registry is defined above (kPanelRegistry, anonymous namespace) —

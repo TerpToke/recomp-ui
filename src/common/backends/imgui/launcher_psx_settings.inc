@@ -7,6 +7,9 @@
 // Controller page instead.
 static const char kPsxSettingsPackage[]="psx.runtime.settings";
 
+std::string shell_fit_text(const char* text, float width);
+#include "launcher_psx_preview.inc"
+
 static bool psx_feature(LauncherModel* m, const char* package, const char* id,
                         RecompLauncherCModFeature& out) {
     const auto* p = m->mods;
@@ -236,8 +239,12 @@ static void psx_rows_begin(const char* title) {
     g_psx_section_has_content=false;
     g_psx_section_title=title;
     g_psx_group.clear();
+    g_psx_peek.clear();
+    // A button that shows a value starts where the lists' values start.
+    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign,ImVec2(shell_on() ? 0.0f : 0.5f,0.5f));
 }
 static void psx_rows_end() {
+    ImGui::PopStyleVar();
     psx_row_close(ImGui::GetCursorPosY()-ImGui::GetStyle().ItemSpacing.y);
     g_psx_section_title=nullptr;
     g_psx_rows_ruled=false;
@@ -274,7 +281,8 @@ static const PsxRowSpec kPsxRows[]={
     {kPsxPgxp,PSX_SEC_GRAPHICS,"Picture","PGXP (steadier 3D)",
      "Stops polygons wobbling and textures warping. Models fixes the first, textures the second, On does both."},
     {"video.texture_filtering",PSX_SEC_GRAPHICS,"Picture","Texture filtering",
-     "Nearest is the console's look, Bilinear softens, xBR rounds pixel-art edges. Stable 3D filters only the 3D, on OpenGL."},
+     "Nearest is the console's look, Bilinear softens, xBR rounds pixel-art edges. Stable 3D filters only the 3D, on OpenGL.",
+     "nearest=Nearest|bilinear=Bilinear|stable=Stable 3D (OpenGL)|xbr=xBR"},
     {"video.antialiasing",PSX_SEC_GRAPHICS,"Picture","Smoothing",
      "How the picture is scaled to the window: on blends pixels, off keeps hard edges."},
     {"video.dithering",PSX_SEC_GRAPHICS,"Picture","Dithering",
@@ -380,6 +388,7 @@ static bool psx_set(LauncherModel* m,const RecompLauncherCModFeature& f,const ch
 }
 // "On" or "Off" beside a switch, so its state reads without looking for the tick.
 static void psx_on_off(bool on) {
+    if (shell_on()) return;   // the switch says it itself
     ImGui::SameLine(0,px(12.0f));
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(col(on ? g_th->text : g_th->text_muted),"%s",ui_text(on ? "On" : "Off"));
@@ -410,6 +419,7 @@ static std::string psx_choice(const char* label,const char* choices,const char* 
         for (const auto& item:list) {
             const bool selected=item.first==current;
             if (ImGui::Selectable(item.second.c_str(),selected)) picked=item.first;
+            if (ImGui::IsItemHovered()) g_psx_peek=item.first;
             if (selected) ImGui::SetItemDefaultFocus();
         }
         ImGui::EndCombo();
@@ -446,6 +456,8 @@ static void psx_setting_row(LauncherModel* m,const PsxRowSpec& row,const RecompL
     }
     std::snprintf(o.description,sizeof o.description,"%s",tip.c_str());
     g_psx_row_tip=tip;
+    g_psx_row_id=row.id;
+    g_psx_row_fresh=o.default_value;
     ImGui::PushID(row.id);
     ImGui::BeginDisabled(greyed || !launcher_model_can_open_mods(m));
     bool help_on_control=true;
@@ -556,6 +568,7 @@ static void psx_title_display_mods(LauncherModel* m) {
         bool enabled=f.enabled!=0;
         g_psx_row_tip=f.description;
         if (f.status[0]) g_psx_row_tip+=std::string("\n\n")+f.status;
+        g_psx_row_owner=std::string("mod:")+f.package_id;
         if (psx_switch(f.name,&enabled)) change_mod_feature(m,f,enabled);
         if (f.enabled && p->feature_option_get && p->feature_set_option)
             for (int j=0;j<f.option_count;++j) {
@@ -564,9 +577,61 @@ static void psx_title_display_mods(LauncherModel* m) {
                 g_psx_row_tip=o.description;
                 draw_mod_feature_option(m,f,o);
             }
+        g_psx_row_owner.clear();
         ImGui::EndDisabled();
         ImGui::PopID(); ImGui::PopID();
     }
+}
+/* The title's own rows (recomp_ui_psx_launcher_rows.h) in one group of one
+ * page. With draw false, only counts them. */
+static int psx_title_rows(LauncherModel* m,int section,const char* group,bool draw=true) {
+    const auto* t=g_psx_title_rows;
+    if (!t || !t->get_value || !t->set_value) return 0;
+    (void)m;
+    int count=0;
+    for (size_t i=0;i<t->count;++i) {
+        const auto& row=t->rows[i];
+        const auto& item=row.item;
+        if (strcmp(item.section,kPsxSectionNames[section]) || strcmp(row.group,group)) continue;
+        int value=0;
+        if ((item.type!=RECOMP_RUNTIME_UI_BOOL && item.type!=RECOMP_RUNTIME_UI_CHOICE && item.type!=RECOMP_RUNTIME_UI_INT) ||
+            !t->get_value(t->context,&item,&value)) continue;
+        ++count;
+        if (!draw) continue;
+        const bool off=t->is_enabled && !t->is_enabled(t->context,&item);
+        g_psx_row_tip=item.description ? ui_text(item.description) : "";
+        g_psx_row_id=item.key;
+        ImGui::PushID(item.key);
+        ImGui::BeginDisabled(off);
+        int next=value;
+        if (item.type==RECOMP_RUNTIME_UI_BOOL) {
+            bool on=value!=0;
+            if (psx_switch(item.label,&on)) next=on ? 1 : 0;
+        } else if (item.type==RECOMP_RUNTIME_UI_INT) {
+            const float w=settings_fit_w(item.label,*g_th,0,false);
+            row_label_right(item.label,*g_th,w);
+            int delta=0;
+            stepper("##value",value,item.maximum==100 ? "%" : "",&delta,w);
+            const int step=item.step>0 ? item.step : 1;
+            if (delta) next=std::clamp(value+(delta>0 ? step : -step),item.minimum,item.maximum);
+        } else {
+            const auto at=[&](size_t c) { return item.choice_values ? item.choice_values[c] : item.minimum+(int)c; };
+            const char* shown="";
+            for (size_t c=0;c<item.choice_count;++c) if (at(c)==value) shown=item.choices[c];
+            const float w=settings_fit_w(item.label,*g_th,0,true);
+            row_label_right(item.label,*g_th,w);
+            ImGui::SetNextItemWidth(w);
+            if (ImGui::BeginCombo("##choice",ui_text(shown))) {
+                for (size_t c=0;c<item.choice_count;++c)
+                    if (ImGui::Selectable(ui_text(item.choices[c]),at(c)==value)) next=at(c);
+                ImGui::EndCombo();
+            }
+        }
+        if (next!=value) t->set_value(t->context,&item,next);
+        ImGui::EndDisabled();
+        ImGui::PopID();
+    }
+    return count;
 }
 /* Options of the title's own mods that are really settings ([shell]
  * general_mods). They sit under System > While you play and nowhere else; the
@@ -621,7 +686,9 @@ static void psx_controls_body(LauncherModel* m,const LauncherTheme& th) {
     g_psx_section_title="Hotkeys";   // the heading above says it
     if (g_psx_rows_found)   // a grid of buttons, not rows: found as one thing
         g_psx_rows_found->push_back({ui_text("Hotkeys"),ui_text("The keys that work while you play."),g_psx_group,g_psx_found_section});
+    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign,ImVec2(0.5f,0.5f));
     draw_hotkeys_controls(m,th);
+    ImGui::PopStyleVar();
     g_psx_section_title="Controls";
     g_psx_row_rule_next=false;
     const bool native=avail_input(m)!=0;
@@ -639,6 +706,7 @@ static void psx_section_body(LauncherModel* m,const LauncherTheme& th,int sectio
     switch (section) {
     case PSX_SEC_DISPLAY:
         psx_display_part(m,th,PSX_DISPLAY_PART_SCREEN);
+        psx_title_rows(m,section,"Window");
         break;
     case PSX_SEC_GRAPHICS:
         if (!g_psx_preset_card) draw_psx_presets(m);
@@ -651,18 +719,22 @@ static void psx_section_body(LauncherModel* m,const LauncherTheme& th,int sectio
         if (launcher_model_renderer_offered(m)) {
             psx_subgroup("Hardware");
             psx_display_part(m,th,PSX_DISPLAY_PART_RENDERER);
+            psx_title_rows(m,section,"Hardware");
         }
         break;
     case PSX_SEC_AUDIO:
         draw_audio_controls(m,th);
         if (m->num_languages>0) psx_group_rows(m,section,"Sound");   // the language group came last
         else psx_rows(m,section,"Sound");
+        if (psx_title_rows(m,section,"Mix",false)) { psx_subgroup("Mix"); psx_title_rows(m,section,"Mix"); }
         psx_package_group(m,"psx.enhancement.enhanced-audio");
         break;
     case PSX_SEC_CONTROLS: psx_controls_body(m,th); break;
     case PSX_SEC_SYSTEM: {
-        if (psx_title_general_mods(m,false) || psx_rows(m,section,"While you play",false)) {
+        if (psx_title_general_mods(m,false) || psx_rows(m,section,"While you play",false) ||
+            psx_title_rows(m,section,"While you play",false)) {
             psx_subgroup("While you play");
+            psx_title_rows(m,section,"While you play");
             psx_title_general_mods(m);
             psx_rows(m,section,"While you play");
         }
@@ -693,6 +765,75 @@ static void psx_section_body(LauncherModel* m,const LauncherTheme& th,int sectio
         break;
     default: break;
     }
+}
+
+// ---- Reset to defaults ----------------------------------------------------------
+static bool psx_reset_option(LauncherModel* m,const RecompLauncherCModFeature& f,const RecompLauncherCModOption& o) {
+    return !strcmp(o.value,o.default_value) || !psx_choice_has(m,f,o,o.default_value) || psx_set(m,f,o.id,o.default_value);
+}
+// A mod's switch and its options. `with_switch` false keeps the switch.
+static void psx_reset_mod(LauncherModel* m,RecompLauncherCModFeature f,bool with_switch=true) {
+    const auto* p=m->mods;
+    for (int j=0;p->feature_option_get && p->feature_set_option && j<f.option_count;++j) {
+        RecompLauncherCModOption o{};
+        if (p->feature_option_get(p->ctx,f.package_id,f.id,j,&o) && !o.device_option && o.default_value[0]) psx_reset_option(m,f,o);
+    }
+    if (with_switch && (f.enabled!=0)!=(f.default_enabled!=0)) change_mod_feature(m,f,f.default_enabled!=0);
+}
+/* What a fresh install starts with, for one page's rows. The BIOS, the card
+ * folder and the key binds are the player's own things, not settings to undo. */
+static void psx_reset_section(LauncherModel* m,int section) {
+    const RecompLauncherCSettings* fresh=m->psx_default_settings;
+    if (!fresh) return;
+    for (const auto& row:kPsxRows) {
+        if (row.section!=section || launcher_theme_game_hides_setting(row.id)) continue;
+        RecompLauncherCModFeature f{}; RecompLauncherCModOption o{};
+        if (psx_find_option(m,kPsxSettingsPackage,nullptr,row.id,f,o)) psx_reset_option(m,f,o);
+        if (!strcmp(row.id,kPsxPgxp) && psx_find_option(m,kPsxSettingsPackage,nullptr,kPsxPgxpTextures,f,o)) psx_reset_option(m,f,o);
+    }
+    if (const auto* t=g_psx_title_rows) for (size_t i=0;i<t->count;++i)
+        if (!strcmp(t->rows[i].item.section,kPsxSectionNames[section]) && t->set_value)
+            t->set_value(t->context,&t->rows[i].item,t->rows[i].default_value);
+    if (section==PSX_SEC_DISPLAY) {
+        launcher_model_set_fullscreen(m,fresh->fullscreen);
+        m->s.window_width=fresh->window_width;
+        m->s.vsync=fresh->vsync;
+        const auto* p=m->mods;
+        for (int i=0,n=p && p->feature_count ? p->feature_count(p->ctx) : 0;i<n;++i) {
+            RecompLauncherCModFeature f{};
+            if (p->feature_get(p->ctx,i,&f) && launcher_theme_game_display_mod(f.package_id) && launcher_mod_feature_listed(p,&f)) psx_reset_mod(m,f);
+        }
+    } else if (section==PSX_SEC_GRAPHICS) {
+        launcher_model_set_renderer(m,fresh->renderer);
+    } else if (section==PSX_SEC_AUDIO) {
+        launcher_model_volume_delta(m,fresh->volume-m->s.volume);
+    } else if (section==PSX_SEC_ADVANCED) {
+        m->s.render_thread=fresh->render_thread;
+        m->s.present_thread=fresh->present_thread;
+    }
+    if (m->has_bios && m->bios_verify_for_rom_cb) launcher_model_refresh_bios_status(m);
+}
+/* The button at the foot of a page: it asks once more before it does it. */
+static bool psx_reset_button(const char* what) {
+    static ImGuiID asked=0; static double until=0.0;
+    psx_row_close(ImGui::GetCursorPosY()-ImGui::GetStyle().ItemSpacing.y);
+    g_psx_row_rule_next=false;
+    ImGui::Dummy(ImVec2(0,px(14.0f)));
+    const ImGuiID id=ImGui::GetID("##psx_reset");
+    const bool sure=asked==id && ImGui::GetTime()<until;
+    const std::string text=sure ? ui_text("Press again to reset") : std::string(ui_text("Reset to defaults:"))+" "+ui_text(what);
+    const float w=ImGui::CalcTextSize(text.c_str()).x+px(36.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign,ImVec2(0.5f,0.5f));
+    if (sure) {
+        ImGui::PushStyleColor(ImGuiCol_Button,col(g_th->accent));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,col(g_th->accent));
+        ImGui::PushStyleColor(ImGuiCol_Text,col(g_th->accent_text));
+    }
+    const bool pressed=ImGui::Button((text+"###psx_reset").c_str(),ImVec2(w,ImGui::GetFrameHeight()));
+    if (sure) ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar();
+    if (pressed) { asked=sure ? 0 : id; until=ImGui::GetTime()+4.0; }
+    return pressed && sure;
 }
 
 // ---- The page --------------------------------------------------------------
@@ -796,7 +937,13 @@ static void draw_psx_tabs(PsxTabs& page,const LauncherTheme& th,const std::vecto
     const ImVec2 top=ImGui::GetCursorPos();
     ImGui::BeginChild((std::string(page.id)+"_body").c_str(),ImVec2(rows_w,0));
     // One scroll for every tab: a new tab starts at its top.
-    if (page.shown_section!=section) { if (page.shown_section>=0) ImGui::SetScrollY(0.0f); page.shown_section=section; }
+    if (page.shown_section!=section || appeared) {
+        if (page.shown_section>=0) ImGui::SetScrollY(0.0f);
+        page.shown_section=section;
+        g_psx_card_now={};
+    }
+    g_psx_card_first={};
+    g_psx_card_shown=side_w>0.0f;
     // The new tab's rows fade up into place.
     const float section_in=ui_motion::ease_out(ui_motion::intro(ImGui::GetID("##psx-section-intro"),(ImGuiID)section));
     if (section_in<1.0f) ImGui::SetCursorPosY(ImGui::GetCursorPosY()+(1.0f-section_in)*px(8.0f));
@@ -820,8 +967,10 @@ static void draw_psx_tabs(PsxTabs& page,const LauncherTheme& th,const std::vecto
     ImGui::PopID();
     ImGui::PopStyleVar();
     ImGui::EndChild();
+    g_psx_card_shown=false;
     if (side_w>0.0f) {
         ImGui::SetCursorPos(ImVec2(top.x+rows_w+px(32.0f),top.y+px(6.0f)));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0,0),ImVec2(FLT_MAX,std::max(px(80.0f),ImGui::GetContentRegionAvail().y)));
         ImGui::PushStyleColor(ImGuiCol_ChildBg,col(th.panel));
         ImGui::BeginChild((std::string(page.id)+"_side").c_str(),ImVec2(side_w,0),
                           ImGuiChildFlags_Borders|ImGuiChildFlags_AutoResizeY);
@@ -896,19 +1045,13 @@ static void psx_search_results(LauncherModel* m,const LauncherTheme& th,PsxTabs&
 static void psx_preset_side(LauncherModel* m) {
     const auto& th=*g_th;
     const int selected=psx_current_preset(m);
-    if (g_shell_bold) ImGui::PushFont(g_shell_bold);
+    ImGui::PushFont(g_shell_bold ? g_shell_bold : ImGui::GetFont());
     ImGui::TextUnformatted(ui_text("Picture preset"));
-    if (g_shell_bold) ImGui::PopFont();
-    ImGui::Spacing();
-    std::string words=ui_text("Faithful looks as it did on a PlayStation. Best is sharper and steadier.");
-    const std::string mods=psx_preset_mod_names(m);
-    if (!mods.empty()) words+=std::string(" ")+ui_text("It also turns on")+" "+mods+".";
-    ImGui::PushStyleColor(ImGuiCol_Text,col(th.text_muted));
-    ImGui::TextWrapped("%s",words.c_str());
-    ImGui::PopStyleColor();
-    ImGui::Dummy(ImVec2(0,px(6.0f)));
+    ImGui::PopFont();
+    ImGui::SameLine();
+    ImGui::TextColored(col(th.text_muted),"%s",ui_text(selected<0 ? "Custom" : selected ? "Best" : "Faithful"));
     ImGui::BeginDisabled(!psx_preset_available(m));
-    const float w=ImGui::GetContentRegionAvail().x;
+    const float gap=px(8.0f),w=(ImGui::GetContentRegionAvail().x-gap)*0.5f;
     for (int best=0;best<2;++best) {
         const bool on=selected==best;
         if (on) {
@@ -916,11 +1059,104 @@ static void psx_preset_side(LauncherModel* m) {
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered,col(th.accent));
             ImGui::PushStyleColor(ImGuiCol_Text,col(th.accent_text));
         }
-        if (ImGui::Button(ui_text(best ? "Best" : "Faithful"),ImVec2(w,px(40.0f)))) psx_apply_preset(m,best!=0);
+        if (ImGui::Button(ui_text(best ? "Best" : "Faithful"),ImVec2(w,px(36.0f)))) psx_apply_preset(m,best!=0);
         if (on) ImGui::PopStyleColor(3);
+        if (!best) ImGui::SameLine(0,gap);
     }
     ImGui::EndDisabled();
-    if (selected<0) ImGui::TextColored(col(th.text_muted),"%s",ui_text("Yours is a mix of your own."));
+    std::string words=ui_text("Faithful looks as it did on a PlayStation. Best is sharper and steadier.");
+    const std::string mods=psx_preset_mod_names(m);
+    if (!mods.empty()) words+=std::string(" ")+ui_text("It also turns on")+" "+mods+".";
+    ImGui::PushStyleColor(ImGuiCol_Text,col(th.text_muted));
+    ImGui::TextWrapped("%s",words.c_str());
+    ImGui::PopStyleColor();
+}
+// A setting's value in the page's own words.
+static std::string psx_value_text(LauncherModel* m,const std::string& id,const std::string& value) {
+    if (id==kPsxPgxp) {
+        const bool models=value.compare(0,4,"true")==0,textures=value.find(",true")!=std::string::npos;
+        return ui_text(models && textures ? "On" : models ? "Models only" : textures ? "Textures only" : "Off");
+    }
+    if (value=="true" || value=="false") return ui_text(value=="true" ? "On" : "Off");
+    if (id=="video.scanline_strength") return std::to_string((int)(std::atof(value.c_str())*100.0+0.5))+"%";
+    if (const auto* row=psx_row_spec(id.c_str())) if (row->choices) {
+        const std::string find=value+"=",all=std::string("|")+row->choices+"|";
+        const size_t at=all.find("|"+find);
+        if (at!=std::string::npos) { const size_t b=at+1+find.size(); return ui_text(all.substr(b,all.find('|',b)-b).c_str()); }
+    }
+    RecompLauncherCModFeature f{}; RecompLauncherCModOption o{};
+    if (psx_find_option(m,kPsxSettingsPackage,nullptr,id.c_str(),f,o) && m->mods->feature_choice_get)
+        for (int c=0;c<o.choice_count;++c) {
+            RecompLauncherCModChoice choice{};
+            if (m->mods->feature_choice_get(m->mods->ctx,f.package_id,f.id,o.id,c,&choice) && value==choice.value) return ui_text(mod_choice_text(choice).c_str());
+        }
+    return value;
+}
+/* The before and after for a row: the console's own way on the left; on the
+ * right the choice pointed at in the open list, else the player's, else (when
+ * theirs is the console's) what it could be. */
+static bool psx_row_preview(LauncherModel* m,const std::string& id) {
+    static const struct { const char *id,*console,*other; } kPairs[]={
+        {"video.internal_resolution","1x","4x"},{"video.antialiasing_mode","off","fxaa_hq"},
+        {kPsxPgxp,"false,false","true,true"},{"video.texture_filtering","nearest","bilinear"},
+        {"video.antialiasing","false","true"},{"video.dithering","on","fine"},
+        {"video.fmv_filter","nearest","bicubic"},{"video.crt_filter","raw","crt"},
+        {"video.scanlines","false","true"},{"video.scanline_strength","0","0.5"},
+    };
+    const float w=ImGui::GetContentRegionAvail().x;
+    const auto* row_mod=id.compare(0,4,"mod:") ? nullptr : m->mods;
+    if (row_mod) {   // a frame rate shows as motion
+        for (int i=0,n=row_mod->feature_count(row_mod->ctx);i<n;++i) {
+            RecompLauncherCModFeature f{};
+            if (!row_mod->feature_get(row_mod->ctx,i,&f) || id!=std::string("mod:")+f.package_id) continue;
+            if (!strstr(f.name,"60 FPS")) return false;
+            psx_preview::Look look; look.lines=6.0f; look.snap=look.affine=false; look.dither=0;
+            return psx_preview::show(look,look,{ui_text("30 a second"),!f.enabled},{ui_text("60 a second"),f.enabled!=0},true,true,w);
+        }
+        return false;
+    }
+    for (const auto& pair:kPairs) {
+        if (id!=pair.id) continue;
+        RecompLauncherCModFeature f{}; RecompLauncherCModOption o{};
+        if (!psx_find_option(m,kPsxSettingsPackage,nullptr,pair.id,f,o)) return false;
+        std::string yours=o.value,pointed=g_psx_peek;
+        if (id==kPsxPgxp) {
+            RecompLauncherCModFeature tf{}; RecompLauncherCModOption t{};
+            if (psx_find_option(m,kPsxSettingsPackage,nullptr,kPsxPgxpTextures,tf,t)) yours+=std::string(",")+t.value;
+            pointed.clear();
+        }
+        psx_preview::Look left,right;
+        if (!psx_preview::look_for(id,pair.console,&left)) return false;
+        std::string value=!pointed.empty() ? pointed : yours;
+        if (!psx_preview::look_for(id,value,&right) || right==left) {
+            value=pair.other;
+            if (!psx_preview::look_for(id,value,&right)) return false;
+        }
+        return psx_preview::show(left,right,{psx_value_text(m,id,pair.console),yours==pair.console},
+                                 {psx_value_text(m,id,value),yours==value},id==kPsxPgxp,false,w);
+    }
+    return false;
+}
+/* The card beside the rows: what the row you are on is for, in full, with a
+ * before and after where a picture says it better. */
+static void psx_side_card(LauncherModel* m) {
+    const auto& th=*g_th;
+    const PsxCardRow& row=g_psx_card_now.label.empty() ? g_psx_card_first : g_psx_card_now;
+    if (row.label.empty()) return;
+    psx_preview::poll(m);
+    ImGui::PushFont(g_shell_kicker_sm ? g_shell_kicker_sm : ImGui::GetFont());
+    if (!row.group.empty()) ImGui::TextColored(col(th.accent2),"%s",row.group.c_str());
+    ImGui::PopFont();
+    ImGui::PushFont(g_shell_bold ? g_shell_bold : ImGui::GetFont());
+    ImGui::SetWindowFontScale(1.25f);
+    ImGui::TextWrapped("%s",row.label.c_str());
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::PopFont();
+    ImGui::Dummy(ImVec2(0,px(2.0f)));
+    if (psx_row_preview(m,row.id)) ImGui::Dummy(ImVec2(0,px(4.0f)));
+    if (!row.tip.empty()) ImGui::TextWrapped("%s",row.tip.c_str());
+    if (!row.fresh.empty() && psx_row_spec(row.id.c_str()) && row.id!=kPsxPgxp && row.id!="memcard.dir")
+        ImGui::TextColored(col(th.text_muted),"%s %s",ui_text("Starts as:"),psx_value_text(m,row.id,row.fresh).c_str());
 }
 static void draw_psx_settings_page(LauncherModel* m,const LauncherTheme& th) {
     static PsxTabs page{"psx_settings"};
@@ -933,14 +1169,23 @@ static void draw_psx_settings_page(LauncherModel* m,const LauncherTheme& th) {
     look.note="Changes count the next time you press Play.";
     const float full=ImGui::GetContentRegionAvail().x;
     look.side_w=[&](int section) {
-        g_psx_preset_card=section==PSX_SEC_GRAPHICS && !g_psx_search[0] && full>=px(1000.0f);
-        return g_psx_preset_card ? px(280.0f) : 0.0f;
+        const bool room=full>=px(1000.0f) && shell_on();
+        g_psx_preset_card=section==PSX_SEC_GRAPHICS && !g_psx_search[0] && room;
+        return room ? std::min(px(380.0f),full*0.3f) : 0.0f;
     };
-    look.side=[&](int) { psx_preset_side(m); };
+    look.side=[&](int) {
+        psx_side_card(m);
+        if (!g_psx_preset_card) return;
+        ImGui::Dummy(ImVec2(0,px(4.0f)));
+        ImGui::Separator();
+        ImGui::Dummy(ImVec2(0,px(4.0f)));
+        psx_preset_side(m);
+    };
     g_psx_row_strong=true;
     draw_psx_tabs(page,th,names,look,[&](int section) {
-        if (g_psx_search[0]) psx_search_results(m,th,page);
-        else psx_section_body(m,th,section);
+        if (g_psx_search[0]) { psx_search_results(m,th,page); return; }
+        psx_section_body(m,th,section);
+        if (m->psx_default_settings && psx_reset_button(kPsxSectionNames[section])) psx_reset_section(m,section);
     });
     g_psx_row_strong=false;
     g_psx_preset_card=false;
@@ -951,6 +1196,7 @@ static void draw_psx_controls_panel(LauncherModel* m,const LauncherTheme& th) {
         g_psx_row_strong=true;
         psx_rows_begin("Controls");
         psx_controls_body(m,th);
+        if (m->psx_default_settings && psx_rows(m,PSX_SEC_CONTROLS,"More",false) && psx_reset_button("More")) psx_reset_section(m,PSX_SEC_CONTROLS);
         psx_rows_end();
         g_psx_row_strong=false;
     }

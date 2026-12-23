@@ -88,15 +88,49 @@ ImVec2 shell_text_size(ImFont* font, const char* text, const char* end = nullptr
 // Loaded on first use, from the draw: the GL context is current there.
 struct ShellArt {
     bool loaded = false;
-    LauncherTexture scene{}, logo{}, icon{}, map{};
+    LauncherTexture scene{}, calm{}, logo{}, icon{}, map{};
 };
 ShellArt g_shell_art;
+
+/* The scene small and soft: colour and light without shapes, for behind the
+ * pages of rows. A quarter of its size, box-blurred three times each way. */
+LauncherTexture shell_soft_picture(const std::string& path) {
+    int w = 0, h = 0;
+    unsigned char* full = launcher_image_load_rgba(path.c_str(), &w, &h);
+    if (!full) return LauncherTexture{};
+    const int step = std::max(1, w / 320), sw = w / step, sh = h / step;
+    std::vector<unsigned char> a((size_t)sw * sh * 4u, 255), b(a);
+    for (int y = 0; y < sh; ++y) for (int x = 0; x < sw; ++x) for (int c = 0; c < 3; ++c) {
+        int sum = 0;
+        for (int v = 0; v < step; ++v) for (int u = 0; u < step; ++u) sum += full[((size_t)(y * step + v) * w + x * step + u) * 4u + c];
+        a[((size_t)y * sw + x) * 4u + c] = (unsigned char)(sum / (step * step));
+    }
+    launcher_image_free(full);
+    const int r = std::max(2, sw / 64);
+    // Along the rows into `b` turned on its side; twice that is both ways.
+    const auto pass = [r](const std::vector<unsigned char>& from, std::vector<unsigned char>& to, int fw, int fh) {
+        for (int y = 0; y < fh; ++y) for (int c = 0; c < 3; ++c) {
+            const auto at = [&](int x) { return (int)from[((size_t)y * fw + std::clamp(x, 0, fw - 1)) * 4u + c]; };
+            int sum = 0;
+            for (int x = -r; x <= r; ++x) sum += at(x);
+            for (int x = 0; x < fw; ++x) {
+                to[((size_t)x * fh + y) * 4u + c] = (unsigned char)(sum / (2 * r + 1));
+                sum += at(x + r + 1) - at(x - r);
+            }
+        }
+    };
+    for (int i = 0; i < 3; ++i) { pass(a, b, sw, sh); pass(b, a, sh, sw); }
+    return launcher_texture_from_rgba(a.data(), sw, sh);
+}
 
 void shell_load_art() {
     if (g_shell_art.loaded) return;
     g_shell_art.loaded = true;
     const LauncherShell* s = launcher_theme_game_shell();
-    if (s->scene[0]) g_shell_art.scene = launcher_texture_load(shell_asset(s->scene).c_str());
+    if (s->scene[0]) {
+        g_shell_art.scene = launcher_texture_load(shell_asset(s->scene).c_str());
+        g_shell_art.calm = shell_soft_picture(shell_asset(s->scene));
+    }
     if (s->logo[0]) g_shell_art.logo = launcher_texture_load(shell_asset(s->logo).c_str());
     if (s->icon[0]) g_shell_art.icon = launcher_texture_load(shell_asset(s->icon).c_str());
     const LauncherMap* map = launcher_theme_game_map();
@@ -141,13 +175,22 @@ void shell_image_fit(ImDrawList* dl, const LauncherTexture& t, ImVec2 mn, ImVec2
 
 // The scene behind the whole window, darkened so text over it stays readable:
 // most on the left, where the Play page's words sit, and along both edges.
-void shell_draw_scene(const LauncherTheme& th, ImVec2 pos, ImVec2 size) {
+// A page of rows and small print gets the soft scene, darker still.
+int shell_active_tab(const LauncherModel* m);
+bool shell_scene_calm(const LauncherModel* m);
+void shell_draw_scene(const LauncherModel* m, const LauncherTheme& th, ImVec2 pos, ImVec2 size) {
     shell_load_art();
     if (!g_shell_art.scene.id) return;
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     const ImVec2 mx(pos.x + size.x, pos.y + size.y);
-    shell_image_cover(dl, g_shell_art.scene, pos, mx);
     const LngColor& bg = th.background;
+    const float calm = g_shell_art.calm.id
+        ? ui_motion::fade(ImGui::GetID("##shell-calm"), shell_scene_calm(m), ui_motion::kSlow) : 0.0f;
+    if (calm < 1.0f) shell_image_cover(dl, g_shell_art.scene, pos, mx);
+    if (calm > 0.0f) {
+        shell_image_cover(dl, g_shell_art.calm, pos, mx, imcol(lng_rgba(1, 1, 1, 1), calm));
+        dl->AddRectFilled(pos, mx, imcol(bg, 0.45f * calm));
+    }
     const float mid = pos.x + size.x * 0.62f;
     dl->AddRectFilledMultiColor(pos, ImVec2(mid, mx.y), imcol(bg, 0.94f), imcol(bg, 0.72f),
                                 imcol(bg, 0.72f), imcol(bg, 0.94f));
@@ -194,6 +237,12 @@ int shell_active_tab(const LauncherModel* m) {
         case LNG_VIEW_LOBBY: return SHELL_TAB_NETPLAY;
         default: return SHELL_TAB_PLAY;
     }
+}
+
+// Every page but Play and the finds, which are pictures themselves.
+bool shell_scene_calm(const LauncherModel* m) {
+    const int tab = shell_active_tab(m);
+    return tab != SHELL_TAB_PLAY && tab != SHELL_TAB_FINDS;
 }
 
 bool shell_tab_offered(const LauncherModel* m, int tab) {
@@ -1549,39 +1598,78 @@ std::string shell_progress_line(const LauncherMap* map) {
     return out;
 }
 
-// A checkbox in the page's own style: a rounded box that fills orange with a
-// drawn tick when on, the label beside it. The box and label are one button,
-// in the nav order like any other.
+// The launcher's switch (ui_switch.h) with its label beside it. Both are one
+// button, in the nav order like any other.
 bool shell_checkbox(const LauncherTheme& th, const char* label, bool* on) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    const float box = px(22.0f), gap = px(12.0f);
+    const float side = px(20.0f), wide = ui_switch::width(side), gap = px(12.0f);
     const ImVec2 ls = ImGui::CalcTextSize(label);
-    const float h = std::max(box, ls.y);
-    const bool clicked = ImGui::InvisibleButton(label, ImVec2(box + gap + ls.x, h), ImGuiButtonFlags_EnableNav);
+    const float h = std::max(px(22.0f), ls.y);
+    const bool clicked = ImGui::InvisibleButton(label, ImVec2(wide + gap + ls.x, h), ImGuiButtonFlags_EnableNav);
     if (clicked) *on = !*on;
-    const bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused();
-    const float lift = ui_motion::fade(ImGui::GetItemID(), hov);
-    const float fill = ui_motion::fade(ImGui::GetItemID() + 1, *on);
-    const ImVec2 a(p.x, p.y + (h - box) * 0.5f), b(a.x + box, a.y + box);
-    const float r = px(6.0f);
-    dl->AddRectFilled(a, b, imcol(th.control, 0.9f), r);
-    if (fill > 0.0f) dl->AddRectFilled(a, b, imcol(th.accent, fill), r);
-    dl->AddRect(a, b, *on ? imcol(th.accent) : imcol(th.border, 1.0f), r, 0, px(1.5f));
-    if (lift > 0.0f) dl->AddRect(ImVec2(a.x - px(2), a.y - px(2)), ImVec2(b.x + px(2), b.y + px(2)), imcol(th.accent2, 0.45f * lift), r + px(2), 0, px(1.5f));
-    if (fill > 0.05f) {   // the tick draws in as the box fills
-        const float k = std::min(1.0f, fill * 1.2f);
-        const ImVec2 t0(a.x + box * 0.24f, a.y + box * 0.52f), t1(a.x + box * 0.43f, a.y + box * 0.70f), t2(a.x + box * 0.77f, a.y + box * 0.32f);
-        const float first = std::min(1.0f, k * 2.0f), second = std::max(0.0f, k * 2.0f - 1.0f);
-        dl->PathLineTo(t0);
-        dl->PathLineTo(ImVec2(t0.x + (t1.x - t0.x) * first, t0.y + (t1.y - t0.y) * first));
-        if (second > 0.0f) dl->PathLineTo(ImVec2(t1.x + (t2.x - t1.x) * second, t1.y + (t2.y - t1.y) * second));
-        dl->PathStroke(imcol(th.accent_text), 0, px(2.4f));
-    }
+    const float lift = ui_motion::fade(ImGui::GetItemID(), ImGui::IsItemHovered() || ImGui::IsItemFocused());
+    ui_switch::draw(dl, ImVec2(p.x, p.y + (h - side) * 0.5f), side, ui_motion::fade(ImGui::GetItemID() + 1, *on), lift, th);
     LngColor c = th.text_muted;
     c.r += (th.text.r - c.r) * lift; c.g += (th.text.g - c.g) * lift; c.b += (th.text.b - c.b) * lift;
-    dl->AddText(ImVec2(b.x + gap, p.y + (h - ls.y) * 0.5f), imcol(c), label);
+    dl->AddText(ImVec2(p.x + wide + gap, p.y + (h - ls.y) * 0.5f), imcol(c), label);
     return clicked;
+}
+
+// ---- what's new ([news]) --------------------------------------------------------
+// A few lines about this version over the save card, from the theme that ships
+// with the build: nothing is fetched. What stands before a line's colon is bold.
+float shell_news_height(const LauncherNews* news, float w, int lines, bool draw, const LauncherTheme& th, ImVec2 o) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float pad = px(18.0f), inner = w - pad * 2.0f, text_x = px(18.0f), line_h = ImGui::GetTextLineHeight();
+    float y = o.y + px(12.0f);
+    const std::string title = news->version[0] ? std::string(ui_text("New in")) + " " + news->version : std::string(ui_text("New in this version"));
+    const float title_h = shell_text_size(g_shell_kicker_sm, title.c_str()).y;
+    if (draw) {
+        shell_text(dl, g_shell_kicker_sm, ImVec2(o.x + pad, y), imcol(th.accent), title.c_str());
+        if (news->more[0]) {
+            const char* link = ui_text("All changes");
+            const ImVec2 ls = shell_text_size(g_shell_bold, link);
+            const ImVec2 at(o.x + w - pad - ls.x, y + (title_h - ls.y) * 0.5f);
+            ImGui::SetCursorScreenPos(at);
+            if (ImGui::InvisibleButton("##shell_news_more", ls, ImGuiButtonFlags_EnableNav)) SDL_OpenURL(news->more);
+            const bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+            if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            shell_text(dl, g_shell_bold, at, imcol(hov ? th.accent : th.text), link);
+        }
+    }
+    y += title_h + px(6.0f);
+    for (int i = 0; i < lines; ++i) {
+        const std::string line = news->line[i];
+        const size_t colon = line.find(':');
+        const std::string lead = colon == std::string::npos ? "" : line.substr(0, colon + 1);
+        const float lead_w = lead.empty() ? 0.0f : shell_text_size(g_shell_bold, lead.c_str()).x + px(6.0f);
+        std::string rest = colon == std::string::npos ? line : line.substr(colon + 1);
+        while (!rest.empty() && rest[0] == ' ') rest.erase(0, 1);
+        if (draw) {   // a small gold diamond, as the map's stamps
+            const ImVec2 c(o.x + pad + px(4.0f), y + line_h * 0.5f);
+            const float r = px(4.0f);
+            dl->AddQuadFilled(ImVec2(c.x, c.y - r), ImVec2(c.x + r, c.y), ImVec2(c.x, c.y + r), ImVec2(c.x - r, c.y), imcol(th.accent2));
+            if (!lead.empty()) shell_text(dl, g_shell_bold, ImVec2(o.x + pad + text_x, y), imcol(th.text), lead.c_str());
+        }
+        // The words run on after the lead, then under it.
+        float room = inner - text_x - lead_w, x = o.x + pad + text_x + lead_w;
+        std::string row;
+        size_t at = 0;
+        while (at < rest.size()) {
+            size_t next = rest.find(' ', at);
+            if (next == std::string::npos) next = rest.size();
+            const std::string word = rest.substr(at, next - at), longer = row.empty() ? word : row + " " + word;
+            if (ImGui::CalcTextSize(longer.c_str()).x > room && !row.empty()) {
+                if (draw) dl->AddText(ImVec2(x, y), imcol(th.text_muted), row.c_str());
+                y += line_h; x = o.x + pad + text_x; room = inner - text_x; row = word;
+            } else row = longer;
+            at = next + 1;
+        }
+        if (draw) dl->AddText(ImVec2(x, y), imcol(th.text_muted), row.c_str());
+        y += line_h + px(5.0f);
+    }
+    return y + px(9.0f) - o.y;
 }
 
 // ---- Play page ----------------------------------------------------------------
@@ -1776,8 +1864,19 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
         y += play_h + px(18.0f);
         return y + ImGui::GetFrameHeight() + shell_update_height();
     };
-    const float room = bottom_y - o.y - px(24.0f);
+    float room = bottom_y - o.y - px(24.0f);
     const float tall = column(0.0f, false);
+    // What's new sits at the foot of this column, with as many of its lines as
+    // the window has height for; the words above keep the middle of the rest.
+    const LauncherNews* news = launcher_theme_game_news();
+    int news_lines = news->count;
+    float news_h = 0.0f;
+    for (; news_lines > 0; --news_lines) {
+        news_h = shell_news_height(news, left_w, news_lines, false, th, ImVec2(0, 0));
+        if (tall + news_h + px(20.0f) <= room) break;
+    }
+    const ImVec2 news_at(o.x, bottom_y - px(24.0f) - news_h);
+    if (news_lines > 0) room -= news_h + px(20.0f);
     float y = o.y + std::max(0.0f, (room - tall) * 0.5f);   // centred, level with the map beside it
     y = column(y, true) - ImGui::GetFrameHeight() - shell_update_height();
     // PLAY was pressed: the launch is queued, and nothing after it may call
@@ -1803,6 +1902,11 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     }
 
     shell_draw_update(m, th, ImVec2(o.x + px(4.0f), y + ImGui::GetFrameHeight() + px(10.0f)));
+    if (news_lines > 0) {
+        shell_card_rect(dl, th, news_at, ImVec2(news_at.x + left_w, news_at.y + news_h));
+        shell_news_height(news, left_w, news_lines, true, th, news_at);
+        room += news_h + px(20.0f);   // the right column's middle is its own
+    }
 
     // Right: the disc while it still needs choosing; else the map (or, for a
     // title without one, the cover), the line under it, and the chips.

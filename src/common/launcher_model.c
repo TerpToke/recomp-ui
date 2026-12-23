@@ -571,6 +571,7 @@ void launcher_model_init(LauncherModel* m,
         m->has_rewind_depth     = game->has_rewind_depth != 0;
         m->has_vsync            = game->has_vsync != 0;
         m->has_vsync_vrr        = game->has_vsync_vrr != 0;
+        m->psx_default_settings = game->psx_default_settings;
         m->has_skip_fmv         = game->has_skip_fmv != 0;
         m->has_turbo_loads      = game->has_turbo_loads != 0;
         // game->has_fullscreen_toggle is deliberately NOT read: the Fullscreen
