@@ -312,6 +312,44 @@ typedef struct {
     LauncherFindNote note[LAUNCHER_FIND_NOTES];
 } LauncherFinds;
 
+// [news]: a few short lines on the Play page about this version, and a link to
+// the rest. Shipped with the title, so nothing is fetched to show them.
+//
+//   [news]
+//   version = 0.7.0                 ; "New in 0.7.0"; without it, "New in this version"
+//   line    = Forest crossroads: play through the room the developers left behind.
+//            ; up to four; what comes before a colon is shown bold
+//   more    = https://github.com/owner/name/releases   ; "All changes" (https only)
+#define LAUNCHER_NEWS_LINES 4
+typedef struct {
+    char version[24], more[192];
+    int count;
+    char line[LAUNCHER_NEWS_LINES][160];
+} LauncherNews;
+int launcher_news_parse(const char* text, LauncherNews* out);
+const LauncherNews* launcher_theme_game_news(void);
+
+// [mods]: pictures beside a mod on the Mods page. More than one for the same
+// package take turns.
+//
+//   [mods]
+//   picture = pkg.id, GAME.BAF, 0x3000, 27680, 512x240   ; from the player's
+//            ; disc: file, offset, size, pixels (an MDEC still), shown 4:3
+//   picture = pkg.id, img/map.jpg                        ; or shipped art
+#define LAUNCHER_MOD_PICTURES 16
+typedef struct {
+    char package[96], file[96];
+    int disc;                 // `file` is on the disc; else inside assets/
+    unsigned offset, size;
+    int w, h;
+} LauncherModPicture;
+typedef struct {
+    int count;
+    LauncherModPicture picture[LAUNCHER_MOD_PICTURES];
+} LauncherModPictures;
+int launcher_mod_pictures_parse(const char* text, LauncherModPictures* out);
+const LauncherModPictures* launcher_theme_game_mod_pictures(void);
+
 int launcher_finds_parse(const char* text, LauncherFinds* out);
 const LauncherFinds* launcher_theme_game_finds(void);
 

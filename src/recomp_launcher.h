@@ -1073,6 +1073,10 @@ typedef struct RecompLauncherCModFeature {
      * declaration and anything it saw a feature do. Appended for ABI
      * stability; zero leaves the row alone. */
     int  forces_vsync_off;
+    /* Whether the feature is on in a fresh install, for "Reset to defaults".
+     * Appended; a host that leaves it out never has its switches reset
+     * (RecompLauncherCGameInfo.default_settings says it is filled in). */
+    int  default_enabled;
 } RecompLauncherCModFeature;
 
 typedef struct RecompLauncherCModOption {
@@ -1348,6 +1352,8 @@ typedef struct RecompLauncherCModProvider {
 #define RECOMP_LAUNCHER_HAS_QUICK_MODS 1
 /* RecompLauncherCModFeature carries forces_vsync_off. */
 #define RECOMP_LAUNCHER_HAS_MOD_VSYNC_OFF 1
+/* RecompLauncherCModFeature carries default_enabled. */
+#define RECOMP_LAUNCHER_HAS_MOD_DEFAULT_ENABLED 1
 #define RECOMP_LAUNCHER_HAS_WORKER_MOD_COMMIT 1
 #define RECOMP_LAUNCHER_HAS_PREPARED_MOD_COMMIT 1
 #define RECOMP_LAUNCHER_HAS_MOD_PREPARATION_PROGRESS 1
@@ -3220,7 +3226,14 @@ typedef struct RecompLauncherCGameInfo {
     /* Optional replacement for the console's Type list. */
     const RecompLauncherCControllerType* controller_types;
     int controller_type_count;
+    /* Optional: the settings a fresh install starts with, for the "Reset to
+     * defaults" button of a Settings page. Read only when it is pressed;
+     * NULL shows no button. PSX reads fullscreen, window_width, renderer,
+     * render_thread, present_thread, vsync and volume from it, and expects
+     * the mod provider to fill in default_enabled. Borrowed; appended. */
+    const RecompLauncherCSettings* default_settings;
 } RecompLauncherCGameInfo;
+#define RECOMP_LAUNCHER_HAS_DEFAULT_SETTINGS 1
 #define RECOMP_LAUNCHER_HAS_CONTROLLER_TYPES 1
 #define RECOMP_LAUNCHER_HAS_SELECTION_PREPARATION 1
 #define RECOMP_LAUNCHER_HAS_SYSTEM_MEDIA_KEY_OPTIONS 1
