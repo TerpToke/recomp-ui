@@ -146,11 +146,12 @@ static void fit(PsxModel* a, int first, int last, int in_place) {
     a->fit_lo = lo[1];
     a->fit_hi = hi[1] > lo[1] ? hi[1] : lo[1] + 1.0f;
     a->fit_radius = r2 > 0.0f ? sqrtf(r2) : 1.0f;
+    a->fit_deep = (hi[2] - lo[2]) * 0.5f;
 }
 
-float psx_model_aspect(PsxModel* a, int first, int last) {
+float psx_model_aspect(PsxModel* a, int first, int last, int in_place) {
     if (!a) return 1.0f;
-    fit(a, first, last, 0);
+    fit(a, first, last, in_place != 0);
     return 2.0f * a->fit_radius / (a->fit_hi - a->fit_lo);
 }
 
@@ -237,7 +238,8 @@ static Camera camera(const PsxModel* a, const PsxModelView* v, float w, float h)
     c.mid = (a->fit_hi + a->fit_lo) * 0.5f + v->rise * c.half;
     c.dist = 5.0f * sqrtf(c.half * c.half + a->fit_radius * a->fit_radius);
     const float nearest = c.dist - a->fit_radius;   // the closest any of it comes, seen level
-    c.scale = fmaxf(v->zoom, 0.05f) * 0.97f * fminf(h * 0.5f / c.half, w * 0.5f / a->fit_radius) * nearest;
+    const float tall = fmaxf(c.half, a->fit_deep * fabsf(sinf(v->pitch)));   // something flat, seen from above
+    c.scale = fmaxf(v->zoom, 0.05f) * 0.97f * fminf(h * 0.5f / tall, w * 0.5f / a->fit_radius) * nearest;
     return c;
 }
 

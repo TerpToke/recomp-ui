@@ -52,7 +52,7 @@ struct PsxModel {
     PsxModelMat* mats[2]; // and their part matrices
     int fit_first, fit_last, fit_still;  // the poses `fit` was measured over, and how
     float stride[2];                     // x, z taken off per pose after fit_first
-    float fit_radius, fit_lo, fit_hi, fit_x, fit_z;
+    float fit_radius, fit_deep, fit_lo, fit_hi, fit_x, fit_z;
     float* depth;         // drawing scratch, grown as needed
     uint8_t* color;
     size_t scratch;

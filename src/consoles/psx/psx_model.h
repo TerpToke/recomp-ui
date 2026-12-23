@@ -53,7 +53,7 @@ typedef struct {
 
 // Width over height of the space the model needs over poses first..last,
 // whichever way it is turned.
-float psx_model_aspect(PsxModel* a, int first, int last);
+float psx_model_aspect(PsxModel* a, int first, int last, int in_place);
 
 // The ground under the model's feet, as an ellipse in a w x h picture of `view`:
 // centre x, centre y, half its width, half its height.

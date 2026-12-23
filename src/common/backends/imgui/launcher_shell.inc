@@ -2121,7 +2121,7 @@ constexpr float kShellFindLookSeconds = 1.8f;  // with each texture of a sign th
 constexpr int kShellFindBars = 96;             // in a sound's picture
 
 // A sign or a puddle, lying on the ground: looked at from above.
-bool shell_find_flat(PsxModel* actor, int first, int last) { return actor && psx_model_aspect(actor, first, last) > 8.0f; }
+bool shell_find_flat(PsxModel* actor, const LauncherFind& e) { return actor && psx_model_aspect(actor, e.first, e.last, e.in_place) > 8.0f; }
 
 void shell_finds_face_front(ShellFinds& f, bool flat = false) {
     f.yaw = flat ? kShellFindYawFlat : -0.45f;
@@ -2264,11 +2264,12 @@ void shell_finds_poll(LauncherModel* m) {
         PsxModelView v{};
         v.first = v.from = v.to = e.first;
         v.last = e.last;
+        v.in_place = e.in_place;
         if (e.small) {   // one pose in mid-move, as large as the tile lets it be
             v.first = v.last = v.from = v.to = (e.first + e.last) / 2;
             v.pitch = 0.3f;
         }
-        const bool flat = shell_find_flat(s.actor, e.first, e.last);
+        const bool flat = shell_find_flat(s.actor, e);
         v.yaw = flat ? kShellFindYawFlat : -0.45f;
         if (flat) v.pitch = kShellFindPitchFlat;
         v.zoom = 1.0f;
@@ -2335,7 +2336,7 @@ void shell_draw_find(const LauncherTheme& th, const LauncherFind& e, PsxModel* a
     const ImGuiIO& io = ImGui::GetIO();
     const float w = b.x - a.x, h = b.y - a.y;
     if (w < 8.0f || h < 8.0f) return;
-    const bool flat = shell_find_flat(actor, e.first, e.last);
+    const bool flat = shell_find_flat(actor, e);
     ImGui::SetCursorScreenPos(a);
     ImGui::InvisibleButton("##shell_find_stage", ImVec2(w, h), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
 #if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM >= 19140
@@ -2432,7 +2433,7 @@ void shell_find_show(int i) {
     open = i;
     f.pose = f.worn = 0.0f;
     f.drawn_at = -1.0;
-    shell_finds_face_front(f, shell_find_flat(f.model[i].actor, e.first, e.last));
+    shell_finds_face_front(f, shell_find_flat(f.model[i].actor, e));
 }
 
 std::string shell_find_time(float seconds) {
@@ -2888,7 +2889,7 @@ void shell_draw_finds_page(LauncherModel* m, const LauncherTheme& th) {
                 f.list = i;
                 if (i <= SHELL_FINDS_MOVES) {
                     const LauncherFind& e = finds->model[f.open[i]];
-                    shell_finds_face_front(f, shell_find_flat(f.model[f.open[i]].actor, e.first, e.last));
+                    shell_finds_face_front(f, shell_find_flat(f.model[f.open[i]].actor, e));
                 }
                 f.pose = f.worn = 0.0f;
                 f.drawn_at = -1.0;
