@@ -236,6 +236,7 @@ RecompRuntimeUi *recomp_runtime_ui_create(const RecompRuntimeUiConfig *config) {
     ui->config = *config;
     ui->dim = RECOMP_RUNTIME_UI_DEFAULT_DIM;
     ui->opacity = 1.0f;
+    ui->scale = 1.0f;
     ui->sections = (const char **)calloc(config->item_count, sizeof(*ui->sections));
     if (!ui->sections) {
         free(ui);
@@ -423,6 +424,10 @@ void recomp_runtime_ui_set_backdrop(RecompRuntimeUi *ui, float dim, float opacit
     if (!ui) return;
     ui->dim = clamp01(dim);
     ui->opacity = clamp01(opacity);
+}
+
+void recomp_runtime_ui_set_scale(RecompRuntimeUi *ui, float scale) {
+    if (ui) ui->scale = scale >= 1.0f ? (scale < 2.0f ? scale : 2.0f) : 1.0f;
 }
 
 void recomp_runtime_ui_set_status(RecompRuntimeUi *ui, const char *text) {

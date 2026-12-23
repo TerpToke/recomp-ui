@@ -133,8 +133,8 @@ if(BUILD_TESTING)
     endif()
     if(SNESRECOMP_SDL_BACKEND STREQUAL "SDL2")
         add_executable(recomp-ui-launcher-android-metrics-test
-            tests/launcher_android_metrics_test.c)
-        target_include_directories(recomp-ui-launcher-android-metrics-test PRIVATE src/common)
+            tests/launcher_android_metrics_test.c src/common/launcher_menu_size.cpp)
+        target_include_directories(recomp-ui-launcher-android-metrics-test PRIVATE src src/common)
         target_compile_definitions(recomp-ui-launcher-android-metrics-test PRIVATE ${RUI_SDL_DEFS})
         target_link_libraries(recomp-ui-launcher-android-metrics-test PRIVATE ${RUI_SDL_TARGET})
         add_test(NAME recomp-ui-launcher-android-metrics
@@ -423,6 +423,7 @@ if(BUILD_TESTING)
         add_executable(recomp-ui-psx-menu-provider-test
             tests/psx_menu_provider_test.cpp
             src/consoles/psx/psx_menu_provider.cpp
+            src/common/launcher_menu_size.cpp
             src/common/recomp_runtime_ui.c
             src/common/launcher_theme_overrides.c
             src/common/recomp_runtime_settings.c
@@ -439,6 +440,7 @@ if(BUILD_TESTING)
         add_executable(recomp-ui-psx-menu-title-rows-test
             tests/psx_menu_title_rows_test.cpp
             src/consoles/psx/psx_menu_provider.cpp
+            src/common/launcher_menu_size.cpp
             src/common/recomp_runtime_ui.c
             src/common/launcher_theme_overrides.c
             src/common/recomp_runtime_settings.c

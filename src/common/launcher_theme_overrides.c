@@ -296,6 +296,8 @@ static int shell_entry(const char* line, const char* end, LauncherShell* out) {
         {"brand", out->brand, sizeof out->brand, 0},
         {"kicker", out->kicker, sizeof out->kicker, 0},
         {"headline", out->headline, sizeof out->headline, 0},
+        {"menu_title", out->menu_title, sizeof out->menu_title, 0},
+        {"menu_kicker", out->menu_kicker, sizeof out->menu_kicker, 0},
         {"best_resolution", out->best_resolution, sizeof out->best_resolution, 0},
         {"frame", out->frame, sizeof out->frame, 0},
         {"window", out->window, sizeof out->window, 0},

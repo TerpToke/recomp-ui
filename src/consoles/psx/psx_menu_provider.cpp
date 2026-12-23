@@ -14,6 +14,7 @@
 #include "recomp_launcher.h"
 #include "recomp_ui_psx_menu.h"
 #include "psx_menu_provider_internal.h"
+#include "common/launcher_menu_size.h"
 #include "common/recomp_runtime_ui_internal.h"
 
 #include <cstdio>
@@ -111,7 +112,7 @@ const RecompRuntimeUiItem g_session_rows[] = {
      RECOMP_RUNTIME_UI_CHOICE, 0, 2, 1, kDitherChoices, 3, nullptr},
 };
 constexpr size_t kSessionRowCount = sizeof g_session_rows / sizeof g_session_rows[0];
-RecompRuntimeUiItem g_items[sizeof g_extra / sizeof g_extra[0] + kSessionRowCount +
+RecompRuntimeUiItem g_items[sizeof g_extra / sizeof g_extra[0] + kSessionRowCount + 1 /* Menu size */ +
                            RECOMP_UI_PSX_MENU_MAX_TITLE_ROWS];
 
 // Title rows (recomp_ui_psx_menu_set_title_rows): copied when set, read on
@@ -199,6 +200,7 @@ int cb_get(void *, const RecompRuntimeUiItem *item, int *out) {
 #endif
     else if (is(item, RECOMP_RUNTIME_UI_KEY_PAUSE_IN_MENU)) *out = g_pause_in_menu ? 1 : 0;
     else if (is(item, "media.disc")) *out = g_disc;
+    else if (is(item, RECOMP_RUNTIME_UI_KEY_MENU_SIZE)) *out = launcher_menu_size();
     else return 0;
     return 1;
 }
@@ -236,6 +238,10 @@ int cb_set(void *, const RecompRuntimeUiItem *item, int v) {
             if (want && !g_paused) g_paused = g_host->set_paused(1) != 0;
             else if (!want && g_paused) { g_host->set_paused(0); g_paused = false; }
         }
+        return 1;
+    } else if (is(item, RECOMP_RUNTIME_UI_KEY_MENU_SIZE)) {
+        launcher_menu_size_set(v);
+        recomp_runtime_ui_set_scale(g_ui, launcher_menu_size_scale());
         return 1;
     } else if (is(item, "media.disc")) {
         if (v < 1 || v > disc_count()) return 0;
@@ -334,6 +340,7 @@ void cb_visibility(void *, int open) {
         if (g_host->video_get) g_host->video_get(&g_video);
         g_restart = 0;
         g_restart_armed = false;
+        recomp_runtime_ui_set_scale(g_ui, launcher_menu_size_scale());
         const int mounted = g_host->disc_mounted ? g_host->disc_mounted() : 0;
         g_disc = mounted > 0 ? mounted : 1;
         if (disc_count() > 1) std::snprintf(g_subtitle, sizeof g_subtitle, "Mounted: Disc %d", mounted);
@@ -407,6 +414,7 @@ int p_attach(void *, void *, void *, const PsxMenuHost *host) {
     size_t n = 0;
     const size_t base = discs > 1 ? INSERT + 1 : DISC;
     for (size_t i = 0; i < base; ++i) g_items[n++] = g_extra[i];
+    g_items[n++] = *launcher_menu_size_item();   // the launcher's too
     if (session) {
         if (discs > 0) g_items[n++] = g_session_rows[REINSERT];
         g_items[n++] = g_session_rows[CONTROLLER_PORT];
