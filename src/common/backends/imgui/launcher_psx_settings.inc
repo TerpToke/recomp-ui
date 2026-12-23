@@ -385,6 +385,30 @@ static void psx_title_display_mods(LauncherModel* m) {
         ImGui::PopID(); ImGui::PopID();
     }
 }
+/* Options of the title's own mods that are also settings a player looks for
+ * under General ([shell] general_mods). The mod keeps its place and its switch
+ * on the Mods page; these rows edit the same saved values, and are greyed while
+ * the mod is off. */
+static void psx_title_general_mods(LauncherModel* m) {
+    const auto* p=m->mods;
+    if (!p || !p->feature_count || !p->feature_get || !p->feature_option_get || !p->feature_set_option) return;
+    for (int i=0,n=p->feature_count(p->ctx);i<n;++i) {
+        RecompLauncherCModFeature f{};
+        if (!p->feature_get(p->ctx,i,&f) || !launcher_theme_game_general_mod(f.package_id) ||
+            !launcher_mod_feature_listed(p,&f)) continue;
+        ImGui::PushID(f.package_id); ImGui::PushID(f.id);
+        ImGui::BeginDisabled(!launcher_model_can_open_mods(m) || !f.enabled);
+        for (int j=0;j<f.option_count;++j) {
+            RecompLauncherCModOption o{};
+            if (!p->feature_option_get(p->ctx,f.package_id,f.id,j,&o) || o.device_option) continue;
+            draw_mod_feature_option(m,f,o);
+            if (!f.enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("%s is off on the Mods page.",ui_text(f.name));
+        }
+        ImGui::EndDisabled();
+        ImGui::PopID(); ImGui::PopID();
+    }
+}
 /* The picture rows among the display controls. A host that lists its own
  * resolutions gets a native Internal resolution row there instead of the
  * resolution package; a host with a PGXP page has the PGXP rows on that page. */
@@ -499,7 +523,7 @@ static bool psx_section_shown(LauncherModel* m,int section) {
 }
 static void psx_section_body(LauncherModel* m,const LauncherTheme& th,int section) {
     switch (section) {
-    case PSX_SEC_GENERAL: psx_card_body(m,th,"System"); break;
+    case PSX_SEC_GENERAL: psx_title_general_mods(m); psx_card_body(m,th,"System"); break;
     case PSX_SEC_DISPLAY:
         g_psx_display_part=PSX_DISPLAY_PART_SCREEN;
         draw_display_controls(m,th);
