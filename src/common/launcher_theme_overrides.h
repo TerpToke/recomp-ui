@@ -243,7 +243,9 @@ const LauncherMap* launcher_theme_game_map(void);
 //   tune   = Title Tune, GAME.BAF, 0x100, 0x2000, 0x1000, What it is.
 //            ; a .SEQ and the bank it is played on: name, file, where the
 //            ; tune, the bank's header and its sounds start (consoles/psx/
-//            ; psx_vab.h). Listed with the sounds.
+//            ; psx_vab.h). Listed with the sounds. "0x100 only 16 at 137"
+//            ; plays just the tune's channel 16 (they count from 1), at 137
+//            ; beats a minute: for a part the game would have brought in
 //   kit    = Bongo Sounds, GAME.BAF, 0x2000, 0x1000, What it is.
 //            ; a bank on its own: header, sounds. One entry, a pad each.
 //            ; "0x1000 only 4 5 13" leaves out the rest of the bank, counted
@@ -282,7 +284,8 @@ typedef struct {
     char name[32], file[64], about[200];
     int kind, channel;        // `channel` for a `sound` line
     unsigned seq, vh, vb;     // where a `tune` or a `kit` is
-    uint64_t only;            // a kit's sounds, a bit each; 0 = all
+    uint64_t only;            // a kit's sounds or a tune's channels, a bit each; 0 = all
+    int tempo;                // a tune's beats a minute; 0 = its own
 } LauncherFindSound;
 #define LAUNCHER_FIND_PICTURES 16
 typedef struct {

@@ -36,9 +36,11 @@ int psx_vab_sounds(const PsxVab* v);
 int psx_vab_sound(const PsxVab* v, int i, PsxXaSound* out);
 
 // The tune that starts `seq` bytes into the file `name`, once through
-// from its first note, at an even listening level.
-int psx_vab_tune(const PsxVab* v, PsxDisc* d, const char* name, uint32_t seq, PsxXaSound* out);
-int psx_vab_play(const PsxVab* v, const uint8_t* seq, size_t size, PsxXaSound* out);
+// from its first note, at an even listening level. `channels` picks the parts
+// to play, a bit each (0 = all), and `tempo` the beats a minute (0 = its own):
+// games mute parts and change the speed while a tune plays.
+int psx_vab_tune(const PsxVab* v, PsxDisc* d, const char* name, uint32_t seq, unsigned channels, int tempo, PsxXaSound* out);
+int psx_vab_play(const PsxVab* v, const uint8_t* seq, size_t size, unsigned channels, int tempo, PsxXaSound* out);
 
 #ifdef __cplusplus
 }

@@ -191,6 +191,10 @@ static int test_finds_section(void) {
                  strcmp(f.moves_about, "Unseen.") == 0, "[finds] a move");
     ok &= expect(!f.model[1].move && f.model[1].first == 0 && f.model[1].last == 0 && f.model[1].texture_first == 0 && f.model[1].texture_last == 6, "[finds] a sign's textures");
     ok &= expect(f.sounds == 1 && f.sound[0].vb == 0x40 && f.sound[0].only == (5ull | 1ull << 63), "[finds] part of a kit");
+    launcher_finds_parse("[finds]\ntune = Calm, A.BIN, 0x10 only 16, 32, 48\ntune = Fast, A.BIN, 16 only 1 15 at 137, 32, 48, Off.\n"
+                         "tune = Speed, A.BIN, 16 at 90, 32, 48\ntune = Odd, A.BIN, 16 only 17, 32, 48\ntune = Odd, A.BIN, 16 at 0, 32, 48\n", &f);
+    ok &= expect(f.sounds == 3 && f.sound[0].seq == 16 && f.sound[0].only == 0x8000 && !f.sound[0].tempo && f.sound[1].seq == 16 &&
+                 f.sound[1].only == 0x4001 && f.sound[1].tempo == 137 && !f.sound[2].only && f.sound[2].tempo == 90, "[finds] part of a tune, and its speed");
     launcher_finds_parse("[finds]\nframe = img/frame.png, 160, 64, 20\nframe = img/odd.png, 40, 64, 20\n", &f);
     ok &= expect(strcmp(f.frame, "img/frame.png") == 0 && f.frame_corner == 160 && f.frame_side == 64 && f.frame_shown == 20, "[finds] a frame");
     launcher_finds_parse(NULL, &f);
