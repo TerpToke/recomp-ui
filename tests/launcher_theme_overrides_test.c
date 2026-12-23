@@ -188,6 +188,12 @@ static int test_finds_section(void) {
                  strcmp(f.moves_about, "Unseen.") == 0, "[finds] a move");
     ok &= expect(!f.model[1].move && f.model[1].first == 0 && f.model[1].last == 0 && f.model[1].texture_first == 0 && f.model[1].texture_last == 6, "[finds] a sign's textures");
     ok &= expect(f.sounds == 1 && f.sound[0].vb == 0x40 && f.sound[0].only == (5ull | 1ull << 63), "[finds] part of a kit");
+    launcher_finds_parse("[finds]\nmodel = Word, A.BZZ#20, 0, 0, 0 parts 9-13 in a row, In 3D.\nmodel = Walk, A.BZZ#8@9, 0, 0, 2-7 in place parts 4 textures 1-2\n"
+                         "model = Bad, A.BZZ#20, 0, 0, 0 parts 0-3\nmodel = Bad, A.BZZ#20, 0, 0, 0 parts in a row\nmodel = Bad, A.BZZ#20, 0, 0, 0 in a row\n", &f);
+    ok &= expect(f.count == 2 && f.model[0].part_first == 9 && f.model[0].part_last == 13 && f.model[0].in_row && !f.model[0].in_place &&
+                 strcmp(f.model[0].about, "In 3D.") == 0, "[finds] parts of a model");
+    ok &= expect(f.model[1].part_first == 4 && f.model[1].part_last == 4 && !f.model[1].in_row && f.model[1].in_place && f.model[1].last == 7 &&
+                 f.model[1].texture_first == 1, "[finds] one part, moving");
     launcher_finds_parse("[finds]\nmodel = One, A.BZZ#8, 0, 0, 0-131, Of many.\nmodel = Bad, A.BZZ#x, 0, 0, 0\nmodel = Bad, A.BIN, 0, 0, 0\n"
                          "move = Two, A.BZZ+B.BZZ#8@77, 0, 0, 0-9\nmove = Bad, A.BZZ#8@, 0, 0, 0\nmove = Bad, A.BZZ#8@0, 0, 0, 0\n"
                          "track = Song, 4, Long, and loud.\ntrack = Bad, 0\nsample = Growl, A.BZZ, 40\n"

@@ -38,6 +38,9 @@ struct PsxModel {
     const PsxModelFormat* format;
     void* file;           // the format's own
     int item;             // which model, for a file that holds many (set before `open`)
+    int part_first, part_last;   // draw only these, counted from 1, hidden or not; 0 = all, as
+                                 // the file shows them (set before `open`)
+    int in_row;           // stand them side by side, for parts the file never places (the same)
     float rate;           // poses a second, 0 when the file doesn't say
     int part_count, poses, vert_count;
     PsxModelTexture* textures;

@@ -2249,12 +2249,14 @@ void shell_finds_poll(LauncherModel* m) {
         const LauncherFind& e = finds->model[i];
         ShellFind& s = f.model[i];
         for (int k = 0; k < i && !s.actor; ++k)   // one model can have many moves
-            if (finds->model[k].offset == e.offset && finds->model[k].size == e.size && finds->model[k].item == e.item && strcmp(finds->model[k].file, e.file) == 0) s.actor = f.model[k].actor;
+            if (finds->model[k].offset == e.offset && finds->model[k].size == e.size && finds->model[k].item == e.item &&
+                finds->model[k].part_first == e.part_first && finds->model[k].part_last == e.part_last && finds->model[k].in_row == e.in_row &&
+                strcmp(finds->model[k].file, e.file) == 0) s.actor = f.model[k].actor;
         s.shared = s.actor != nullptr;
         if (!s.actor) {
             const std::vector<uint8_t> file = shell_find_file(d, e.file, e.offset, e.size);
             if (file.empty()) continue;
-            s.actor = psx_model_parse_item(file.data(), file.size(), e.item);
+            s.actor = psx_model_parse_parts(file.data(), file.size(), e.item, e.part_first, e.part_last, e.in_row);
         }
         if (!s.actor) continue;
         ++f.loaded[e.move];

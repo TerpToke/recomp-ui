@@ -31,7 +31,9 @@ static void even_light(PsxModel* a) {
 
 PsxModel* psx_model_parse(const uint8_t* data, size_t len) { return psx_model_parse_item(data, len, 0); }
 
-PsxModel* psx_model_parse_item(const uint8_t* data, size_t len, int item) {
+PsxModel* psx_model_parse_item(const uint8_t* data, size_t len, int item) { return psx_model_parse_parts(data, len, item, 0, 0, 0); }
+
+PsxModel* psx_model_parse_parts(const uint8_t* data, size_t len, int item, int first, int last, int in_row) {
     if (!data || len > 16u * 1024 * 1024) return NULL;
     const PsxModelFormat* format = NULL;
     for (size_t i = 0; !format && i < sizeof k_formats / sizeof k_formats[0]; ++i)
@@ -40,6 +42,9 @@ PsxModel* psx_model_parse_item(const uint8_t* data, size_t len, int item) {
     if (!a) return NULL;
     a->format = format;
     a->item = item;
+    a->part_first = first;
+    a->part_last = last;
+    a->in_row = in_row;
     a->poses = 1;
     a->fit_first = -1;
     if (!format->open(a, data, len) || a->vert_count <= 0 || a->tri_count <= 0 || a->part_count <= 0) goto bad;
