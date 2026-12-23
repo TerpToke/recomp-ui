@@ -30,6 +30,7 @@ unsigned g_restart = 0;            // restart-only edits made while open
 constexpr unsigned kSessionRestart = 1u << 16;  // a session row saved for the restart
 bool g_restart_armed = false;      // Restart game: the first press asks again
 bool g_pause_in_menu = true;
+void (*g_pause_in_menu_changed)(int on) = nullptr;   // the title saves it
 bool g_paused = false;
 int g_disc = 1;
 char g_status[160];
@@ -233,6 +234,7 @@ int cb_set(void *, const RecompRuntimeUiItem *item, int v) {
 #endif
     else if (is(item, RECOMP_RUNTIME_UI_KEY_PAUSE_IN_MENU)) {
         g_pause_in_menu = v != 0;
+        if (g_pause_in_menu_changed) g_pause_in_menu_changed(g_pause_in_menu ? 1 : 0);
         const bool want = g_pause_in_menu && recomp_runtime_ui_is_open(g_ui);
         if (g_host && g_host->set_paused) {
             if (want && !g_paused) g_paused = g_host->set_paused(1) != 0;
@@ -498,6 +500,11 @@ extern "C" const PsxMenuProvider *recomp_ui_psx_menu_provider(void) { return &ru
 const RecompUiPsxTitleRows *rui_psx::title_rows_locked() {
     return rui_psx::g_has_title ? &rui_psx::g_title : nullptr;
 }
+extern "C" void recomp_ui_psx_menu_pause_in_menu(int on, void (*changed)(int on)) {
+    rui_psx::g_pause_in_menu = on != 0;
+    rui_psx::g_pause_in_menu_changed = changed;
+}
+
 extern "C" void recomp_ui_psx_menu_set_title_rows(const RecompUiPsxTitleRows *rows) {
     std::lock_guard<std::mutex> lk(rui_psx::lock());
     rui_psx::g_has_title = rows && rows->items && rows->count;

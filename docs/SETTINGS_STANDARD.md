@@ -100,7 +100,7 @@ are only used for one the table does not know, which shows under Advanced >
 Other. The tabs:
 
 - **Display**: the window and how frames reach the screen (fullscreen, window
-  size, aspect, a title's display mods such as 60 FPS, VSync).
+  size, menu size, aspect, a title's display mods such as 60 FPS, VSync).
 - **Graphics**: how frames are drawn (preset, resolution, antialiasing, PGXP,
   filtering, the CRT look, renderer).
 - **Audio**: volume, enhanced audio, buffer.
@@ -113,6 +113,24 @@ Other. The tabs:
 
 A title laying out its in-game menu should use the same sections, order and
 names (`RecompRuntimeUiPlace`).
+
+A title's own settings (values it saves itself) join these pages through
+`recomp_ui_psx_launcher_rows.h`: the in-game menu's items, plus a heading and a
+default. Hand both menus the same items and callbacks.
+
+With the shell on, a card beside the rows explains the row under the pointer or
+the keyboard (`psx_side_card`), and the name's tooltip steps aside for it.
+Graphics rows show a before and after (`launcher_psx_preview.inc`): the first
+`[finds]` model over the first `[finds]` picture, read from the player's disc
+and finished as each choice would. It is drawn by the launcher, so only add a
+setting there when the drawing is true to what the game does. A mod's pictures
+come from `[mods] picture` in the theme, the Play page's news from `[news]`
+(`launcher_theme_overrides.h`).
+
+"Reset to defaults" ends each page once the host sets
+`RecompLauncherCGameInfo.psx_default_settings`: options go to their
+`default_value`, mods to `default_enabled`, title rows to their own default. The
+BIOS, the card folder and key binds are left alone.
 
 Frame interpolation, Skip FMVs, the aspect (View mode) row and Turbo loads
 are already off for PSX (mod-owned: `has_frame_interp`, `has_skip_fmv` and

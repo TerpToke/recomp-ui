@@ -68,10 +68,102 @@ static void psx_mod_options(LauncherModel* m,const RecompLauncherCModFeature& f)
     ImGui::EndDisabled();
 }
 
+static std::string psx_mod_group(const RecompLauncherCModFeature& f) { return f.group[0] ? f.group : "General"; }
+
+// ---- pictures beside a mod ([mods] picture) --------------------------------------
+// Read from the player's own disc once it is verified, or art the build ships.
+struct PsxModPictures {
+    std::string disc=" ";
+    LauncherTexture tex[LAUNCHER_MOD_PICTURES]{};
+};
+static PsxModPictures g_psx_mod_pictures;
+static void psx_mod_pictures_poll(LauncherModel* m) {
+    auto& have=g_psx_mod_pictures;
+    const std::string disc=shell_disc_needed(m) ? std::string() : std::string(m->rom_full);
+    if (disc==have.disc) return;
+    have.disc=disc;
+    const auto* list=launcher_theme_game_mod_pictures();
+    PsxDisc* d=disc.empty() ? nullptr : psx_disc_open(disc.c_str());
+    for (int i=0;i<list->count;++i) {
+        const auto& p=list->picture[i];
+        launcher_texture_free(&have.tex[i]);
+        have.tex[i]=LauncherTexture{};
+        if (!p.disc) { have.tex[i]=launcher_texture_load(asset((std::string("assets/")+p.file).c_str()).c_str()); continue; }
+        if (!d) continue;
+        std::vector<uint8_t> file(p.size),rgba((size_t)p.w*(size_t)p.h*4u);
+        if (psx_disc_read_file(d,p.file,p.offset,file.data(),file.size())==file.size() &&
+            psx_bs_decode(file.data(),file.size(),p.w,p.h,rgba.data())) have.tex[i]=launcher_texture_from_rgba(rgba.data(),p.w,p.h);
+    }
+    if (d) psx_disc_close(d);
+}
+static std::vector<int> psx_mod_pictures(const char* package) {
+    std::vector<int> found;
+    const auto* list=launcher_theme_game_mod_pictures();
+    for (int i=0;i<list->count;++i) if (g_psx_mod_pictures.tex[i].id && !strcmp(list->picture[i].package,package)) found.push_back(i);
+    return found;
+}
+void shell_corners(ImDrawList* dl,const LauncherTheme& th,ImVec2 a,ImVec2 b);
+/* The pointed-at mod's pictures, or the first on this tab that has any: one at
+ * a time, each easing into the next. */
+static void psx_mod_side(LauncherModel* m,const std::string& group) {
+    const auto* p=m->mods;
+    RecompLauncherCModFeature shown{}; std::vector<int> pictures;
+    for (int i=0,n=p->feature_count(p->ctx);i<n;++i) {
+        RecompLauncherCModFeature f{};
+        if (!p->feature_get(p->ctx,i,&f) || group!=psx_mod_group(f) || !launcher_mod_feature_listed(p,&f)) continue;
+        auto has=psx_mod_pictures(f.package_id);
+        if (has.empty()) continue;
+        const bool pointed=g_psx_card_now.id==std::string("mod:")+f.package_id;
+        if (pointed || pictures.empty()) { shown=f; pictures=has; }
+        if (pointed) break;
+    }
+    if (pictures.empty()) return;
+    const auto& th=*g_th;
+    const auto* list=launcher_theme_game_mod_pictures();
+    ImDrawList* dl=ImGui::GetWindowDrawList();
+    const float w=ImGui::GetContentRegionAvail().x-px(12.0f);
+    const double each=5.0,now=ui_motion::reduced() ? 0.0 : ImGui::GetTime();
+    const size_t at=(size_t)(now/each)%pictures.size();
+    const auto& tex=g_psx_mod_pictures.tex[pictures[at]];
+    // A still fills a 4:3 screen, whatever its pixels; shipped art keeps its shape.
+    const auto shape=[&](int i) {
+        const auto& t=g_psx_mod_pictures.tex[i];
+        return list->picture[i].disc || t.h<=0 ? 4.0f/3.0f : (float)t.w/(float)t.h;
+    };
+    const float h=w/shape(pictures[0]);
+    ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX()+px(6.0f),ImGui::GetCursorPosY()+px(6.0f)));
+    const ImVec2 a=ImGui::GetCursorScreenPos(),b(a.x+w,a.y+h);
+    ImGui::Dummy(ImVec2(w,h+px(8.0f)));
+    dl->AddImage(tid(tex),a,b);
+    if (pictures.size()>1 && !ui_motion::reduced()) {
+        const float left=(float)(each-std::fmod(now,each));
+        if (left<0.8f) {   // the next one comes up over it
+            const float k=ui_motion::ease_out(1.0f-left/0.8f);
+            dl->AddImage(tid(g_psx_mod_pictures.tex[pictures[(at+1)%pictures.size()]]),a,b,ImVec2(0,0),ImVec2(1,1),imcol(lng_rgba(1,1,1,1),k));
+            ui_motion::mark_busy();
+        }
+    }
+    shell_corners(dl,th,a,b);
+    ImGui::PushFont(g_shell_kicker_sm ? g_shell_kicker_sm : ImGui::GetFont());
+    ImGui::TextColored(col(th.accent2),"%s",ui_text(shown.name));
+    ImGui::PopFont();
+    if (list->picture[pictures[0]].disc) ImGui::TextColored(col(th.text_muted),"%s",ui_text("Read from your disc"));
+}
+static bool psx_mod_group_pictured(LauncherModel* m,const std::string& group) {
+    const auto* p=m->mods;
+    for (int i=0,n=p->feature_count(p->ctx);i<n;++i) {
+        RecompLauncherCModFeature f{};
+        if (p->feature_get(p->ctx,i,&f) && group==psx_mod_group(f) && launcher_mod_feature_listed(p,&f) &&
+            !psx_mod_pictures(f.package_id).empty()) return true;
+    }
+    return false;
+}
+
 static void psx_mod_feature(LauncherModel* m,const LauncherTheme& th,const RecompLauncherCModFeature& f) {
     const auto* p=m->mods;
     ImGui::PushID(f.package_id); ImGui::PushID(f.id);
     bool enabled=f.enabled!=0;
+    g_psx_row_owner=std::string("mod:")+f.package_id;
     psx_mod_row(f.name,th,ImGui::GetFrameHeight());
     if (ImGui::Checkbox("##enabled",&enabled)) change_mod_feature(m,f,enabled);
     psx_on_off(enabled);
@@ -109,6 +201,7 @@ static void psx_mod_feature(LauncherModel* m,const LauncherTheme& th,const Recom
     // Shown while the mod is off too: it may need its files before it can go on.
     draw_mod_feature_files(m,th,f);
     draw_mod_feature_diagnostics(m,th,f);
+    g_psx_row_owner.clear();
     ImGui::Unindent(px(16.0f));
     ImGui::Dummy(ImVec2(0,px(4.0f)));
     g_psx_row_rule_next=true;
@@ -205,7 +298,7 @@ static void draw_psx_mods_tabs(LauncherModel* m,const LauncherTheme& th) {
     }
     std::stable_sort(features.begin(),features.end(),mod_feature_less);
     std::vector<std::string> groups;
-    const auto group_of=[](const RecompLauncherCModFeature& f) { return std::string(f.group[0] ? f.group : "General"); };
+    const auto group_of=psx_mod_group;
     for (const auto& item:features)
         if (std::find(groups.begin(),groups.end(),group_of(item.feature))==groups.end())
             groups.push_back(group_of(item.feature));
@@ -227,6 +320,14 @@ static void draw_psx_mods_tabs(LauncherModel* m,const LauncherTheme& th) {
     names.push_back(kPsxModsManage);
     const int manage=(int)names.size()-1;
 
+    psx_mod_pictures_poll(m);
+    const float full=ImGui::GetContentRegionAvail().x;
+    look.side_w=[&](int section) {
+        return shell_on() && !searching && section!=manage && full>=px(1000.0f) && psx_mod_group_pictured(m,groups[section])
+            ? std::min(px(380.0f),full*0.3f) : 0.0f;
+    };
+    look.side=[&](int section) { psx_mod_side(m,groups[section]); };
+
     static PsxTabs page{"psx_mods"};
     draw_psx_tabs(page,th,names,look,[&](int section) {
         if (m->mod_status[0]) {
@@ -244,5 +345,7 @@ static void draw_psx_mods_tabs(LauncherModel* m,const LauncherTheme& th) {
             ++drawn;
         }
         if (!drawn) ImGui::TextColored(col(th.text_muted),"%s",ui_text("No matching mods."));
+        if (!searching && m->psx_default_settings && launcher_model_can_open_mods(m) && psx_reset_button(groups[section].c_str()))
+            for (const auto& item:features) if (group_of(item.feature)==groups[section]) psx_reset_mod(m,item.feature);
     });
 }

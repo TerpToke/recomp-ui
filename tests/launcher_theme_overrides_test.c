@@ -204,8 +204,28 @@ static int test_finds_section(void) {
     return ok;
 }
 
+// What's new, and pictures beside mods: bad lines are left out, not half read.
+static int test_news_and_mod_pictures(void) {
+    int ok = 1;
+    LauncherNews n;
+    launcher_news_parse("[news]\nversion = 1.2\nline = Sound: louder.\nline = Calmer.\nmore = https://example.org/c\n", &n);
+    ok &= expect(n.count == 2 && strcmp(n.version, "1.2") == 0 && strcmp(n.line[0], "Sound: louder.") == 0 &&
+                 strcmp(n.more, "https://example.org/c") == 0, "[news]");
+    launcher_news_parse("[news]\nline = A.\nmore = file:///etc/passwd\n", &n);
+    ok &= expect(n.count == 1 && !n.more[0], "[news] links are https only");
+    launcher_news_parse(NULL, &n);
+    ok &= expect(!n.count, "[news] absent");
+    LauncherModPictures p;
+    launcher_mod_pictures_parse("[mods]\npicture = a.b, GAME.BAF, 0x3000, 27680, 512x240\npicture = a.b, img/map.jpg\n"
+                                "picture = a.b, GAME.BAF, 0x3000\n", &p);
+    ok &= expect(p.count == 2 && p.picture[0].disc && p.picture[0].offset == 0x3000 && p.picture[0].w == 512 &&
+                 !p.picture[1].disc && strcmp(p.picture[1].file, "img/map.jpg") == 0, "[mods] pictures");
+    return ok;
+}
+
 int main(void) {
     int ok = 1;
+    ok &= test_news_and_mod_pictures();
     ok &= test_finds_section();
     ok &= test_shell_display_mods();
     ok &= test_update_section();

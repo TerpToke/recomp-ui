@@ -17,6 +17,7 @@
 #include "launcher_backend.h"
 #include "launcher_boot_timing.h"
 #include "launcher_theme_overrides.h"
+#include "launcher_menu_size.h"
 #include "launcher_update.h"
 #include "launcher_gl.h"
 #include "launcher_input.h"
@@ -1914,11 +1915,10 @@ void glow_rect(ImDrawList* dl, ImVec2 mn, ImVec2 mx, float rounding,
 // Filled rounded rect with a vertical gradient (top -> bottom).
 void grad_rect(ImDrawList* dl, ImVec2 mn, ImVec2 mx, float rounding,
                const LngColor& top, const LngColor& bot) {
-    dl->AddRectFilled(mn, mx, imcol(bot), rounding);   // base (rounded)
-    // overlay a gradient clipped to the rounded rect via a slightly-inset fill
-    dl->PushClipRect(mn, mx, true);
-    dl->AddRectFilledMultiColor(mn, mx, imcol(top), imcol(top), imcol(bot), imcol(bot));
-    dl->PopClipRect();
+    const int from = dl->VtxBuffer.Size;
+    dl->AddRectFilled(mn, mx, imcol(bot), rounding);
+    // The rounded shape's own points take the gradient, so its corners stay round.
+    ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, from, dl->VtxBuffer.Size, mn, ImVec2(mn.x, mx.y), imcol(top), imcol(bot));
 }
 
 // ---- primitive icons (crisp at any DPI, no font dependency) -------------------
@@ -2118,6 +2118,7 @@ static const char* row_help(const char* text) {
     if (!g_psx_rows_ruled) return nullptr;
     static const struct { const char *row, *help; } kPsxHelp[] = {
         {"Fullscreen", "Borderless fills the screen and lets you switch windows freely. Exclusive takes the screen over."},
+        {"Aspect ratio", "The shape of the picture. 4:3 is the original."},
         {"Window size", "How big the game's window opens when it is not fullscreen."},
         {"Render thread", "Draws on a separate thread so the game keeps running while a frame renders. Turn off if you see stutter or glitches."},
         {"Present thread", "Shows finished frames from another thread, so waiting for the display never stalls drawing. Needs Render thread."},
@@ -2374,6 +2375,7 @@ static void draw_psx_picture_controls(LauncherModel* m);
 static bool psx_owns_skip_launcher(const LauncherModel* m);
 static void psx_title_display_mods(LauncherModel* m);
 static void psx_subgroup(const char* label);
+static void psx_menu_size_row();
 /* The label column of a compact (PSX) settings row. Labels take whatever the
  * card leaves beside a full-width control, so a wide card keeps its labels on
  * one line and every control starts at the same x -- checkboxes, fields and
@@ -6531,6 +6533,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
     } else {
         row_window_scale(m, th);
     }
+    if (on_screen && g_psx_rows_ruled) psx_menu_size_row();
 
     // NES module rows can appear on this branch too (has_renderer puts NES
     // on the deep surface): integer scaling right under the window row,

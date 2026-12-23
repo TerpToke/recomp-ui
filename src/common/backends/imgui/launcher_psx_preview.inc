@@ -14,7 +14,7 @@ void shell_find_share(void (*band)(void* job, int i), void* job, int bands);
 namespace psx_preview {
 
 // The corner shown: this much of a 320x240 picture, square pixels.
-constexpr int kWide = 112, kTall = 72;
+constexpr int kWide = 112, kTall = 62;
 
 struct Scene {
     std::string disc;
@@ -48,8 +48,8 @@ static void poll(LauncherModel* m) {
         psx_bs_decode(file.data(), file.size(), where.w, where.h, all.data())) {
         s.still.resize((size_t)kWide * kTall * 4u);
         for (int y = 0; y < kTall; ++y) for (int x = 0; x < kWide; ++x) {
-            const int sx = (x + 0.5f + (320 - kWide) * 0.5f) * where.w / 320.0f;
-            const int sy = (y + 0.5f + (240 - kTall) * 0.6f) * where.h / 240.0f;
+            const int sx = (x + 0.5f + (320 - kWide) * 0.55f) * where.w / 320.0f;
+            const int sy = (y + 0.5f + (240 - kTall) * 0.2f) * where.h / 240.0f;
             std::memcpy(&s.still[((size_t)y * kWide + x) * 4u], &all[((size_t)std::min(sy, where.h - 1) * where.w + std::min(sx, where.w - 1)) * 4u], 4);
         }
     }
@@ -134,7 +134,7 @@ static bool draw(const Look& look, float yaw, float pose, int w, int h, std::vec
     v.first = s.first; v.last = s.last;
     const int poses = std::max(1, s.last - s.first + 1), at = (int)pose % poses;
     v.from = s.first + at; v.to = s.first + (at + 1) % poses; v.blend = pose - std::floor(pose);
-    v.yaw = yaw; v.pitch = 0.08f; v.zoom = 2.1f; v.rise = 0.72f;
+    v.yaw = yaw; v.pitch = 0.08f; v.zoom = 2.9f; v.rise = 0.78f;
     v.in_place = s.in_place;
     v.raw = PSX_MODEL_RAW | (look.snap ? PSX_MODEL_SNAP : 0) | (look.affine ? PSX_MODEL_AFFINE : 0) | (look.soft_textures ? PSX_MODEL_SMOOTH : 0);
     v.lines = kTall;
@@ -271,7 +271,7 @@ static bool show(const Look& left, const Look& right, const Label& a, const Labe
     dl->AddImage(tid(g_side[1].tex), ImVec2(cut, at.y), end, ImVec2((cut - at.x) / w, 0), ImVec2(1, 1));
     dl->AddRect(at, end, imcol(th.border), 0.0f, 0, px(1.0f));
     dl->AddRectFilled(ImVec2(cut - px(1.0f), at.y), ImVec2(cut + px(1.0f), end.y), imcol(th.accent2));
-    const ImVec2 grip(cut, (at.y + end.y) * 0.5f);
+    const ImVec2 grip(cut, end.y - px(16.0f));   // clear of the face
     const float r = px(9.0f), k = px(3.5f);
     dl->AddCircleFilled(grip, r, imcol(th.accent2), 24);
     dl->AddTriangleFilled(ImVec2(grip.x - k * 1.8f, grip.y), ImVec2(grip.x - k * 0.5f, grip.y + k), ImVec2(grip.x - k * 0.5f, grip.y - k), imcol(th.background));

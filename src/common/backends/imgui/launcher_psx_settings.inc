@@ -582,56 +582,83 @@ static void psx_title_display_mods(LauncherModel* m) {
         ImGui::PopID(); ImGui::PopID();
     }
 }
+/* One row over a runtime menu item (recomp_runtime_ui.h): a switch, a list or
+ * a stepper. Returns the value it has after the player's touch. */
+static int psx_item_row(const RecompRuntimeUiItem& item,int value,bool off) {
+    g_psx_row_tip=item.description ? ui_text(item.description) : "";
+    g_psx_row_id=item.key;
+    ImGui::PushID(item.key);
+    ImGui::BeginDisabled(off);
+    int next=value;
+    if (item.type==RECOMP_RUNTIME_UI_BOOL) {
+        bool on=value!=0;
+        if (psx_switch(item.label,&on)) next=on ? 1 : 0;
+    } else if (item.type==RECOMP_RUNTIME_UI_INT) {
+        const float w=settings_fit_w(item.label,*g_th,0,false);
+        row_label_right(item.label,*g_th,w);
+        int delta=0;
+        stepper("##value",value,item.maximum==100 ? "%" : "",&delta,w);
+        const int step=item.step>0 ? item.step : 1;
+        if (delta) next=std::clamp(value+(delta>0 ? step : -step),item.minimum,item.maximum);
+    } else {
+        const auto at=[&](size_t c) { return item.choice_values ? item.choice_values[c] : item.minimum+(int)c; };
+        const char* shown="";
+        for (size_t c=0;c<item.choice_count;++c) if (at(c)==value) shown=item.choices[c];
+        const float w=settings_fit_w(item.label,*g_th,0,true);
+        row_label_right(item.label,*g_th,w);
+        ImGui::SetNextItemWidth(w);
+        if (ImGui::BeginCombo("##choice",ui_text(shown))) {
+            for (size_t c=0;c<item.choice_count;++c)
+                if (ImGui::Selectable(ui_text(item.choices[c]),at(c)==value)) next=at(c);
+            ImGui::EndCombo();
+        }
+    }
+    ImGui::EndDisabled();
+    ImGui::PopID();
+    return next;
+}
+// Menu size, under Window size: it sizes this launcher and the in-game menu.
+static void psx_menu_size_row() {
+    const int now=launcher_menu_size(),next=psx_item_row(*launcher_menu_size_item(),now,false);
+    if (next!=now) launcher_menu_size_set(next);
+}
 /* The title's own rows (recomp_ui_psx_launcher_rows.h) in one group of one
  * page. With draw false, only counts them. */
-static int psx_title_rows(LauncherModel* m,int section,const char* group,bool draw=true) {
+static int psx_title_rows(int section,const char* group,bool draw=true) {
     const auto* t=g_psx_title_rows;
     if (!t || !t->get_value || !t->set_value) return 0;
-    (void)m;
     int count=0;
     for (size_t i=0;i<t->count;++i) {
-        const auto& row=t->rows[i];
-        const auto& item=row.item;
-        if (strcmp(item.section,kPsxSectionNames[section]) || strcmp(row.group,group)) continue;
+        const auto& item=t->rows[i].item;
+        if (strcmp(item.section,kPsxSectionNames[section]) || strcmp(t->rows[i].group,group)) continue;
         int value=0;
         if ((item.type!=RECOMP_RUNTIME_UI_BOOL && item.type!=RECOMP_RUNTIME_UI_CHOICE && item.type!=RECOMP_RUNTIME_UI_INT) ||
             !t->get_value(t->context,&item,&value)) continue;
         ++count;
         if (!draw) continue;
-        const bool off=t->is_enabled && !t->is_enabled(t->context,&item);
-        g_psx_row_tip=item.description ? ui_text(item.description) : "";
-        g_psx_row_id=item.key;
-        ImGui::PushID(item.key);
-        ImGui::BeginDisabled(off);
-        int next=value;
-        if (item.type==RECOMP_RUNTIME_UI_BOOL) {
-            bool on=value!=0;
-            if (psx_switch(item.label,&on)) next=on ? 1 : 0;
-        } else if (item.type==RECOMP_RUNTIME_UI_INT) {
-            const float w=settings_fit_w(item.label,*g_th,0,false);
-            row_label_right(item.label,*g_th,w);
-            int delta=0;
-            stepper("##value",value,item.maximum==100 ? "%" : "",&delta,w);
-            const int step=item.step>0 ? item.step : 1;
-            if (delta) next=std::clamp(value+(delta>0 ? step : -step),item.minimum,item.maximum);
-        } else {
-            const auto at=[&](size_t c) { return item.choice_values ? item.choice_values[c] : item.minimum+(int)c; };
-            const char* shown="";
-            for (size_t c=0;c<item.choice_count;++c) if (at(c)==value) shown=item.choices[c];
-            const float w=settings_fit_w(item.label,*g_th,0,true);
-            row_label_right(item.label,*g_th,w);
-            ImGui::SetNextItemWidth(w);
-            if (ImGui::BeginCombo("##choice",ui_text(shown))) {
-                for (size_t c=0;c<item.choice_count;++c)
-                    if (ImGui::Selectable(ui_text(item.choices[c]),at(c)==value)) next=at(c);
-                ImGui::EndCombo();
-            }
-        }
+        const int next=psx_item_row(item,value,t->is_enabled && !t->is_enabled(t->context,&item));
         if (next!=value) t->set_value(t->context,&item,next);
-        ImGui::EndDisabled();
-        ImGui::PopID();
     }
     return count;
+}
+/* A title's group the page has no rows of its own for. */
+static bool psx_title_group_known(int section,const char* group) {
+    static const struct { int section; const char* group; } kKnown[]={
+        {PSX_SEC_GRAPHICS,"Hardware"},{PSX_SEC_SYSTEM,"While you play"},{PSX_SEC_SYSTEM,"Starting up"}};
+    for (const auto& k:kKnown) if (k.section==section && !strcmp(k.group,group)) return true;
+    return false;
+}
+static void psx_title_groups(int section) {
+    const auto* t=g_psx_title_rows;
+    if (!t) return;
+    std::string last;
+    for (size_t i=0;i<t->count;++i) {
+        const char* group=t->rows[i].group;
+        if (last==group || psx_title_group_known(section,group) || !psx_title_rows(section,group,false)) continue;
+        last=group;
+        psx_subgroup(group);
+        psx_title_rows(section,group);
+    }
 }
 /* Options of the title's own mods that are really settings ([shell]
  * general_mods). They sit under System > While you play and nowhere else; the
@@ -706,7 +733,7 @@ static void psx_section_body(LauncherModel* m,const LauncherTheme& th,int sectio
     switch (section) {
     case PSX_SEC_DISPLAY:
         psx_display_part(m,th,PSX_DISPLAY_PART_SCREEN);
-        psx_title_rows(m,section,"Window");
+        psx_title_groups(section);
         break;
     case PSX_SEC_GRAPHICS:
         if (!g_psx_preset_card) draw_psx_presets(m);
@@ -719,22 +746,22 @@ static void psx_section_body(LauncherModel* m,const LauncherTheme& th,int sectio
         if (launcher_model_renderer_offered(m)) {
             psx_subgroup("Hardware");
             psx_display_part(m,th,PSX_DISPLAY_PART_RENDERER);
-            psx_title_rows(m,section,"Hardware");
+            psx_title_rows(section,"Hardware");
         }
         break;
     case PSX_SEC_AUDIO:
         draw_audio_controls(m,th);
+        psx_title_groups(section);   // next to the main volume
         if (m->num_languages>0) psx_group_rows(m,section,"Sound");   // the language group came last
         else psx_rows(m,section,"Sound");
-        if (psx_title_rows(m,section,"Mix",false)) { psx_subgroup("Mix"); psx_title_rows(m,section,"Mix"); }
         psx_package_group(m,"psx.enhancement.enhanced-audio");
         break;
     case PSX_SEC_CONTROLS: psx_controls_body(m,th); break;
     case PSX_SEC_SYSTEM: {
         if (psx_title_general_mods(m,false) || psx_rows(m,section,"While you play",false) ||
-            psx_title_rows(m,section,"While you play",false)) {
+            psx_title_rows(section,"While you play",false)) {
             psx_subgroup("While you play");
-            psx_title_rows(m,section,"While you play");
+            psx_title_rows(section,"While you play");
             psx_title_general_mods(m);
             psx_rows(m,section,"While you play");
         }
@@ -745,7 +772,9 @@ static void psx_section_body(LauncherModel* m,const LauncherTheme& th,int sectio
             psx_rows(m,section,"Starting up");
             bool skip=m->s.skip_launcher!=0;
             if (skip_row && psx_switch("Skip launcher",&skip)) launcher_model_request_skip_toggle(m);
+            psx_title_rows(section,"Starting up");
         }
+        psx_title_groups(section);
         psx_group_rows(m,section,"Memory cards");
         break;
     }
@@ -761,6 +790,7 @@ static void psx_section_body(LauncherModel* m,const LauncherTheme& th,int sectio
         psx_subgroup("Rendering");
         psx_display_part(m,th,PSX_DISPLAY_PART_THREADS);
         psx_rows(m,section,"Rendering");
+        psx_title_groups(section);
         psx_other_rows(m);
         break;
     default: break;
@@ -798,6 +828,7 @@ static void psx_reset_section(LauncherModel* m,int section) {
         launcher_model_set_fullscreen(m,fresh->fullscreen);
         m->s.window_width=fresh->window_width;
         m->s.vsync=fresh->vsync;
+        launcher_menu_size_set(100);
         const auto* p=m->mods;
         for (int i=0,n=p && p->feature_count ? p->feature_count(p->ctx) : 0;i<n;++i) {
             RecompLauncherCModFeature f{};
@@ -870,6 +901,7 @@ struct PsxTabsPage {
     const char* note=nullptr;                   // one quiet line above the rows
     std::function<float(int)> side_w;           // a card beside a tab's rows: its width, 0 for none
     std::function<void(int)> side;
+    bool side_explains=false;                   // it says what a row's tooltip would
 };
 /* names: one entry per tab, null for one left out. Every visit opens on the
  * first one, and `body` draws the chosen tab's rows. */
@@ -943,7 +975,7 @@ static void draw_psx_tabs(PsxTabs& page,const LauncherTheme& th,const std::vecto
         g_psx_card_now={};
     }
     g_psx_card_first={};
-    g_psx_card_shown=side_w>0.0f;
+    g_psx_card_shown=side_w>0.0f && look.side_explains;
     // The new tab's rows fade up into place.
     const float section_in=ui_motion::ease_out(ui_motion::intro(ImGui::GetID("##psx-section-intro"),(ImGuiID)section));
     if (section_in<1.0f) ImGui::SetCursorPosY(ImGui::GetCursorPosY()+(1.0f-section_in)*px(8.0f));
@@ -1052,6 +1084,7 @@ static void psx_preset_side(LauncherModel* m) {
     ImGui::TextColored(col(th.text_muted),"%s",ui_text(selected<0 ? "Custom" : selected ? "Best" : "Faithful"));
     ImGui::BeginDisabled(!psx_preset_available(m));
     const float gap=px(8.0f),w=(ImGui::GetContentRegionAvail().x-gap)*0.5f;
+    bool hovered=false;
     for (int best=0;best<2;++best) {
         const bool on=selected==best;
         if (on) {
@@ -1060,6 +1093,7 @@ static void psx_preset_side(LauncherModel* m) {
             ImGui::PushStyleColor(ImGuiCol_Text,col(th.accent_text));
         }
         if (ImGui::Button(ui_text(best ? "Best" : "Faithful"),ImVec2(w,px(36.0f)))) psx_apply_preset(m,best!=0);
+        hovered|=ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal|ImGuiHoveredFlags_AllowWhenDisabled);
         if (on) ImGui::PopStyleColor(3);
         if (!best) ImGui::SameLine(0,gap);
     }
@@ -1067,9 +1101,7 @@ static void psx_preset_side(LauncherModel* m) {
     std::string words=ui_text("Faithful looks as it did on a PlayStation. Best is sharper and steadier.");
     const std::string mods=psx_preset_mod_names(m);
     if (!mods.empty()) words+=std::string(" ")+ui_text("It also turns on")+" "+mods+".";
-    ImGui::PushStyleColor(ImGuiCol_Text,col(th.text_muted));
-    ImGui::TextWrapped("%s",words.c_str());
-    ImGui::PopStyleColor();
+    if (hovered) row_tooltip(words.c_str());
 }
 // A setting's value in the page's own words.
 static std::string psx_value_text(LauncherModel* m,const std::string& id,const std::string& value) {
@@ -1173,13 +1205,14 @@ static void draw_psx_settings_page(LauncherModel* m,const LauncherTheme& th) {
         g_psx_preset_card=section==PSX_SEC_GRAPHICS && !g_psx_search[0] && room;
         return room ? std::min(px(380.0f),full*0.3f) : 0.0f;
     };
+    look.side_explains=true;
     look.side=[&](int) {
+        if (g_psx_preset_card) {
+            psx_preset_side(m);
+            ImGui::Dummy(ImVec2(0,px(3.0f)));
+            ImGui::Separator();
+        }
         psx_side_card(m);
-        if (!g_psx_preset_card) return;
-        ImGui::Dummy(ImVec2(0,px(4.0f)));
-        ImGui::Separator();
-        ImGui::Dummy(ImVec2(0,px(4.0f)));
-        psx_preset_side(m);
     };
     g_psx_row_strong=true;
     draw_psx_tabs(page,th,names,look,[&](int section) {
