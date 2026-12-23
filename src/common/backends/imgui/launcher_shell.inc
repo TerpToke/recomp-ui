@@ -2835,7 +2835,8 @@ float shell_draw_find_notes(const LauncherTheme& th, ImVec2 o, float w, float li
     const float size = 1.2f, stage_w = w - list_w - gap - px(6.0f);
     const float text_w = std::min(stage_w - pad * 2.0f, px(640.0f));
     const std::vector<std::string> text = shell_wrap_text(e.text, text_w / size, 24);
-    const float h = std::max({px(340.0f), finds->notes * (row + row_gap) + words, room, px(110.0f) + text.size() * line * size * 1.35f});
+    const float need = px(110.0f) + text.size() * line * size * 1.35f;
+    const float h = std::max({px(340.0f), finds->notes * (row + row_gap) + words, room, need});
     float y = o.y;
     for (int i = 0; i < finds->notes; ++i) {
         const ShellFindSpot s = shell_find_button(th, LAUNCHER_FINDS + LAUNCHER_FIND_SOUNDS + 1 + i, f.note_open == i, ImVec2(o.x, y), ImVec2(o.x + list_w, y + row));
@@ -2844,7 +2845,11 @@ float shell_draw_find_notes(const LauncherTheme& th, ImVec2 o, float w, float li
         y += row + row_gap;
     }
     if (finds->notes_about[0]) shell_finds_words(th, finds->notes_about, ImVec2(o.x + px(4.0f), y + px(6.0f)), list_w - px(8.0f), o.y + h);
-    const auto [sa, sb] = shell_find_box(o, w, h, list_w, gap);
+    // A long list scrolls. The note stays in view beside it, so one picked near
+    // the end isn't left above the top of the page.
+    const float down = std::max(0.0f, dl->GetClipRectMin().y - o.y);
+    const float seen = std::max(dl->GetClipRectMax().y - o.y - down, need);
+    const auto [sa, sb] = shell_find_box(ImVec2(o.x, o.y + down), w, std::min(h - down, seen), list_w, gap);
     float ty = shell_find_stage(th, sa, sb, pad, e.title, "") - line + px(14.0f);
     for (const std::string& t : text) {
         shell_text(dl, nullptr, ImVec2(sa.x + pad, ty), imcol(th.text), t.c_str(), nullptr, size);
