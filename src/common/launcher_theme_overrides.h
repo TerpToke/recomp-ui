@@ -106,6 +106,10 @@ const LauncherSound* launcher_theme_game_sound(void);
 //   display_mods = pkg.id, other.id          ; PSX: mod packages whose switches sit
 //                                            ; at the top of Settings > Display
 //                                            ; instead of on the Mods page
+//   general_mods = pkg.id                    ; PSX: mod packages whose options
+//                                            ; also sit at the top of Settings >
+//                                            ; General; the mod stays on the Mods
+//                                            ; page, with its own switch
 //   best_mods    = pkg.id                    ; PSX: mod packages the Best picture
 //                                            ; preset turns on and Faithful off
 typedef struct {
@@ -116,6 +120,7 @@ typedef struct {
     char frame[16];
     char window[24], window_min[24], window_fill[8];
     char display_mods[192];
+    char general_mods[192];
     char best_mods[192];
 } LauncherShell;
 
@@ -123,6 +128,8 @@ int launcher_shell_parse(const char* text, LauncherShell* out);
 const LauncherShell* launcher_theme_game_shell(void);
 /* Whether the title's [shell] display_mods lists this mod package. */
 int launcher_theme_game_display_mod(const char* package);
+/* Whether the title's [shell] general_mods lists this mod package. */
+int launcher_theme_game_general_mod(const char* package);
 /* Whether the title's [shell] best_mods lists this mod package. */
 int launcher_theme_game_best_mod(const char* package);
 /* [shell] style set and frame = borderless: the launcher draws its own title

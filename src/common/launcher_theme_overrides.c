@@ -300,6 +300,7 @@ static int shell_entry(const char* line, const char* end, LauncherShell* out) {
         {"window_min", out->window_min, sizeof out->window_min, 0},
         {"window_fill", out->window_fill, sizeof out->window_fill, 0},
         {"display_mods", out->display_mods, sizeof out->display_mods, 0},
+        {"general_mods", out->general_mods, sizeof out->general_mods, 0},
         {"best_mods", out->best_mods, sizeof out->best_mods, 0},
     };
     for (size_t i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
@@ -348,6 +349,10 @@ static int shell_list_has(const char* list, const char* package) {
 
 int launcher_theme_game_display_mod(const char* package) {
     return shell_list_has(g_game_shell.display_mods, package);
+}
+
+int launcher_theme_game_general_mod(const char* package) {
+    return shell_list_has(g_game_shell.general_mods, package);
 }
 
 int launcher_theme_game_best_mod(const char* package) {
