@@ -1616,6 +1616,11 @@ bool shell_checkbox(const LauncherTheme& th, const char* label, bool* on) {
     return clicked;
 }
 
+// Where that switch starts to stand in the middle of a column `w` wide.
+float shell_checkbox_centred(const char* label, float w) {
+    return std::max(0.0f, (w - ui_switch::width(px(20.0f)) - px(12.0f) - ImGui::CalcTextSize(label).x) * 0.5f);
+}
+
 // ---- what's new ([news]) --------------------------------------------------------
 // A few lines about this version over the save card, from the theme that ships
 // with the build: nothing is fetched. What stands before a line's colon is bold.
@@ -1698,11 +1703,12 @@ float shell_update_height() {
     return shell_update_offered() ? ImGui::GetFrameHeight() + ImGui::GetTextLineHeight() + px(18.0f) : 0.0f;
 }
 
-void shell_draw_update(LauncherModel* m, const LauncherTheme& th, ImVec2 at) {
+void shell_draw_update(LauncherModel* m, const LauncherTheme& th, ImVec2 at, float width) {
     if (!shell_update_offered()) return;
-    ImGui::SetCursorScreenPos(at);
+    const char* check = ui_text("Check for updates when the launcher opens");
+    ImGui::SetCursorScreenPos(ImVec2(at.x + shell_checkbox_centred(check, width), at.y));
     bool on = launcher_update_enabled() != 0;
-    if (shell_checkbox(th, ui_text("Check for updates when the launcher opens"), &on)) {
+    if (shell_checkbox(th, check, &on)) {
         launcher_update_set_enabled(on ? 1 : 0);
         if (on) launcher_update_check();
     }
@@ -1710,7 +1716,9 @@ void shell_draw_update(LauncherModel* m, const LauncherTheme& th, ImVec2 at) {
         ImGui::SetTooltip("%s", ui_text("Asks GitHub for a newer release. Nothing is downloaded until you choose to update."));
     LauncherUpdateStatus st;
     launcher_update_get_status(&st);
-    ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + ImGui::GetFrameHeight() + px(8.0f)));
+    // Centred on the width this line had last frame: its buttons come and go.
+    static float s_line_w = 0.0f;
+    ImGui::SetCursorScreenPos(ImVec2(at.x + std::max(0.0f, (width - s_line_w) * 0.5f), at.y + ImGui::GetFrameHeight() + px(8.0f)));
     char line[256];
     auto muted = [&](const char* t) {
         ImGui::PushStyleColor(ImGuiCol_Text, col(th.text_muted));
@@ -1719,6 +1727,7 @@ void shell_draw_update(LauncherModel* m, const LauncherTheme& th, ImVec2 at) {
     };
     // Turned off: say nothing more, unless a download is under way or ready.
     if (!on && st.state != LAUNCHER_UPDATE_DOWNLOADING && st.state != LAUNCHER_UPDATE_READY) return;
+    ImGui::BeginGroup();
     switch (st.state) {
     case LAUNCHER_UPDATE_IDLE:
         if (on) muted(ui_text("Looking for updates..."));
@@ -1768,6 +1777,10 @@ void shell_draw_update(LauncherModel* m, const LauncherTheme& th, ImVec2 at) {
         if (ImGui::SmallButton(ui_text("Try again"))) launcher_update_check();
         break;
     }
+    ImGui::EndGroup();
+    const float line_w = ImGui::GetItemRectSize().x;
+    if (std::fabs(line_w - s_line_w) > 0.5f) ui_motion::mark_busy();   // one more frame, in its place
+    s_line_w = line_w;
     // Keep polling while a worker thread may change the line.
     if (st.state == LAUNCHER_UPDATE_CHECKING || st.state == LAUNCHER_UPDATE_DOWNLOADING) ui_motion::mark_busy();
 }
@@ -1799,7 +1812,8 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     const bool has_map = shell_map_tex().id && map->stop_count > 0;
     const bool disc_panel = shell_disc_needed(m) && prof;
 
-    // Left: kicker, headline, what the save says, PLAY. The logo stands in
+    // Left: kicker, headline, what the save says, PLAY, all on the middle of
+    // the column the cards below fill. The logo stands in
     // for the cover only while the right column shows neither a map nor a
     // cover (the disc is still to choose), so the page never shows its mark twice.
     const bool show_logo = g_shell_art.logo.id && (disc_panel || (!has_map && !g_boxart.id));
@@ -1831,12 +1845,14 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     const float play_h = px(84.0f);
     auto column = [&](float y, bool draw) -> float {   // laid out twice: to measure, then to draw centred
         auto put = [&](ImFont* f, float at, ImU32 c, const char* t, const char* e = nullptr, float k = 1.0f) {
-            return draw ? shell_text(dl, f, ImVec2(o.x, at), c, t, e, k) : shell_text_size(f, t, e, k);
+            const ImVec2 size = shell_text_size(f, t, e, k);
+            return draw ? shell_text(dl, f, ImVec2(o.x + std::floor((left_w - size.x) * 0.5f), at), c, t, e, k) : size;
         };
         if (show_logo) {
             const float lw = std::min(left_w, px(360.0f)), lh = px(150.0f);
             const float k = std::min(lw / g_shell_art.logo.w, lh / g_shell_art.logo.h);
-            if (draw) dl->AddImage(tid(g_shell_art.logo), ImVec2(o.x, y), ImVec2(o.x + g_shell_art.logo.w * k, y + g_shell_art.logo.h * k));
+            const float x = o.x + (left_w - g_shell_art.logo.w * k) * 0.5f;
+            if (draw) dl->AddImage(tid(g_shell_art.logo), ImVec2(x, y), ImVec2(x + g_shell_art.logo.w * k, y + g_shell_art.logo.h * k));
             y += g_shell_art.logo.h * k + px(14.0f);
         }
         y += put(g_shell_kicker, y, imcol(th.accent), kicker).y - px(4.0f);
@@ -1852,14 +1868,15 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
         y += px(10.0f);
         if (!progress.empty()) {
             for (const std::string& line : shell_wrap_text(progress, left_w, 2)) {
-                if (draw) dl->AddText(ImVec2(o.x, y), imcol(th.text_muted), line.c_str());
+                if (draw) dl->AddText(ImVec2(o.x + std::floor((left_w - ImGui::CalcTextSize(line.c_str()).x) * 0.5f), y), imcol(th.text_muted), line.c_str());
                 y += ImGui::GetTextLineHeight();
             }
         }
         y += px(30.0f);
         if (draw) {
-            ImGui::SetCursorScreenPos(ImVec2(o.x, y));
-            rui_play_cta(m, ImVec2(std::min(px(340.0f), left_w), play_h), true);
+            const float play_w = std::min(px(340.0f), left_w);
+            ImGui::SetCursorScreenPos(ImVec2(o.x + (left_w - play_w) * 0.5f, y));
+            rui_play_cta(m, ImVec2(play_w, play_h), true);
         }
         y += play_h + px(18.0f);
         return y + ImGui::GetFrameHeight() + shell_update_height();
@@ -1886,13 +1903,19 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
         ImGui::Dummy(ImVec2(1.0f, 1.0f));
         return;
     }
-    ImGui::SetCursorScreenPos(ImVec2(o.x + px(4.0f), y));
-    if (!is_ps2_host(m) && (!s_host_controls || !s_host_controls->hide_skip_launcher)) {
+    const bool skip_row = !is_ps2_host(m) && (!s_host_controls || !s_host_controls->hide_skip_launcher);
+    const bool replay_row = launcher_model_record_replay_available(m);
+    const char* skip_text = ui_text("Skip the launcher next time");
+    float skip_x = shell_checkbox_centred(skip_row ? skip_text : ui_text("Record replay"), left_w);
+    if (skip_row && replay_row)   // side by side: half of what the second adds
+        skip_x = std::max(0.0f, skip_x - (px(24.0f + 12.0f) + ui_switch::width(px(20.0f)) + ImGui::CalcTextSize(ui_text("Record replay")).x) * 0.5f);
+    ImGui::SetCursorScreenPos(ImVec2(o.x + skip_x, y));
+    if (skip_row) {
         bool skip = m->s.skip_launcher != 0;
-        if (shell_checkbox(th, ui_text("Skip the launcher next time"), &skip)) launcher_model_request_skip_toggle(m);
+        if (shell_checkbox(th, skip_text, &skip)) launcher_model_request_skip_toggle(m);
     }
-    if (launcher_model_record_replay_available(m)) {
-        ImGui::SameLine(0, px(24.0f));
+    if (replay_row) {
+        if (skip_row) ImGui::SameLine(0, px(24.0f));
         bool rec = m->s.record_replay != 0;
         if (shell_checkbox(th, ui_text("Record replay"), &rec)) launcher_model_toggle_record_replay(m);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
@@ -1901,7 +1924,7 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
         }
     }
 
-    shell_draw_update(m, th, ImVec2(o.x + px(4.0f), y + ImGui::GetFrameHeight() + px(10.0f)));
+    shell_draw_update(m, th, ImVec2(o.x, y + ImGui::GetFrameHeight() + px(10.0f)), left_w);
     if (news_lines > 0) {
         shell_card_rect(dl, th, news_at, ImVec2(news_at.x + left_w, news_at.y + news_h));
         shell_news_height(news, left_w, news_lines, true, th, news_at);
