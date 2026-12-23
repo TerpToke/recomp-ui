@@ -45,7 +45,7 @@ typedef struct {
 
 // Width over height of the space the model needs over poses first..last,
 // whichever way it is turned.
-float psx_model_aspect(PsxModel* a, int first, int last);
+float psx_model_aspect(PsxModel* a, int first, int last, int in_place);
 
 // The ground under the model's feet, as an ellipse in a w x h picture of `view`:
 // centre x, centre y, half its width, half its height.
@@ -54,6 +54,12 @@ void psx_model_floor(PsxModel* a, const PsxModelView* view, float w, float h, fl
 // Draws into `rgba` (w*h*4 bytes, straight alpha, clear where the model isn't).
 // Returns 1 on success, 0 when out of memory or given a bad size.
 int psx_model_render(PsxModel* a, const PsxModelView* view, uint8_t* rgba, int w, int h);
+
+// The same picture, with the filling shared between threads. `share` calls
+// band(job, i) once for every i in 0..bands-1, on whichever threads and in any
+// order, and returns when all are done. Most of the time a picture takes is in there.
+typedef void (*PsxModelShare)(void (*band)(void* job, int i), void* job, int bands);
+int psx_model_render_shared(PsxModel* a, const PsxModelView* view, uint8_t* rgba, int w, int h, PsxModelShare share);
 
 #ifdef __cplusplus
 }

@@ -51,6 +51,7 @@ struct PsxModel {
     float* depth;         // drawing scratch, grown as needed
     uint8_t* color;
     size_t scratch;
+    struct PsxModelFace* faces;   // the triangles in the picture being drawn
 };
 
 extern const PsxModelFormat psx_model_3dactor;   // Wild Thornberrys: Animal Adventures
