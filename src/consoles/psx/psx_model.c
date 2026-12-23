@@ -174,7 +174,8 @@ typedef struct {
     uint8_t* rgba;
     int w, h;             // the picture
     int dw, dh;           // drawn at this size
-    int console;
+    int console;          // textures uncorrected
+    int smooth;           // and blended between their pixels
     int faces;
     int x0, x1, y0, y1;   // the drawn pixels the model can touch
 } Job;
@@ -197,9 +198,28 @@ static int place(PsxModelFace* f, int w, int h, const float light[3]) {
     return 1;
 }
 
+// The colour between a texture's pixels at u, v. See-through neighbours count
+// as `own`, so edges don't pick up the colour behind them.
+static void blend_texels(const PsxModelTexture* tex, float u, float v, const uint8_t* own, uint8_t out[4]) {
+    u = fmaxf(0.0f, u - 0.5f);
+    v = fmaxf(0.0f, v - 0.5f);
+    const int x = (int)u < tex->w - 1 ? (int)u : tex->w - 1, y = (int)v < tex->h - 1 ? (int)v : tex->h - 1;
+    const float fx = fminf(1.0f, u - (float)x), fy = fminf(1.0f, v - (float)y);
+    float sum[3] = {0.0f, 0.0f, 0.0f};
+    for (int k = 0; k < 4; ++k) {
+        const int tx = x + (k & 1) < tex->w ? x + (k & 1) : tex->w - 1, ty = y + (k >> 1) < tex->h ? y + (k >> 1) : tex->h - 1;
+        const uint8_t* s = tex->rgba + ((size_t)ty * (size_t)tex->w + (size_t)tx) * 4;
+        if (!s[3]) s = own;
+        const float part = (k & 1 ? fx : 1.0f - fx) * (k >> 1 ? fy : 1.0f - fy);
+        for (int i = 0; i < 3; ++i) sum[i] += part * (float)s[i];
+    }
+    for (int i = 0; i < 3; ++i) out[i] = (uint8_t)(sum[i] + 0.5f);
+    out[3] = 255;
+}
+
 // Rows top..bottom of one triangle into the depth and colour buffers.
 // `console` skips perspective correction on the texture, as the hardware did.
-static void raster(PsxModel* a, int w, const PsxModelFace* f, int top, int bottom, int console) {
+static void raster(PsxModel* a, int w, const PsxModelFace* f, int top, int bottom, int console, int smooth) {
     const Corner* c = f->c;
     const PsxModelTexture* tex = f->tex;
     const float inv = 1.0f / ((c[1].x - c[0].x) * (c[2].y - c[0].y) - (c[2].x - c[0].x) * (c[1].y - c[0].y));
@@ -245,6 +265,7 @@ static void raster(PsxModel* a, int w, const PsxModelFace* f, int top, int botto
             // What lies past the end is worked out and dropped.
             float depth[STEP];
             int across[STEP], down[STEP];
+            float su[STEP], sv[STEP];
             for (int i = 0; i < STEP; ++i) {
                 const float px = (float)(x + i) + 0.5f - c0x;
                 const float b1 = w1x * px + r1, b2 = w2x * px + r2, b0 = 1.0f - b1 - b2;
@@ -255,6 +276,8 @@ static void raster(PsxModel* a, int w, const PsxModelFace* f, int top, int botto
                 tu = tu > 0.0f ? tu : 0.0f;
                 tv = tv > 0.0f ? tv : 0.0f;
                 depth[i] = iz;
+                su[i] = tu;
+                sv[i] = tv;
                 across[i] = (int)(tu < right ? tu : right);
                 down[i] = (int)(tv < low ? tv : low);
             }
@@ -263,6 +286,8 @@ static void raster(PsxModel* a, int w, const PsxModelFace* f, int top, int botto
                 if (depth[i] <= zrow[x + i]) continue;   // larger is nearer
                 const uint8_t* s = tex->rgba + ((size_t)down[i] * (size_t)tex->w + (size_t)across[i]) * 4;
                 if (!s[3]) continue;
+                uint8_t mixed[4];
+                if (smooth) { blend_texels(tex, su[i], sv[i], s, mixed); s = mixed; }
                 zrow[x + i] = depth[i];
                 uint8_t* o = crow + 4 * (size_t)(x + i);
                 const unsigned r = (s[0] * f->mul[0]) >> 8, g = (s[1] * f->mul[1]) >> 8, b = (s[2] * f->mul[2]) >> 8;
@@ -286,7 +311,7 @@ static void fill(const Job* j, int top, int bottom) {
         memset(j->a->depth + at, 0, across * sizeof(float));
         memset(j->a->color + at * 4, 0, across * 4);
     }
-    for (int i = 0; i < j->faces; ++i) raster(j->a, j->dw, &j->a->faces[i], top, bottom, j->console);
+    for (int i = 0; i < j->faces; ++i) raster(j->a, j->dw, &j->a->faces[i], top, bottom, j->console, j->smooth);
 }
 
 // One band of the smooth picture: filled at twice the size, then averaged down.
@@ -368,12 +393,17 @@ int psx_model_render_shared(PsxModel* a, const PsxModelView* view, uint8_t* rgba
     // Drawn at twice the size and averaged down for smooth edges; as the
     // console would, about 160 lines tall (a close-up on its 240-line screen) and blown up in
     // whole pixels.
-    const int block = view->console ? ((h + 80) / 160 > 1 ? (h + 80) / 160 : 1) : 1;
-    const int over = view->console ? 1 : 2;
+    const int raw = view->raw & PSX_MODEL_RAW;
+    const int block = raw ? 1 : view->console ? ((h + 80) / 160 > 1 ? (h + 80) / 160 : 1) : 1;
+    const int over = view->console || raw ? 1 : 2;
     const int dw = (w + block - 1) / block * over, dh = (h + block - 1) / block * over;
     const size_t pixels = (size_t)dw * (size_t)dh;
     if (!grow_scratch(a, pixels)) return 0;
-    Job job = {a, rgba, w, h, dw, dh, view->console, 0, dw, -1, dh, -1};
+    Job job = {a, rgba, w, h, dw, dh, raw ? (view->raw & PSX_MODEL_AFFINE) != 0 : view->console,
+               raw && (view->raw & PSX_MODEL_SMOOTH), 0, dw, -1, dh, -1};
+    // How far apart the places are that vertices snap to; 0 = nowhere.
+    const float grid = raw ? (view->raw & PSX_MODEL_SNAP ? (view->lines > 0 ? (float)h / (float)view->lines : 1.0f) : 0.0f)
+                           : view->console ? 1.0f : 0.0f;
 
     const int from = clamp_pose(a, view->from), to = clamp_pose(a, view->to);
     const float blend = from == to ? 0.0f : fminf(1.0f, fmaxf(0.0f, view->blend));
@@ -403,7 +433,7 @@ int psx_model_render_shared(PsxModel* a, const PsxModelView* view, uint8_t* rgba
             const float s = cam.scale / depth;
             c[j].x = (float)dw * 0.5f + rx * s;
             c[j].y = (float)dh * 0.5f - ry * s;
-            if (view->console) { c[j].x = floorf(c[j].x); c[j].y = floorf(c[j].y); }
+            if (grid > 0.0f) { c[j].x = floorf(c[j].x / grid) * grid; c[j].y = floorf(c[j].y / grid) * grid; }
             c[j].iz = 1.0f / depth;
             c[j].u = t->u[j];
             c[j].v = t->t[j];
@@ -428,13 +458,13 @@ int psx_model_render_shared(PsxModel* a, const PsxModelView* view, uint8_t* rgba
         if (f->y1 > job.y1) job.y1 = f->y1;
     }
 
-    if (view->console) {   // small enough not to share out
+    if (view->console || raw) {   // small enough not to share out
         job.x0 = job.y0 = 0;   // all of it is copied below, so all of it is cleared
         job.x1 = dw - 1;
         job.y1 = dh - 1;
         fill(&job, 0, dh - 1);
         static const int dither[4][4] = {{-4, 0, -3, 1}, {2, -2, 3, -1}, {-3, 1, -4, 0}, {3, -1, 2, -2}};   // the GPU's own
-        for (int y = 0; y < dh; ++y)
+        for (int y = 0; !raw && y < dh; ++y)
             for (int x = 0; x < dw; ++x) {
                 uint8_t* p = a->color + ((size_t)y * (size_t)dw + (size_t)x) * 4;
                 for (int i = 0; p[3] && i < 3; ++i) {

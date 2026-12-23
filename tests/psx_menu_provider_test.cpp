@@ -9,6 +9,8 @@
 #include "psx_menu_host.h"
 #include "recomp_launcher.h"
 #include "recomp_runtime_ui.h"
+#include "common/launcher_menu_size.h"
+#include "common/recomp_runtime_ui_internal.h"
 #include "recomp_ui_psx_menu.h"
 #include "../src/consoles/psx/psx_menu_provider_internal.h"
 #include "common/recomp_runtime_ui_internal.h"
@@ -322,6 +324,35 @@ int main() {
     CHECK(!p->is_open(p->ctx));
 #endif
 #endif
+
+    // Menu size: a row of its own, saved where the launcher reads it too, and
+    // applied to the open menu at once.
+    {
+        const char *file = "psx_menu_provider_test_menu.ini";
+        std::remove(file);
+        launcher_menu_size_use_file(file);
+        CHECK(launcher_menu_size() == 100);
+        in(T);
+        CHECK(go("Display", RECOMP_RUNTIME_UI_KEY_MENU_SIZE));
+        CHECK(rui_psx::model()->scale == 1.0f);
+        in(R);
+        CHECK(launcher_menu_size() == 125 && rui_psx::model()->scale == 1.25f);
+        in(R);
+        launcher_menu_size_use_file(file);   // as the next start reads it
+        CHECK(launcher_menu_size() == 150);
+        in(R);
+        CHECK(launcher_menu_size() == 100);
+        launcher_menu_size_set(1000);
+        CHECK(launcher_menu_size() == 150);
+        launcher_menu_size_set(100);
+        in(T);
+        std::remove(file);
+        // It never asks for more room than the window has.
+        CHECK(recomp_runtime_ui_desktop_scale(1280, 720, 1.5f) == 1.5f);
+        CHECK(recomp_runtime_ui_desktop_scale(3840, 2160, 1.5f) == 4.5f);
+        CHECK(recomp_runtime_ui_desktop_scale(320, 240, 1.5f) == 1.0f);
+        CHECK(recomp_runtime_ui_desktop_scale(640, 480, 1.5f) < 1.15f);
+    }
 
     // Detach while open drops the pause.
     in(T);

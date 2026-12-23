@@ -95,7 +95,7 @@ int main(void) {
      * octave up for a beat, a beat of rest, then low C. */
     static const uint8_t seq[] = {'p', 'Q', 'E', 'S', 0, 0, 0, 1, 0, 100, 0x07, 0xA1, 0x20, 4, 2,
         0, 0xC0, 3, 100, 0x90, 72, 127, 100, 72, 0, 100, 60, 127, 100, 60, 0, 0, 0xFF, 0x2F, 0};
-    expect(psx_vab_play(v, seq, sizeof seq, &s), "a tune");
+    expect(psx_vab_play(v, seq, sizeof seq, 0, 0, &s), "a tune");
     const int beat = 22050;
     expect(loudest(&s, 1, 0, 100) > 1000, "starts on its first note");
     expect(abs(crossings(&s, 1, 100, beat) - (beat - 100) * 2 * 2 / 28) < 8, "an octave up is twice as fast");
@@ -104,8 +104,23 @@ int main(void) {
     expect(loudest(&s, 0, 0, s.frames) <= 26000 && loudest(&s, 1, 0, s.frames) <= 26000, "doesn't clip");
     psx_xa_free(&s);
 
+    /* One part of two, and another speed. Channel 1 plays C, then channel 2 a
+     * beat later, both on the same program. */
+    static const uint8_t two[] = {'p', 'Q', 'E', 'S', 0, 0, 0, 1, 0, 100, 0x07, 0xA1, 0x20, 4, 2,
+        0, 0xC0, 3, 0, 0xC1, 3, 0, 0x90, 60, 127, 100, 60, 0, 0, 0x91, 60, 127, 100, 60, 0, 100, 0x90, 60, 127, 100, 60, 0,
+        0, 0xFF, 0x2F, 0};
+    expect(psx_vab_play(v, two, sizeof two, 0, 0, &s) && loudest(&s, 1, beat + 100, beat * 2 - 100) > 1000 &&
+           loudest(&s, 1, beat * 2 + 100, beat * 3 - 100) == 0, "both parts");
+    psx_xa_free(&s);
+    expect(psx_vab_play(v, two, sizeof two, 1, 0, &s) && loudest(&s, 1, 0, 100) > 1000 && loudest(&s, 1, beat + 100, beat * 3 - 100) == 0 &&
+           loudest(&s, 1, beat * 3, beat * 3 + 1000) > 1000, "the second one held back");
+    psx_xa_free(&s);
+    expect(psx_vab_play(v, two, sizeof two, 1, 240, &s) && loudest(&s, 1, beat / 2 + 100, beat * 3 / 2 - 100) == 0 &&
+           loudest(&s, 1, beat * 3 / 2, beat * 3 / 2 + 1000) > 1000, "twice as fast");
+    psx_xa_free(&s);
+
     /* Cut short or scrambled, it has to say no or play what's there. */
-    for (size_t n = 0; n < sizeof seq; ++n) if (psx_vab_play(v, seq, n, &s)) psx_xa_free(&s);
+    for (size_t n = 0; n < sizeof seq; ++n) if (psx_vab_play(v, seq, n, 0, 0, &s)) psx_xa_free(&s);
     psx_vab_free(v);
     for (size_t n = 0; n < HEAD; n += 97) expect(!psx_vab_parse(vh, n, vb, sizeof vb), "half a header");
     psx_vab_free(psx_vab_parse(vh, HEAD, vb, 100));
@@ -123,7 +138,7 @@ int main(void) {
         noisy[15 + (seed >> 9) % (sizeof seq - 15)] = (uint8_t)(seed >> 20);
         if (!(v = psx_vab_parse(vh, HEAD, vb, sizeof vb))) continue;
         for (int i = 0; i < psx_vab_sounds(v); ++i) if (psx_vab_sound(v, i, &s)) psx_xa_free(&s);
-        if (psx_vab_play(v, noisy, sizeof noisy, &s)) psx_xa_free(&s);
+        if (psx_vab_play(v, noisy, sizeof noisy, 0, 0, &s)) psx_xa_free(&s);
         psx_vab_free(v);
     }
     if (!failed) puts("psx_vab: ok");

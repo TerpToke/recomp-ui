@@ -31,7 +31,7 @@ struct RecompRuntimeUi {
     size_t row_stack[RECOMP_RUNTIME_UI_MAX_DEPTH]; /* row to restore on Back */
     unsigned status_frames;
     float status_frame_fraction;
-    char status[48];
+    char status[96];
     RecompRuntimeUiItem *owned_items;
     const char **owned_view_choices;
     int *owned_view_values;
@@ -53,10 +53,24 @@ struct RecompRuntimeUi {
      * and a scale for the panel's background. */
     float dim;
     float opacity;
+    float scale;                /* recomp_runtime_ui_set_scale */
     /* recomp_runtime_ui_set_toast: shown while toast_title or toast_body is set. */
     char toast_title[96];
     char toast_body[320];
 };
+
+/* What the desktop ImGui layout's measures are multiplied by in a w x h window:
+ * its size at 720 lines grows with the window, times the player's own `scale`,
+ * which stops where the layout would run out of room. */
+static inline float recomp_runtime_ui_desktop_scale(float w, float h, float scale) {
+    float base = (w < h ? w : h) / 720.0f;
+    if (base < 1.0f) base = 1.0f;
+    if (base > 3.0f) base = 3.0f;
+    float room = w / 560.0f < h / 440.0f ? w / 560.0f : h / 440.0f;
+    if (room < base) room = base;
+    scale *= base;
+    return scale < room ? scale : room;
+}
 
 /* Status lifetimes use nominal 60Hz frame units. ImGui redraws may be much
  * faster while the guest is paused; retain the same human confirmation window. */

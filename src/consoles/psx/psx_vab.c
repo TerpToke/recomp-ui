@@ -369,13 +369,14 @@ int psx_vab_sound(const PsxVab* v, int i, PsxXaSound* out) {
 }
 
 // A .SEQ: a short header, then one MIDI track.
-int psx_vab_play(const PsxVab* v, const uint8_t* seq, size_t size, PsxXaSound* out) {
+int psx_vab_play(const PsxVab* v, const uint8_t* seq, size_t size, unsigned channels, int pace, PsxXaSound* out) {
     if (!out) return 0;
     memset(out, 0, sizeof *out);
     if (!v || !seq || size < 16 || memcmp(seq, "pQES", 4) != 0) return 0;
     const int beat = seq[8] << 8 | seq[9];   // ticks a quarter note
     int tempo = seq[10] << 16 | seq[11] << 8 | seq[12];   // its microseconds
     if (!beat || !tempo) return 0;
+    const double speed = pace > 0 ? pace * (double)tempo / 6e7 : 1.0;
     Player* p = (Player*)malloc(sizeof *p);
     if (!p) return 0;
     player_init(p, v);
@@ -388,7 +389,7 @@ int psx_vab_play(const PsxVab* v, const uint8_t* seq, size_t size, PsxXaSound* o
             wait = wait << 7 | (seq[at] & 127);
             if (!(seq[at++] & 128)) break;
         }
-        due += (double)wait * tempo / beat * RATE / 1e6;
+        due += (double)wait * tempo / beat * RATE / 1e6 / speed;
         if (!p->age) due = 0.0;   // no waiting for the first note
         if (due > MOST) break;
         if ((int)due > p->frames) ok = render(p, (int)due - p->frames);
@@ -409,6 +410,7 @@ int psx_vab_play(const PsxVab* v, const uint8_t* seq, size_t size, PsxXaSound* o
         at += bytes;
         Channel* c = &p->channel[n];
         if (kind == 9 && b) {
+            if (channels && !(channels >> n & 1)) continue;
             for (int i = 0; i < v->tones; ++i) {
                 const Tone* t = &v->tone[i];
                 if (t->program == c->program && a >= t->low && a <= t->high) note_on(p, t, n, a, b);
@@ -439,12 +441,12 @@ int psx_vab_play(const PsxVab* v, const uint8_t* seq, size_t size, PsxXaSound* o
     return ok;
 }
 
-int psx_vab_tune(const PsxVab* v, PsxDisc* d, const char* name, uint32_t seq, PsxXaSound* out) {
+int psx_vab_tune(const PsxVab* v, PsxDisc* d, const char* name, uint32_t seq, unsigned channels, int tempo, PsxXaSound* out) {
     enum { SEQ_MOST = 1 << 18 };   // its own end mark comes well before
     if (out) memset(out, 0, sizeof *out);
     uint8_t* data = d ? (uint8_t*)malloc(SEQ_MOST) : NULL;
     if (!data) return 0;
-    const int ok = psx_vab_play(v, data, psx_disc_read_file(d, name, seq, data, SEQ_MOST), out);
+    const int ok = psx_vab_play(v, data, psx_disc_read_file(d, name, seq, data, SEQ_MOST), channels, tempo, out);
     free(data);
     return ok;
 }

@@ -35,6 +35,12 @@ a GBA core, or recreate a Genesis renderer without the host's lifecycle rules.
 | Writable low-resolution CPU framebuffer | `recomp_runtime_ui_render_argb8888` | Compatibility fallback; compact by design. |
 | Different UI toolkit | Implement a presentation over the shared model | Do not duplicate settings behavior or console policy. |
 
+A `[shell] style = expedition` theme gives the PSX menu the launcher's fonts, logo
+and scene (`runtime_ui_skin.h`); `menu_title` and `menu_kicker` set its heading.
+Without one the menu keeps its stock look. `recomp_runtime_ui_set_scale` enlarges
+the desktop layout; the PSX provider sets it from the player's *Menu size*
+(`launcher_menu_size.h`, saved as `menu_size` in `menu.ini`, shared with the launcher).
+
 The ImGui presentation is responsive: wide windows show persistent section
 navigation beside the selected page; narrow windows use a drill-in hierarchy.
 Both use the same palette, spacing, radius, and semantic colors as the launcher.
@@ -184,7 +190,9 @@ the same.
   Enhanced Audio and Rewind mods (the Mods page; SETTINGS_STANDARD.md).
 - Order: provider rows, then the title's. A title can lay out the whole menu
   with `RecompUiPsxTitleRows.layout` (row key, or a prefix ending in `*`, and
-  the section to file it in): the rows it names come first, in its order.
+  the section to file it in, and optionally another name for it): the rows it
+  names come first, in its order. Use the names and sections of the launcher's
+  Settings (SETTINGS_STANDARD.md, "PSX") so the two menus agree.
 - Opens with F10 or Ctrl+L, or Select + L3; arrows / Enter / Esc or D-pad /
   Cross / Circle navigate. Each opening starts at the first section.
 - Selection: psxrecomp uses it when the title registers no provider, so
