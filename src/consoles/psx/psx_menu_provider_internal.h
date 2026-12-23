@@ -15,6 +15,7 @@ namespace rui_psx {
 std::mutex &lock();
 RecompRuntimeUi *model();           // NULL when not attached
 void input(int recomp_runtime_ui_input);  // caller holds lock()
+bool host_fullscreen();             // borderless or exclusive now; caller holds lock()
 
 // The title's rows and HUD (recomp_ui_psx_menu_set_title_rows), or nullptr.
 // Call with lock() held; the pointer is valid until the lock is released.

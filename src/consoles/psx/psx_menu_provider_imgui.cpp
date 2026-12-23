@@ -8,6 +8,7 @@
 #endif
 
 #if defined(RUI_PSX_HAS_MENU_HOST)
+#include "psx_menu_cursor.h"
 #include "psx_menu_provider_internal.h"
 
 #include "imgui.h"
@@ -226,17 +227,14 @@ int key_input(int key) {
 }
 
 #if defined(LNG_SDL3)
-// The game hides the system pointer while it is fullscreen. The menu shows it
-// for as long as it is open, as the launcher does, and hides it again on the
-// way out only if it was the menu that showed it. Main thread (SDL events).
-bool g_cursor_shown_by_menu = false;
+// psx_menu_cursor.h has the rule. Main thread (SDL events), lock() held.
+MenuCursor g_cursor;
 void sync_cursor(bool open) {
-    if (open && !g_cursor_shown_by_menu && !SDL_CursorVisible()) {
-        SDL_ShowCursor();
-        g_cursor_shown_by_menu = true;
-    } else if (!open && g_cursor_shown_by_menu) {
-        SDL_HideCursor();
-        g_cursor_shown_by_menu = false;
+    if (!open && !g_cursor.shown_by_menu) return;
+    switch (g_cursor.step(open, SDL_CursorVisible(), open || host_fullscreen())) {
+    case CursorStep::Show: SDL_ShowCursor(); break;
+    case CursorStep::Hide: SDL_HideCursor(); break;
+    case CursorStep::None: break;
     }
 }
 #endif
