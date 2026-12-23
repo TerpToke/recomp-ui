@@ -2513,6 +2513,9 @@ float settings_fit_w(const char* row_label, const LauncherTheme& th,
     return w;
 }
 
+/* A settings button's height: a PSX row's button is as tall as a dropdown. */
+static float settings_btn_h() { return g_psx_compact_settings ? ImGui::GetFrameHeight() : px(30); }
+
 /* The widest of a list of labels, as the control draws them (ui_text). */
 template <typename LabelAt>
 float settings_widest_text(int count, LabelAt label_at) {
@@ -6137,7 +6140,7 @@ static void draw_aspect_row(LauncherModel* m, const LauncherTheme& th) {
         ctrl_w += px(8) + ImGui::CalcTextSize("EXPERIMENTAL").x;
     row_label_right(row, th, ctrl_w);
     ImGui::PushID("aspect_ratio");
-    if (ImGui::Button(launcher_model_aspect_label(m), ImVec2(btn_w, px(30))))
+    if (ImGui::Button(launcher_model_aspect_label(m), ImVec2(btn_w, settings_btn_h())))
         launcher_model_cycle_aspect(m);
     if (m->aspect_experimental) {
         ImGui::SameLine(0, px(8));
@@ -6375,7 +6378,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
             row_label_right("Screen layout", th, lw);
             ImGui::PushID("screen_layout");
             if (ImGui::Button(ui_text(launcher_model_display_layout_label(m)),
-                              ImVec2(lw, px(30))))
+                              ImVec2(lw, settings_btn_h())))
                 launcher_model_cycle_display_layout(m);
             ImGui::PopID();
         }
@@ -6390,7 +6393,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
                 launcher_model_cycle_scaling_filter, launcher_model_scaling_filter_label);
             row_label_right("Scaling filter", th, fw);
             if (ImGui::Button(ui_text(launcher_model_scaling_filter_label(m)),
-                              ImVec2(fw, px(30))))
+                              ImVec2(fw, settings_btn_h())))
                 launcher_model_cycle_scaling_filter(m);
         } else if (!m->linear_filter_hidden && (!m->profile || !m->profile->video.hide_legacy_filter)) {
             row_label_right("Linear filtering", th, cb);
@@ -6453,7 +6456,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(col(th.text_muted), "%s", elided);
             ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - bw);
-            if (ImGui::Button(ui_text("Browse"), ImVec2(bw, px(30)))) {
+            if (ImGui::Button(ui_text("Browse"), ImVec2(bw, settings_btn_h()))) {
                 ui_pick_folder(m, "Select HD pack folder (contains hires.txt)",
                                [m](const char* path) {
                                    if (path) launcher_model_set_hdpack_dir(m, path);
@@ -6477,7 +6480,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         const float ww = settings_cycle_w(m, "Window size", th,
             launcher_model_cycle_window_size, launcher_model_window_size_label);
         row_label_right("Window size", th, ww);
-        if (ImGui::Button(ui_text(launcher_model_window_size_label(m)), ImVec2(ww, px(30))))
+        if (ImGui::Button(ui_text(launcher_model_window_size_label(m)), ImVec2(ww, settings_btn_h())))
             launcher_model_cycle_window_size(m);
     } else {
         row_window_scale(m, th);
@@ -6582,7 +6585,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
             launcher_model_cycle_supersampling, launcher_model_supersampling_label);
         row_label_right("Supersampling", th, sw);
         ImGui::PushID("supersampling");
-        if (ImGui::Button(ui_text(launcher_model_supersampling_label(m)), ImVec2(sw, px(30))))
+        if (ImGui::Button(ui_text(launcher_model_supersampling_label(m)), ImVec2(sw, settings_btn_h())))
             launcher_model_cycle_supersampling(m);
         ImGui::PopID();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
@@ -6607,7 +6610,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         row_label_right("Screen layout", th, lw);
         ImGui::PushID("screen_layout");
         if (ImGui::Button(ui_text(launcher_model_display_layout_label(m)),
-                          ImVec2(lw, px(30))))
+                          ImVec2(lw, settings_btn_h())))
             launcher_model_cycle_display_layout(m);
         ImGui::PopID();
     }
@@ -6621,13 +6624,13 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
             launcher_model_cycle_scaling_filter, launcher_model_scaling_filter_label);
         row_label_right("Scaling filter", th, fw);
         if (ImGui::Button(ui_text(launcher_model_scaling_filter_label(m)),
-                          ImVec2(fw, px(30))))
+                          ImVec2(fw, settings_btn_h())))
             launcher_model_cycle_scaling_filter(m);
     } else if (m->has_texture_filter) {
         const float tw = settings_cycle_w(m, "Texture filtering", th,
             launcher_model_toggle_texture_filter, launcher_model_texture_filter_label);
         row_label_right("Texture filtering", th, tw);
-        if (ImGui::Button(ui_text(launcher_model_texture_filter_label(m)), ImVec2(tw, px(30))))
+        if (ImGui::Button(ui_text(launcher_model_texture_filter_label(m)), ImVec2(tw, settings_btn_h())))
             launcher_model_toggle_texture_filter(m);
     } else if (!m->linear_filter_hidden && (!m->profile || !m->profile->video.hide_legacy_filter)) {
         row_label_right("Linear filtering", th, cb);
@@ -6653,7 +6656,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
             launcher_model_cycle_aa, launcher_model_aa_label);
         row_label_right("Antialiasing", th, aw);
         ImGui::PushID("antialiasing");
-        if (ImGui::Button(ui_text(launcher_model_aa_label(m)), ImVec2(aw, px(30))))
+        if (ImGui::Button(ui_text(launcher_model_aa_label(m)), ImVec2(aw, settings_btn_h())))
             launcher_model_cycle_aa(m);
         ImGui::PopID();
     }
@@ -6671,7 +6674,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         if (aa_off) ImGui::BeginDisabled();
         if (ImGui::Button(ui_text(aa_off ? "Nearest"
                                          : launcher_model_fmv_filter_label(m)),
-                          ImVec2(vw, px(30))))
+                          ImVec2(vw, settings_btn_h())))
             launcher_model_cycle_fmv_filter(m);
         if (aa_off) {
             ImGui::EndDisabled();
@@ -6701,7 +6704,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         const float kw = settings_cycle_w(m, "Screen model", th,
             launcher_model_cycle_screen_kind, launcher_model_screen_kind_label);
         row_label_right("Screen model", th, kw);
-        if (ImGui::Button(ui_text(launcher_model_screen_kind_label(m)), ImVec2(kw, px(30))))
+        if (ImGui::Button(ui_text(launcher_model_screen_kind_label(m)), ImVec2(kw, settings_btn_h())))
             launcher_model_cycle_screen_kind(m);
     }
 
@@ -6740,7 +6743,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
             const float pw = settings_cycle_w(m, "Presentation target", th,
                 launcher_model_cycle_interp_fps, launcher_model_interp_fps_label);
             row_label_right("Presentation target", th, pw);
-            if (ImGui::Button(ui_text(launcher_model_interp_fps_label(m)), ImVec2(pw, px(30))))
+            if (ImGui::Button(ui_text(launcher_model_interp_fps_label(m)), ImVec2(pw, settings_btn_h())))
                 launcher_model_cycle_interp_fps(m);
         }
     }
@@ -6791,7 +6794,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         const float bw = settings_cycle_w(m, "Rewind buffer", th,
             launcher_model_cycle_rewind_depth, launcher_model_rewind_depth_label);
         row_label_right("Rewind buffer", th, bw);
-        if (ImGui::Button(ui_text(launcher_model_rewind_depth_label(m)), ImVec2(bw, px(30))))
+        if (ImGui::Button(ui_text(launcher_model_rewind_depth_label(m)), ImVec2(bw, settings_btn_h())))
             launcher_model_cycle_rewind_depth(m);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
             ImGui::SetTooltip(
@@ -6802,7 +6805,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         const float iw = settings_cycle_w(m, "Rewind interval", th,
             launcher_model_cycle_rewind_interval, launcher_model_rewind_interval_label);
         row_label_right("Rewind interval", th, iw);
-        if (ImGui::Button(ui_text(launcher_model_rewind_interval_label(m)), ImVec2(iw, px(30))))
+        if (ImGui::Button(ui_text(launcher_model_rewind_interval_label(m)), ImVec2(iw, settings_btn_h())))
             launcher_model_cycle_rewind_interval(m);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
             ImGui::SetTooltip(
@@ -6920,7 +6923,7 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
             launcher_model_cycle_freq, launcher_model_freq_label);
         row_label_right("Sample rate", th, fw);
         if (ImGui::Button(ui_text(launcher_model_freq_label(m)),
-                          ImVec2(fw, px(30))))
+                          ImVec2(fw, settings_btn_h())))
             launcher_model_cycle_freq(m);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Choose the host audio output sample rate. Game and music speed stay unchanged.");
     }
@@ -7064,7 +7067,7 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(col(th.text_muted), "%s", elided);
             ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - bw);
-            if (ImGui::Button(ui_text("Browse"), ImVec2(bw, px(30)))) {  // px(30) matches the other settings buttons + the row's frame height (px(28) sat the label high)
+            if (ImGui::Button(ui_text("Browse"), ImVec2(bw, settings_btn_h()))) {  // px(30) matches the other settings buttons + the row's frame height (px(28) sat the label high)
                 auto selected_path = [m](const char* path) {
                     if (path) launcher_model_set_msu1_dir(m, path);
                 };
@@ -7085,7 +7088,7 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
         const float lw = settings_cycle_w(m, "Language", th,
             launcher_model_cycle_language, launcher_model_language_label);
         row_label_right("Language", th, lw);
-        if (ImGui::Button(ui_text(launcher_model_language_label(m)), ImVec2(lw, px(30))))
+        if (ImGui::Button(ui_text(launcher_model_language_label(m)), ImVec2(lw, settings_btn_h())))
             launcher_model_cycle_language(m);
     }
     draw_audio_buffer_setting(m, th);
