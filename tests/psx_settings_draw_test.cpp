@@ -363,6 +363,50 @@ static void mods_page(LauncherModel& model,const LauncherTheme& theme,RecompLaun
     assert(mods_on[0] && !mods_on[1] && !mods_on[2]); // looking around changes nothing
     model.mods=saved;game.mods=saved;
 }
+// The card beside the rows: it follows the pointer until a row is clicked, then
+// keeps that one while the pointer crosses others on its way to the card.
+static void chosen_row(const LauncherTheme& theme){
+    auto& io=ImGui::GetIO();
+    static const char* rows[]={"First","Second","Third"};
+    ImVec2 at[3]{};float side_w=300;int section_wanted=0;bool on=false;
+    static PsxTabs page{"psx_chosen"};
+    const auto draw=[&]{
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0,0));ImGui::SetNextWindowSize(ImVec2(probe_width,probe_height));
+        ImGui::Begin("chosen-probe",nullptr,ImGuiWindowFlags_NoSavedSettings);
+        PsxTabsPage look;look.title="";look.kicker="";look.side_explains=true;
+        look.side_w=[&](int){return side_w;};look.side=[](int){ImGui::TextUnformatted("card");};
+        if(ImGui::GetFrameCount()==page.last_frame+1)page.section=section_wanted;
+        draw_psx_tabs(page,theme,{"One","Two"},look,[&](int){
+            for(int i=0;i<3;++i){
+                at[i]=ImGui::GetCursorScreenPos();at[i].x+=4;at[i].y+=6;
+                ImGui::PushID(i);
+                row_label_right(rows[i],theme,ImGui::GetFrameHeight());ImGui::Checkbox("##on",&on);
+                ImGui::PopID();
+            }
+        });
+        ImGui::End();ImGui::Render();
+    };
+    const auto settle=[&]{for(int i=0;i<40;++i)draw();};   // the tab slides in
+    const auto point=[&](int i){io.AddMousePosEvent(at[i].x,at[i].y);draw();draw();};
+    const auto click=[&](int i){point(i);io.AddMouseButtonEvent(0,true);draw();io.AddMouseButtonEvent(0,false);draw();draw();};
+    const auto shows=[&](const char* label){return g_psx_card_now.label==label;};
+    settle();
+    point(0);assert(shows("First"));
+    point(1);assert(shows("Second") && !g_psx_card_chosen);
+    click(1);assert(shows("Second") && g_psx_card_chosen);
+    point(2);point(0);assert(shows("Second"));
+    io.AddMousePosEvent(probe_width-150,at[2].y);draw();draw();assert(shows("Second"));   // over the card
+    click(2);assert(shows("Third"));
+    point(0);assert(shows("Third"));
+    // Another tab starts over, and so does a window with no room for the card.
+    section_wanted=1;settle();assert(!g_psx_card_chosen);
+    point(0);assert(shows("First"));
+    click(1);assert(g_psx_card_chosen);
+    side_w=0;draw();assert(!g_psx_card_chosen);
+    click(2);assert(!g_psx_card_chosen);
+    io.AddMousePosEvent(-1,-1);draw();
+}
 int main() {
     RecompLauncherCModProvider provider{};
     provider.feature_count=features;provider.feature_get=feature;provider.feature_option_get=option;
@@ -453,6 +497,7 @@ int main() {
     hidden_settings(model,theme);
     preset_mods(model,game);
     mods_page(model,theme,game);
+    chosen_row(theme);
     if (const char* folder=std::getenv("RUI_LAYOUT_CAPTURE_DIR")) render_sections(model,theme,folder);
     ImGui::DestroyContext();
     puts("PASS: production Settings drawer Display default/reentry,rows in their own sections,search,hidden settings,every provider control+6 real widgets,preserved values,built-in grouping,plugin boundary;CPU-only");
