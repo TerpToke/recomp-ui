@@ -106,6 +106,10 @@ const LauncherSound* launcher_theme_game_sound(void);
 //   display_mods = pkg.id, other.id          ; PSX: mod packages whose switches sit
 //                                            ; at the top of Settings > Display
 //                                            ; instead of on the Mods page
+//   general_mods = pkg.id                    ; PSX: mod packages whose options
+//                                            ; also sit at the top of Settings >
+//                                            ; General; the mod stays on the Mods
+//                                            ; page, with its own switch
 //   best_mods    = pkg.id                    ; PSX: mod packages the Best picture
 //                                            ; preset turns on and Faithful off
 typedef struct {
@@ -116,6 +120,7 @@ typedef struct {
     char frame[16];
     char window[24], window_min[24], window_fill[8];
     char display_mods[192];
+    char general_mods[192];
     char best_mods[192];
 } LauncherShell;
 
@@ -123,6 +128,8 @@ int launcher_shell_parse(const char* text, LauncherShell* out);
 const LauncherShell* launcher_theme_game_shell(void);
 /* Whether the title's [shell] display_mods lists this mod package. */
 int launcher_theme_game_display_mod(const char* package);
+/* Whether the title's [shell] general_mods lists this mod package. */
+int launcher_theme_game_general_mod(const char* package);
 /* Whether the title's [shell] best_mods lists this mod package. */
 int launcher_theme_game_best_mod(const char* package);
 /* [shell] style set and frame = borderless: the launcher draws its own title
@@ -254,8 +261,9 @@ const LauncherMap* launcher_theme_game_map(void);
 //   kit    = Bongo Sounds, GAME.BAF, 0x2000, 0x1000, What it is.
 //            ; a bank on its own: header, sounds. One entry, a pad each.
 //            ; "0x1000 only 4 5 13" leaves out the rest of the bank, counted
-//            ; from 1 in its own order. A kit with the name of the one before
-//            ; it adds to that one
+//            ; from 1 in its own order, then the sounds nothing in the bank
+//            ; plays. A kit with the name of the one before it adds to
+//            ; that one
 //   picture = Old Map, GAME.BAF, 0x3000, 27680, 512x240, What it is.
 //            ; name, file, offset, size, pixels (an MDEC still), shown 4:3
 //   screen = Old Menu, LEVEL0/TITLE.BZZ, 45@0:0 10@144:32, 512x240, What it is.

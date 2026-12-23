@@ -43,7 +43,10 @@ psxrecomp tracker beads-eio.3.398.)
    A PSX title can show one of its own mods as a switch at the top of
    Settings > Display instead of on the Mods page (`[shell] display_mods` in
    `theme_game.ini`). It is still a mod with the mod's saved state, and still
-   has one control. `[shell] best_mods` makes mods part of the picture presets:
+   has one control. `[shell] general_mods` is for an option a player looks for
+   under General while the mod itself belongs on the Mods page: its option rows
+   show at the top of Settings > General too, and both edit the same saved
+   value. `[shell] best_mods` makes mods part of the picture presets:
    Best turns them on, Faithful turns them off, and nothing changes until the
    player presses one.
 

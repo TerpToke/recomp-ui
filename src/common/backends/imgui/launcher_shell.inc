@@ -2328,6 +2328,30 @@ void shell_finds_poll(LauncherModel* m) {
             if (f.model[i].actor && finds->model[i].move == move) f.open[move] = i;
 }
 
+// Shares a picture's bands between up to four threads, this one included. They
+// live only as long as the picture takes, so nothing is left running behind
+// the page or the game. A thread that can't start leaves its bands to the rest.
+void shell_find_share(void (*band)(void* job, int i), void* job, int bands) {
+    std::atomic<int> next{0};
+    const auto work = [&] { for (int i; (i = next.fetch_add(1)) < bands;) band(job, i); };
+    std::thread helper[3];
+    const int helpers = std::min({3, (int)std::thread::hardware_concurrency() - 1, bands - 1});
+    try {
+        for (int i = 0; i < helpers; ++i) helper[i] = std::thread(work);
+    } catch (const std::system_error&) {}
+    work();
+    for (std::thread& t : helper) if (t.joinable()) t.join();
+}
+
+// Whether the stage is due a new picture: evenly spaced, at the rate nearest
+// 60 a second that doesn't fall short of it. 60 and 120 Hz screens get 60,
+// 75 Hz gets 75, 144 Hz 72.
+bool shell_find_due(double now, double drawn_at) {
+    const float fps = ImGui::GetIO().Framerate;   // the launcher's own, over its last 60 frames
+    const int apart = (int)(fps / 58.0f);         // in those; 58, as screens are 59.94 Hz and timing wavers
+    return drawn_at < 0.0 || apart < 2 || now - drawn_at >= (apart - 0.5) / fps;
+}
+
 // The chosen model in [a, b]: drag turns it, right-drag slides it up and
 // down, the wheel zooms, a double-click puts it back.
 void shell_draw_find(const LauncherTheme& th, const LauncherFind& e, PsxModel* actor, ImVec2 a, ImVec2 b) {
@@ -2390,15 +2414,14 @@ void shell_draw_find(const LauncherTheme& th, const LauncherFind& e, PsxModel* a
     dl->AddEllipseFilled(gc, ImVec2(grx * 0.55f, gry * 0.55f), IM_COL32(0, 0, 0, 70), 0.0f, 40);
     dl->AddEllipse(gc, ImVec2(grx, gry), imcol(th.accent2, 0.30f), 0.0f, 64, px(1.2f));
 
-    // Redrawn at most 60 times a second, and at no more than about a
-    // 900-pixel-high picture; a bigger window stretches that.
+    // At no more than about a 900-pixel-high picture; a bigger window stretches that.
     const double now = ImGui::GetTime();
-    if (f.drawn_at < 0.0 || now - f.drawn_at >= 1.0 / 65.0) {
+    if (shell_find_due(now, f.drawn_at)) {
         const float density = std::max(1.0f, io.DisplayFramebufferScale.y);
         const float most = std::min(1.0f, std::sqrt(900000.0f / (w * h * density * density)));
         const int tw = std::max(1, (int)(w * density * most)), tall = std::max(1, (int)(h * density * most));
         f.pixels.resize((size_t)tw * (size_t)tall * 4u);
-        if (psx_model_render(actor, &v, f.pixels.data(), tw, tall)) launcher_texture_update(&f.stage, f.pixels.data(), tw, tall);
+        if (psx_model_render_shared(actor, &v, f.pixels.data(), tw, tall, shell_find_share)) launcher_texture_update(&f.stage, f.pixels.data(), tw, tall);
         f.drawn_at = now;
     }
     if (f.stage.id) dl->AddImage(tid(f.stage), a, b);

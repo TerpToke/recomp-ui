@@ -122,6 +122,8 @@ extern "C" void recomp_launcher_set_host_frame_hook(RecompLauncherCHostFrame hoo
 #include <functional>
 #include <ctime>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 #if defined(_WIN32)

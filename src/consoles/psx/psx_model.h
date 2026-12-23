@@ -63,6 +63,12 @@ void psx_model_floor(PsxModel* a, const PsxModelView* view, float w, float h, fl
 // Returns 1 on success, 0 when out of memory or given a bad size.
 int psx_model_render(PsxModel* a, const PsxModelView* view, uint8_t* rgba, int w, int h);
 
+// The same picture, with the filling shared between threads. `share` calls
+// band(job, i) once for every i in 0..bands-1, on whichever threads and in any
+// order, and returns when all are done. Most of the time a picture takes is in there.
+typedef void (*PsxModelShare)(void (*band)(void* job, int i), void* job, int bands);
+int psx_model_render_shared(PsxModel* a, const PsxModelView* view, uint8_t* rgba, int w, int h, PsxModelShare share);
+
 #ifdef __cplusplus
 }
 #endif

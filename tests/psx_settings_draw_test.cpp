@@ -211,6 +211,55 @@ static void preset_mods(LauncherModel& model,RecompLauncherCGameInfo& game){
     preset_mod_on=true;assert(psx_current_preset(&model)==-1); // Faithful with the mod on is neither
     model.mods=saved;game.mods=saved;
 }
+// A title's mod whose option also sits under General ([shell] general_mods).
+static bool home_mod_on=true;
+static std::string home_value="old";
+static int general_features(void*){return 10;}
+static int general_feature(void* ctx,int index,RecompLauncherCModFeature* out){
+    if(index<9)return feature(ctx,index,out);
+    if(index!=9)return 0;
+    *out={};out->enabled=home_mod_on;out->option_count=1;
+    std::snprintf(out->package_id,sizeof out->package_id,"a.title.home");
+    std::snprintf(out->id,sizeof out->id,"home");std::snprintf(out->name,sizeof out->name,"Two homes");
+    return 1;
+}
+static int general_option(void* ctx,const char* package,const char* group,int index,RecompLauncherCModOption* out){
+    if(strcmp(package,"a.title.home"))return option(ctx,package,group,index,out);
+    if(index)return 0;
+    *out={};out->type=RECOMP_MOD_OPTION_CHOICE;out->choice_count=2;
+    std::snprintf(out->id,sizeof out->id,"where");std::snprintf(out->label,sizeof out->label,"Home between levels");
+    std::snprintf(out->value,sizeof out->value,"%s",home_value.c_str());
+    return 1;
+}
+static int general_choice(void*,const char*,const char*,const char*,int index,RecompLauncherCModChoice* out){
+    if(index<0 || index>1)return 0;
+    *out={};std::snprintf(out->value,sizeof out->value,"%s",index?"new":"old");
+    std::snprintf(out->label,sizeof out->label,"%s",index?"The new room":"Only the old room (the original game)");
+    return 1;
+}
+static void general_mods(LauncherModel& model,const LauncherTheme& theme,RecompLauncherCGameInfo& game){
+    RecompLauncherCModProvider provider{};
+    provider.feature_count=general_features;provider.feature_get=general_feature;provider.feature_option_get=general_option;
+    provider.feature_choice_get=general_choice;provider.feature_enable=enable;provider.feature_set_option=set;
+    const auto* saved=model.mods;model.mods=&provider;game.mods=&provider;
+    frame(model,theme,false);frame(model,theme);
+    // Nothing moves until the title asks.
+    assert(!has(page_text(model,theme),"Home between levels"));
+    const char* ini="psx_settings_draw_test.ini";
+    {std::ofstream out(ini);out<<"[shell]\nstyle = expedition\ngeneral_mods = a.title.home\n";}
+    launcher_theme_load_game_overrides(ini);std::remove(ini);
+    std::string text=page_text(model,theme);
+    assert(has(text,"Home between levels") && has(text,"Only the old room (the original game)"));
+    assert(text.find("Home between levels")<text.find("BIOS"));
+    assert(!launcher_settings_group("a.title.home")); // still on the Mods page
+    home_value="new";assert(has(page_text(model,theme),"The new room"));
+    home_mod_on=false;assert(has(page_text(model,theme),"Home between levels")); // greyed, not gone
+    home_mod_on=true;home_value="old";
+    click_section(model,theme,PSX_SEC_DISPLAY);assert(!has(page_text(model,theme),"Home between levels"));
+    if (const char* folder=std::getenv("RUI_LAYOUT_CAPTURE_DIR"))
+        render_sections(model,theme,(std::string(folder)+"/general-mods").c_str());
+    model.mods=saved;game.mods=saved;
+}
 int main() {
     RecompLauncherCModProvider provider{};
     provider.feature_count=features;provider.feature_get=feature;provider.feature_option_get=option;
@@ -290,6 +339,7 @@ int main() {
         model.internal_resolution_labels=nullptr;model.internal_resolution_values=nullptr;
         model.num_internal_resolutions=0;model.has_supersampling=had_supersampling;
     }
+    general_mods(model,theme,game);
     preset_mods(model,game);
     if (const char* folder=std::getenv("RUI_LAYOUT_CAPTURE_DIR")) render_sections(model,theme,folder);
     ImGui::DestroyContext();

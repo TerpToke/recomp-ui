@@ -56,6 +56,11 @@ static void expect(int ok, const char* what) {
 }
 static const uint8_t* at(const uint8_t* rgba, int x, int y) { return rgba + (y * W + x) * 4; }
 
+/* Bands in another order than drawn alone, as threads might take them. */
+static void backwards(void (*band)(void* job, int i), void* job, int bands) {
+    while (bands-- > 0) band(job, bands);
+}
+
 int main(void) {
     static uint8_t file[SIZE], rgba[W * H * 4];
     build(file);
@@ -70,6 +75,14 @@ int main(void) {
     expect(left[3] == 255 && left[0] > 150 && left[2] < 60, "red on the viewer's left");
     expect(right[3] == 255 && right[2] > 150 && right[0] < 60, "blue on the viewer's right");
     expect(at(rgba, 2, 2)[3] == 0, "clear around it");
+    static uint8_t shared[W * H * 4];
+    v.zoom = 1.3f;
+    v.yaw = 0.7f;
+    psx_model_render(a, &v, rgba, W, H);
+    memset(shared, 0xAA, sizeof shared);
+    expect(psx_model_render_shared(a, &v, shared, W, H, backwards) && !memcmp(rgba, shared, sizeof shared),
+           "shared out, the same picture");
+    v.zoom = 0.5f;
     v.yaw = 3.14159265f;
     psx_model_render(a, &v, rgba, W, H);
     expect(at(rgba, 25, 32)[2] > 100, "turned round, the sides swap");

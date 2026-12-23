@@ -31,7 +31,7 @@ typedef struct {
 } Tone;
 
 struct PsxVab {
-    int volume, tones;
+    int volume, tones, loose;   // `loose` more follow the tones: see add_loose
     int program_volume[128], program_pan[128];
     Tone* tone;
     Body body[BODIES];
@@ -55,12 +55,38 @@ static int is_header(const uint8_t* vh, size_t size) {
     return size >= VH_FIXED && memcmp(vh, "pBAV", 4) == 0 && r16(vh + 18) >= 1 && r16(vh + 18) <= 128;
 }
 
+// Sounds in the bank that no tone plays. Some still sit in a slot past the
+// end of a program, switched off, which says how fast they ran; the rest get
+// the usual half speed, 22050 Hz.
+static void add_loose(PsxVab* v, const uint8_t* vh, int rows) {
+    unsigned char played[BODIES] = {0};
+    for (int i = 0; i < v->tones; ++i) played[v->tone[i].body] = 1;
+    for (int body = 1; body < BODIES; ++body) {
+        if (played[body] || !v->body[body].frames) continue;
+        Tone* o = &v->tone[v->tones + v->loose++];
+        o->program = v->tone[0].program;
+        o->volume = 127;
+        o->pan = 64;
+        o->center = 72;
+        o->high = 127;
+        o->adsr1 = 0x80FF;   // on at once, and held
+        o->body = body;
+        for (int i = 0; i < rows * TONES; ++i) {
+            const uint8_t* t = vh + VH_FIXED + i * TONE_SIZE;
+            if ((int)r16(t + 22) != body) continue;
+            o->center = t[4];
+            o->shift = t[5];
+            break;
+        }
+    }
+}
+
 PsxVab* psx_vab_parse(const uint8_t* vh, size_t vh_size, const uint8_t* vb, size_t vb_size) {
     if (!vh || !vb || !is_header(vh, vh_size) || vh_size < header_size(vh)) return NULL;
     PsxVab* v = (PsxVab*)calloc(1, sizeof *v);
     if (!v) return NULL;
     const int programs = (int)r16(vh + 18);
-    v->tone = (Tone*)calloc((size_t)programs * TONES, sizeof *v->tone);
+    v->tone = (Tone*)calloc((size_t)programs * TONES + BODIES, sizeof *v->tone);
     if (!v->tone) { free(v); return NULL; }
     v->volume = vh[24];
 
@@ -100,6 +126,7 @@ PsxVab* psx_vab_parse(const uint8_t* vh, size_t vh_size, const uint8_t* vb, size
         ++row;
     }
     if (!v->tones) { psx_vab_free(v); return NULL; }
+    add_loose(v, vh, programs);
     return v;
 }
 
@@ -312,12 +339,12 @@ static int finish(Player* p, float peak, PsxXaSound* out) {
     return out->samples != NULL;
 }
 
-int psx_vab_sounds(const PsxVab* v) { return v ? v->tones : 0; }
+int psx_vab_sounds(const PsxVab* v) { return v ? v->tones + v->loose : 0; }
 
 int psx_vab_sound(const PsxVab* v, int i, PsxXaSound* out) {
     if (!out) return 0;
     memset(out, 0, sizeof *out);
-    if (!v || i < 0 || i >= v->tones) return 0;
+    if (!v || i < 0 || i >= psx_vab_sounds(v)) return 0;
     Player* p = (Player*)malloc(sizeof *p);
     if (!p) return 0;
     player_init(p, v);
