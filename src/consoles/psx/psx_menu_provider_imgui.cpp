@@ -19,13 +19,18 @@
 #include <SDL.h>
 #endif
 
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 
-#include "launcher_theme_overrides.h"   // the title's [sound] palette
+#include "common/launcher_gl.h"         // launcher_image_load_rgba
+#include "common/recomp_runtime_ui_internal.h"
+#include "backends/imgui/runtime_ui_skin.h"
+#include "launcher_theme_overrides.h"   // the title's [sound] palette and [shell]
 #define UI_SOUND_ENGINE                 // SDL is included above
 #include "backends/imgui/ui_sound.h"
 
@@ -39,46 +44,145 @@ uint64_t g_last_ns = 0;
 // The menu's text: the launcher's own Lato (assets/fonts next to the exe),
 // rastered at the size the menu draws it in this window, so it is sharp
 // rather than ImGui's pixel font scaled up. When the window changes size class
-// (windowed <-> fullscreen) the atlas is rebuilt at the new size. Without the
-// font file the menu keeps ImGui's built-in font, as before.
+// (windowed <-> fullscreen) or the player changes Menu size, the atlas is
+// rebuilt at the new size. Without the font file the menu keeps ImGui's
+// built-in font, as before.
+//
+// A title with a launcher shell ([shell] in theme_game.ini) also gets the
+// shell's typefaces, logo and scene here: runtime_ui_skin.h. The pictures go
+// into the same atlas, scaled to the size they are drawn at.
 constexpr float kMenuBodyPx = 15.0f;   // at a 720-line window (runtime_ui_imgui.cpp)
 float g_font_px = 0.0f;                // GL thread; 0 = not built yet
-void *g_font_data = nullptr;           // owned here (SDL_LoadFile), not by the atlas
 
-float menu_font_px(int w, int h) {
-    const float short_axis = (float)(w < h ? w : h);
-    float scale = short_axis / 720.0f;
-    if (scale < 1.0f) scale = 1.0f;
-    if (scale > 3.0f) scale = 3.0f;
-    return std::round(kMenuBodyPx * scale);
+float menu_font_px(const RecompRuntimeUi *ui, int w, int h) {
+    return std::round(kMenuBodyPx * recomp_runtime_ui_desktop_scale((float)w, (float)h, ui->scale));
 }
 
-std::string menu_font_path() {
+std::string menu_asset(const char *rel) {
     std::string dir;
 #if defined(LNG_SDL3)
     if (const char *base = SDL_GetBasePath()) dir = base;   // SDL keeps this one
 #else
     if (char *base = SDL_GetBasePath()) { dir = base; SDL_free(base); }
 #endif
-    return dir + "assets/fonts/LatoLatin-Regular.ttf";
+    return dir + "assets/" + rel;
+}
+
+// Files loaded for the atlas, which reads the fonts again until it is rebuilt.
+std::vector<void *> g_font_files;
+void free_font_files() {
+    for (void *p : g_font_files) SDL_free(p);
+    g_font_files.clear();
+}
+
+ImFont *add_font(const char *rel, float px, const ImWchar *ranges = nullptr) {
+    if (!rel[0]) return nullptr;
+    size_t size = 0;
+    void *data = SDL_LoadFile(menu_asset(rel).c_str(), &size);
+    if (!data) return nullptr;
+    if (!size) { SDL_free(data); return nullptr; }
+    g_font_files.push_back(data);
+    ImFontConfig cfg;
+    cfg.FontDataOwnedByAtlas = false;
+    cfg.OversampleH = 2;
+    cfg.OversampleV = 1;
+    return ImGui::GetIO().Fonts->AddFontFromMemoryTTF(data, (int)size, px, &cfg, ranges);
+}
+
+// A picture for the atlas, averaged down to w x h: RGBA, colour weighted by
+// alpha so a cut-out keeps clean edges.
+struct Picture {
+    int w = 0, h = 0, rect = -1;
+    std::vector<unsigned char> rgba;
+};
+// `rel` to fit `want_h` rows (never enlarged). crop_aspect > 0 keeps only a
+// centred band of that shape.
+Picture load_picture(const char *rel, int want_h, float crop_aspect = 0.0f) {
+    Picture out;
+    int iw = 0, ih = 0;
+    unsigned char *src = rel[0] ? launcher_image_load_rgba(menu_asset(rel).c_str(), &iw, &ih) : nullptr;
+    if (!src) return out;
+    int y0 = 0, sh = ih;
+    if (crop_aspect > 0.0f && (float)iw / crop_aspect < (float)ih) {
+        sh = (int)((float)iw / crop_aspect);
+        y0 = (ih - sh) / 2;
+    }
+    out.h = want_h < sh ? want_h : sh;
+    out.w = (int)((float)iw * (float)out.h / (float)sh + 0.5f);
+    if (out.h < 1) out.h = 1;
+    if (out.w < 1) out.w = 1;
+    out.rgba.resize((size_t)out.w * out.h * 4);
+    for (int y = 0; y < out.h; ++y) {
+        const int sy0 = y0 + (int)((int64_t)y * sh / out.h);
+        const int sy1 = std::max(sy0 + 1, y0 + (int)((int64_t)(y + 1) * sh / out.h));
+        for (int x = 0; x < out.w; ++x) {
+            const int sx0 = (int)((int64_t)x * iw / out.w);
+            const int sx1 = std::max(sx0 + 1, (int)((int64_t)(x + 1) * iw / out.w));
+            uint64_t c[3] = {0, 0, 0}, a = 0;
+            for (int sy = sy0; sy < sy1; ++sy)
+                for (int sx = sx0; sx < sx1; ++sx) {
+                    const unsigned char *p = src + ((size_t)sy * iw + sx) * 4;
+                    for (int i = 0; i < 3; ++i) c[i] += (uint64_t)p[i] * p[3];
+                    a += p[3];
+                }
+            unsigned char *q = &out.rgba[((size_t)y * out.w + x) * 4];
+            for (int i = 0; i < 3; ++i) q[i] = a ? (unsigned char)(c[i] / a) : 0;
+            q[3] = (unsigned char)(a / ((uint64_t)(sy1 - sy0) * (sx1 - sx0)));
+        }
+    }
+    launcher_image_free(src);
+    out.rect = ImGui::GetIO().Fonts->AddCustomRectRegular(out.w, out.h);
+    return out;
+}
+
+RecompRuntimeUiSkin::Picture place_picture(const Picture &p) {
+    RecompRuntimeUiSkin::Picture at;
+    ImFontAtlas *atlas = ImGui::GetIO().Fonts;
+    const ImFontAtlasCustomRect *r = p.rect >= 0 ? atlas->GetCustomRectByIndex(p.rect) : nullptr;
+    unsigned char *pixels = nullptr;
+    int tw = 0, th = 0;
+    if (!r || !r->IsPacked()) return at;
+    atlas->GetTexDataAsRGBA32(&pixels, &tw, &th);
+    if (!pixels) return at;
+    for (int y = 0; y < p.h; ++y)
+        std::memcpy(pixels + ((size_t)(r->Y + y) * tw + r->X) * 4, &p.rgba[(size_t)y * p.w * 4], (size_t)p.w * 4);
+    // Half a texel in, so filtering never reaches a neighbour in the atlas.
+    at.uv0 = ImVec2((r->X + 0.5f) / tw, (r->Y + 0.5f) / th);
+    at.uv1 = ImVec2((r->X + p.w - 0.5f) / tw, (r->Y + p.h - 0.5f) / th);
+    at.aspect = (float)p.w / (float)p.h;
+    return at;
 }
 
 void build_fonts(const RecompUiPsxTitleRows *title, float px) {
     ImGuiIO &io = ImGui::GetIO();
     io.Fonts->Clear();
-    if (g_font_data) { SDL_free(g_font_data); g_font_data = nullptr; }
-    size_t size = 0;
-    g_font_data = SDL_LoadFile(menu_font_path().c_str(), &size);
-    if (g_font_data && size > 0) {
-        ImFontConfig cfg;
-        cfg.FontDataOwnedByAtlas = false;
-        cfg.OversampleH = 2;
-        cfg.OversampleV = 1;
-        io.Fonts->AddFontFromMemoryTTF(g_font_data, (int)size, px, &cfg);
-    }
+    free_font_files();
+    add_font("fonts/LatoLatin-Regular.ttf", px);
     // Then the title's own fonts (its HUD keeps the ones it asks for).
     if (title && title->hud_setup) title->hud_setup(title->context, io.Fonts);
     g_font_px = px;
+
+    const LauncherShell *shell = launcher_theme_game_shell();
+    if (std::strcmp(shell->style, "expedition") != 0) {
+        recomp_runtime_ui_set_skin(nullptr);
+        return;
+    }
+    // The HUD may have added nothing; the atlas must still start with a font.
+    if (io.Fonts->Fonts.empty()) io.Fonts->AddFontDefault();
+    const float scale = px / kMenuBodyPx;
+    static const ImWchar kRanges[] = {0x0020, 0x00FF, 0x2010, 0x2027, 0};
+    RecompRuntimeUiSkin skin;
+    skin.title = add_font(shell->display_font, std::round(skin.kTitlePx * scale), kRanges);
+    skin.kicker = add_font(shell->kicker_font, std::round(skin.kKickerPx * scale), kRanges);
+    skin.bold = add_font("fonts/LatoLatin-Bold.ttf", std::round(skin.kBoldPx * scale), kRanges);
+    skin.heading = shell->menu_title[0] ? shell->menu_title : nullptr;
+    skin.kicker_text = shell->menu_kicker[0] ? shell->menu_kicker : nullptr;
+    const Picture logo = load_picture(shell->logo, (int)(skin.kLogoH * scale + 0.5f));
+    const Picture scene = load_picture(shell->scene, 200, 5.0f);   // only ever seen faintly
+    io.Fonts->Build();
+    skin.logo = place_picture(logo);
+    skin.scene = place_picture(scene);
+    recomp_runtime_ui_set_skin(&skin);
 }
 unsigned g_pad_held = 0;         // main thread
 
@@ -294,7 +398,7 @@ void draw(int w, int h) {
     if (!g_gl_ready) g_gl_ready = ImGui_ImplOpenGL3_Init(nullptr);
     if (!g_gl_ready) { ImGui::SetCurrentContext(prev); return; }
     {   // Fonts before the atlas is built (NewFrame builds it when missing).
-        const float want = menu_font_px(w, h);
+        const float want = menu_font_px(ui, w, h);
         if (g_font_px == 0.0f || std::fabs(want - g_font_px) > 0.5f) {
             if (g_font_px != 0.0f) ImGui_ImplOpenGL3_DestroyFontsTexture();
             build_fonts(title, want);
@@ -351,7 +455,8 @@ void release_gl() {
     g_gl_ready = false;
     g_last_ns = 0;
     g_font_px = 0.0f;
-    if (g_font_data) { SDL_free(g_font_data); g_font_data = nullptr; }
+    recomp_runtime_ui_set_skin(nullptr);   // its fonts went with the context
+    free_font_files();
 }
 
 }  // namespace rui_psx

@@ -49,7 +49,17 @@ typedef struct {
     int texture;         // 1 + the texture to put on every triangle; 0 = each its own
     int console;         // draw it as the console would: coarse pixels, vertices
                          // snapped to them, 15-bit colour, uncorrected textures
+    int raw;             // for a before and after: PSX_MODEL_RAW, one sample a pixel
+                         // with no smoothing or dither, plus what to leave as it was
+    int lines;           // with raw: the console lines the picture is tall, which
+                         // is what vertices snap to (0 = the picture's own)
 } PsxModelView;
+enum {
+    PSX_MODEL_RAW = 1,
+    PSX_MODEL_SNAP = 2,      // vertices on whole console pixels
+    PSX_MODEL_AFFINE = 4,    // textures uncorrected
+    PSX_MODEL_SMOOTH = 8,    // textures blended between their pixels
+};
 
 // Width over height of the space the model needs over poses first..last,
 // whichever way it is turned.

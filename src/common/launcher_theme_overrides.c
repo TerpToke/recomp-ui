@@ -49,6 +49,8 @@ static LauncherShell g_game_shell;
 static LauncherUpdateSource g_game_update;
 static LauncherMap g_game_map;
 static LauncherFinds g_game_finds;
+static LauncherNews g_game_news;
+static LauncherModPictures g_game_mod_pictures;
 
 static void trim(const char** begin, const char** end) {
     while (*begin < *end && isspace((unsigned char)**begin)) ++*begin;
@@ -294,6 +296,8 @@ static int shell_entry(const char* line, const char* end, LauncherShell* out) {
         {"brand", out->brand, sizeof out->brand, 0},
         {"kicker", out->kicker, sizeof out->kicker, 0},
         {"headline", out->headline, sizeof out->headline, 0},
+        {"menu_title", out->menu_title, sizeof out->menu_title, 0},
+        {"menu_kicker", out->menu_kicker, sizeof out->menu_kicker, 0},
         {"best_resolution", out->best_resolution, sizeof out->best_resolution, 0},
         {"frame", out->frame, sizeof out->frame, 0},
         {"window", out->window, sizeof out->window, 0},
@@ -302,6 +306,7 @@ static int shell_entry(const char* line, const char* end, LauncherShell* out) {
         {"display_mods", out->display_mods, sizeof out->display_mods, 0},
         {"general_mods", out->general_mods, sizeof out->general_mods, 0},
         {"best_mods", out->best_mods, sizeof out->best_mods, 0},
+        {"hide_settings", out->hide_settings, sizeof out->hide_settings, 0},
     };
     for (size_t i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
         if (klen != strlen(keys[i].key) || strncmp(kb, keys[i].key, klen) != 0) continue;
@@ -357,6 +362,10 @@ int launcher_theme_game_general_mod(const char* package) {
 
 int launcher_theme_game_best_mod(const char* package) {
     return shell_list_has(g_game_shell.best_mods, package);
+}
+
+int launcher_theme_game_hides_setting(const char* id) {
+    return shell_list_has(g_game_shell.hide_settings, id);
 }
 
 int launcher_theme_game_wants_frameless(void) {
@@ -776,8 +785,9 @@ static int find_track(const char* b, const char* e, LauncherFindSound* s) {
     return 1;
 }
 
-// "name, file, tune, header, sounds[, about]", or without the tune for a kit,
-// whose sounds can end in " only 1 2 3".
+// "name, file, tune, header, sounds[, about]", or without the tune for a kit.
+// A kit's sounds and a tune's start can end in " only 1 2 3", and after that a
+// tune's in " at 120".
 static int find_bank(const char* b, const char* e, int kind, LauncherFindSound* s) {
     memset(s, 0, sizeof *s);
     s->kind = kind;
@@ -788,16 +798,25 @@ static int find_bank(const char* b, const char* e, int kind, LauncherFindSound* 
     copy_field(s->name, sizeof s->name, fb[0], fe[0]);
     copy_field(s->file, sizeof s->file, fb[1], fe[1]);
     if (p) copy_field(s->about, sizeof s->about, p, e);
-    static const char some[] = " only ";
-    const char* only = kind == LAUNCHER_FIND_KIT ? find_word(fb[3], fe[3], some) : NULL;
+    static const char some[] = " only ", pace[] = " at ";
+    const int part = kind == LAUNCHER_FIND_KIT ? 3 : 2;
+    trim(&fb[part], &fe[part]);
+    const char* at = kind == LAUNCHER_FIND_TUNE ? find_word(fb[part], fe[part], pace) : NULL;
+    if (at) {
+        unsigned long tempo = 0;
+        if (!parse_uint(at + sizeof pace - 1, fe[part], 999, &tempo) || !tempo) return 0;
+        s->tempo = (int)tempo;
+        fe[part] = at;
+    }
+    const char* only = find_word(fb[part], fe[part], some);
     if (only) {
-        const char *q = only + sizeof some - 1, *end = fe[3];
-        fe[3] = only;
+        const char *q = only + sizeof some - 1, *end = fe[part];
+        fe[part] = only;
         while (q < end) {
             const char* stop = q;
             while (stop < end && *stop != ' ') ++stop;
             unsigned long which = 0;
-            if (stop > q && (!parse_uint(q, stop, 64, &which) || which == 0)) return 0;
+            if (stop > q && (!parse_uint(q, stop, kind == LAUNCHER_FIND_KIT ? 64 : 16, &which) || which == 0)) return 0;
             if (which) s->only |= 1ull << (which - 1);
             q = stop + 1;
         }
@@ -961,6 +980,96 @@ int launcher_finds_parse(const char* text, LauncherFinds* out) {
 
 const LauncherFinds* launcher_theme_game_finds(void) { return &g_game_finds; }
 
+// Calls entry(key, value, out) for each "key = value" line of one section;
+// returns how many it took.
+typedef int (*SectionEntry)(const char* kb, const char* ke, const char* vb, const char* ve, void* out);
+static int parse_section(const char* text, const char* section, SectionEntry entry, void* out) {
+    const size_t len = strlen(section);
+    int count = 0, in_section = 0;
+    for (const char* p = text; p && *p;) {
+        const char* nl = strchr(p, '\n');
+        const char* end = nl ? nl : p + strlen(p);
+        const char *b = p, *e = end;
+        trim(&b, &e);
+        if (b < e && *b == '[')
+            in_section = (size_t)(e - b) == len && strncmp(b, section, len) == 0;
+        else if (b < e && *b != ';' && in_section) {
+            const char* eq = memchr(b, '=', (size_t)(e - b));
+            int ok = 0;
+            if (eq) {
+                const char *ke = eq, *vb = eq + 1, *ve = e;
+                trim(&b, &ke);
+                trim(&vb, &ve);
+                strip_inline_comment(vb, &ve);
+                ok = vb < ve && entry(b, ke, vb, ve, out);
+            }
+            if (!ok) fprintf(stderr, OVERRIDE_WARN_PREFIX "skipped \"%.*s\"\n", (int)(e - p), p);
+            count += ok;
+        }
+        p = nl ? nl + 1 : end;
+    }
+    return count;
+}
+static int key_is(const char* b, const char* e, const char* key) {
+    return (size_t)(e - b) == strlen(key) && strncmp(b, key, (size_t)(e - b)) == 0;
+}
+
+// ---- [news]
+static int news_entry(const char* kb, const char* ke, const char* vb, const char* ve, void* to) {
+    LauncherNews* n = (LauncherNews*)to;
+    const size_t len = (size_t)(ve - vb);
+    if (key_is(kb, ke, "version") && len < sizeof n->version) { copy_field(n->version, sizeof n->version, vb, ve); return 1; }
+    if (key_is(kb, ke, "more") && len < sizeof n->more && len > 8 && strncmp(vb, "https://", 8) == 0) {
+        copy_field(n->more, sizeof n->more, vb, ve);
+        return 1;
+    }
+    if (key_is(kb, ke, "line") && len < sizeof n->line[0] && n->count < LAUNCHER_NEWS_LINES) {
+        copy_field(n->line[n->count++], sizeof n->line[0], vb, ve);
+        return 1;
+    }
+    return 0;
+}
+int launcher_news_parse(const char* text, LauncherNews* out) {
+    memset(out, 0, sizeof *out);
+    return parse_section(text, "[news]", news_entry, out);
+}
+const LauncherNews* launcher_theme_game_news(void) { return &g_game_news; }
+
+// ---- [mods]
+// "package, file, offset, size, WxH" or "package, art file"
+static int mod_picture_entry(const char* kb, const char* ke, const char* vb, const char* ve, void* to) {
+    LauncherModPictures* all = (LauncherModPictures*)to;
+    if (!key_is(kb, ke, "picture") || all->count >= LAUNCHER_MOD_PICTURES) return 0;
+    LauncherModPicture* m = &all->picture[all->count];
+    memset(m, 0, sizeof *m);
+    LauncherFindPicture disc;
+    if (find_picture(vb, ve, &disc)) {   // the same fields, the package for a name
+        m->disc = 1;
+        copy_field(m->file, sizeof m->file, disc.file, disc.file + strlen(disc.file));
+        m->offset = disc.offset;
+        m->size = disc.size;
+        m->w = disc.w;
+        m->h = disc.h;
+    } else {
+        const char *fb[2], *fe[2], *rest;
+        if (!find_fields(vb, ve, 2, fb, fe, &rest) || rest) return 0;
+        trim(&fb[1], &fe[1]);
+        if (fb[1] == fe[1] || (size_t)(fe[1] - fb[1]) >= sizeof m->file || !shell_path_ok(fb[1], (size_t)(fe[1] - fb[1]))) return 0;
+        copy_field(m->file, sizeof m->file, fb[1], fe[1]);
+    }
+    const char *pb = vb, *pe = (const char*)memchr(vb, ',', (size_t)(ve - vb));
+    trim(&pb, &pe);
+    if (pb == pe || (size_t)(pe - pb) >= sizeof m->package) return 0;
+    copy_field(m->package, sizeof m->package, pb, pe);
+    ++all->count;
+    return 1;
+}
+int launcher_mod_pictures_parse(const char* text, LauncherModPictures* out) {
+    memset(out, 0, sizeof *out);
+    return parse_section(text, "[mods]", mod_picture_entry, out);
+}
+const LauncherModPictures* launcher_theme_game_mod_pictures(void) { return &g_game_mod_pictures; }
+
 void launcher_theme_overrides_apply(const LauncherThemeOverrides* o, LauncherTheme* t) {
     for (int i = 0; i < LAUNCHER_THEME_OVERRIDE_TOKENS; ++i)
         if (o->set_mask & (1u << i))
@@ -986,6 +1095,8 @@ int launcher_theme_load_game_overrides(const char* path) {
     launcher_update_source_parse(text, &g_game_update);
     launcher_map_parse(text, &g_game_map);
     launcher_finds_parse(text, &g_game_finds);
+    launcher_news_parse(text, &g_game_news);
+    launcher_mod_pictures_parse(text, &g_game_mod_pictures);
     free(text);
     g_game_overrides_loaded = 1;
     return count;

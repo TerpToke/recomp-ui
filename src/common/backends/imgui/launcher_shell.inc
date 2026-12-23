@@ -88,15 +88,49 @@ ImVec2 shell_text_size(ImFont* font, const char* text, const char* end = nullptr
 // Loaded on first use, from the draw: the GL context is current there.
 struct ShellArt {
     bool loaded = false;
-    LauncherTexture scene{}, logo{}, icon{}, map{};
+    LauncherTexture scene{}, calm{}, logo{}, icon{}, map{};
 };
 ShellArt g_shell_art;
+
+/* The scene small and soft: colour and light without shapes, for behind the
+ * pages of rows. A quarter of its size, box-blurred three times each way. */
+LauncherTexture shell_soft_picture(const std::string& path) {
+    int w = 0, h = 0;
+    unsigned char* full = launcher_image_load_rgba(path.c_str(), &w, &h);
+    if (!full) return LauncherTexture{};
+    const int step = std::max(1, w / 320), sw = w / step, sh = h / step;
+    std::vector<unsigned char> a((size_t)sw * sh * 4u, 255), b(a);
+    for (int y = 0; y < sh; ++y) for (int x = 0; x < sw; ++x) for (int c = 0; c < 3; ++c) {
+        int sum = 0;
+        for (int v = 0; v < step; ++v) for (int u = 0; u < step; ++u) sum += full[((size_t)(y * step + v) * w + x * step + u) * 4u + c];
+        a[((size_t)y * sw + x) * 4u + c] = (unsigned char)(sum / (step * step));
+    }
+    launcher_image_free(full);
+    const int r = std::max(2, sw / 64);
+    // Along the rows into `b` turned on its side; twice that is both ways.
+    const auto pass = [r](const std::vector<unsigned char>& from, std::vector<unsigned char>& to, int fw, int fh) {
+        for (int y = 0; y < fh; ++y) for (int c = 0; c < 3; ++c) {
+            const auto at = [&](int x) { return (int)from[((size_t)y * fw + std::clamp(x, 0, fw - 1)) * 4u + c]; };
+            int sum = 0;
+            for (int x = -r; x <= r; ++x) sum += at(x);
+            for (int x = 0; x < fw; ++x) {
+                to[((size_t)x * fh + y) * 4u + c] = (unsigned char)(sum / (2 * r + 1));
+                sum += at(x + r + 1) - at(x - r);
+            }
+        }
+    };
+    for (int i = 0; i < 3; ++i) { pass(a, b, sw, sh); pass(b, a, sh, sw); }
+    return launcher_texture_from_rgba(a.data(), sw, sh);
+}
 
 void shell_load_art() {
     if (g_shell_art.loaded) return;
     g_shell_art.loaded = true;
     const LauncherShell* s = launcher_theme_game_shell();
-    if (s->scene[0]) g_shell_art.scene = launcher_texture_load(shell_asset(s->scene).c_str());
+    if (s->scene[0]) {
+        g_shell_art.scene = launcher_texture_load(shell_asset(s->scene).c_str());
+        g_shell_art.calm = shell_soft_picture(shell_asset(s->scene));
+    }
     if (s->logo[0]) g_shell_art.logo = launcher_texture_load(shell_asset(s->logo).c_str());
     if (s->icon[0]) g_shell_art.icon = launcher_texture_load(shell_asset(s->icon).c_str());
     const LauncherMap* map = launcher_theme_game_map();
@@ -141,13 +175,22 @@ void shell_image_fit(ImDrawList* dl, const LauncherTexture& t, ImVec2 mn, ImVec2
 
 // The scene behind the whole window, darkened so text over it stays readable:
 // most on the left, where the Play page's words sit, and along both edges.
-void shell_draw_scene(const LauncherTheme& th, ImVec2 pos, ImVec2 size) {
+// A page of rows and small print gets the soft scene, darker still.
+int shell_active_tab(const LauncherModel* m);
+bool shell_scene_calm(const LauncherModel* m);
+void shell_draw_scene(const LauncherModel* m, const LauncherTheme& th, ImVec2 pos, ImVec2 size) {
     shell_load_art();
     if (!g_shell_art.scene.id) return;
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     const ImVec2 mx(pos.x + size.x, pos.y + size.y);
-    shell_image_cover(dl, g_shell_art.scene, pos, mx);
     const LngColor& bg = th.background;
+    const float calm = g_shell_art.calm.id
+        ? ui_motion::fade(ImGui::GetID("##shell-calm"), shell_scene_calm(m), ui_motion::kSlow) : 0.0f;
+    if (calm < 1.0f) shell_image_cover(dl, g_shell_art.scene, pos, mx);
+    if (calm > 0.0f) {
+        shell_image_cover(dl, g_shell_art.calm, pos, mx, imcol(lng_rgba(1, 1, 1, 1), calm));
+        dl->AddRectFilled(pos, mx, imcol(bg, 0.45f * calm));
+    }
     const float mid = pos.x + size.x * 0.62f;
     dl->AddRectFilledMultiColor(pos, ImVec2(mid, mx.y), imcol(bg, 0.94f), imcol(bg, 0.72f),
                                 imcol(bg, 0.72f), imcol(bg, 0.94f));
@@ -194,6 +237,12 @@ int shell_active_tab(const LauncherModel* m) {
         case LNG_VIEW_LOBBY: return SHELL_TAB_NETPLAY;
         default: return SHELL_TAB_PLAY;
     }
+}
+
+// Every page but Play and the finds, which are pictures themselves.
+bool shell_scene_calm(const LauncherModel* m) {
+    const int tab = shell_active_tab(m);
+    return tab != SHELL_TAB_PLAY && tab != SHELL_TAB_FINDS;
 }
 
 bool shell_tab_offered(const LauncherModel* m, int tab) {
@@ -247,6 +296,8 @@ void shell_open_tab(LauncherModel* m, int tab) {
         default: break;
     }
 }
+
+static void psx_open_controls_page(LauncherModel* m) { shell_open_tab(m, SHELL_TAB_CONTROLS); }
 
 // A glowing dot, the firefly under the open tab.
 void shell_firefly(ImDrawList* dl, ImVec2 c, const LauncherTheme& th, float pulse) {
@@ -1547,39 +1598,83 @@ std::string shell_progress_line(const LauncherMap* map) {
     return out;
 }
 
-// A checkbox in the page's own style: a rounded box that fills orange with a
-// drawn tick when on, the label beside it. The box and label are one button,
-// in the nav order like any other.
+// The launcher's switch (ui_switch.h) with its label beside it. Both are one
+// button, in the nav order like any other.
 bool shell_checkbox(const LauncherTheme& th, const char* label, bool* on) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    const float box = px(22.0f), gap = px(12.0f);
+    const float side = px(20.0f), wide = ui_switch::width(side), gap = px(12.0f);
     const ImVec2 ls = ImGui::CalcTextSize(label);
-    const float h = std::max(box, ls.y);
-    const bool clicked = ImGui::InvisibleButton(label, ImVec2(box + gap + ls.x, h), ImGuiButtonFlags_EnableNav);
+    const float h = std::max(px(22.0f), ls.y);
+    const bool clicked = ImGui::InvisibleButton(label, ImVec2(wide + gap + ls.x, h), ImGuiButtonFlags_EnableNav);
     if (clicked) *on = !*on;
-    const bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused();
-    const float lift = ui_motion::fade(ImGui::GetItemID(), hov);
-    const float fill = ui_motion::fade(ImGui::GetItemID() + 1, *on);
-    const ImVec2 a(p.x, p.y + (h - box) * 0.5f), b(a.x + box, a.y + box);
-    const float r = px(6.0f);
-    dl->AddRectFilled(a, b, imcol(th.control, 0.9f), r);
-    if (fill > 0.0f) dl->AddRectFilled(a, b, imcol(th.accent, fill), r);
-    dl->AddRect(a, b, *on ? imcol(th.accent) : imcol(th.border, 1.0f), r, 0, px(1.5f));
-    if (lift > 0.0f) dl->AddRect(ImVec2(a.x - px(2), a.y - px(2)), ImVec2(b.x + px(2), b.y + px(2)), imcol(th.accent2, 0.45f * lift), r + px(2), 0, px(1.5f));
-    if (fill > 0.05f) {   // the tick draws in as the box fills
-        const float k = std::min(1.0f, fill * 1.2f);
-        const ImVec2 t0(a.x + box * 0.24f, a.y + box * 0.52f), t1(a.x + box * 0.43f, a.y + box * 0.70f), t2(a.x + box * 0.77f, a.y + box * 0.32f);
-        const float first = std::min(1.0f, k * 2.0f), second = std::max(0.0f, k * 2.0f - 1.0f);
-        dl->PathLineTo(t0);
-        dl->PathLineTo(ImVec2(t0.x + (t1.x - t0.x) * first, t0.y + (t1.y - t0.y) * first));
-        if (second > 0.0f) dl->PathLineTo(ImVec2(t1.x + (t2.x - t1.x) * second, t1.y + (t2.y - t1.y) * second));
-        dl->PathStroke(imcol(th.accent_text), 0, px(2.4f));
-    }
+    const float lift = ui_motion::fade(ImGui::GetItemID(), ImGui::IsItemHovered() || ImGui::IsItemFocused());
+    ui_switch::draw(dl, ImVec2(p.x, p.y + (h - side) * 0.5f), side, ui_motion::fade(ImGui::GetItemID() + 1, *on), lift, th);
     LngColor c = th.text_muted;
     c.r += (th.text.r - c.r) * lift; c.g += (th.text.g - c.g) * lift; c.b += (th.text.b - c.b) * lift;
-    dl->AddText(ImVec2(b.x + gap, p.y + (h - ls.y) * 0.5f), imcol(c), label);
+    dl->AddText(ImVec2(p.x + wide + gap, p.y + (h - ls.y) * 0.5f), imcol(c), label);
     return clicked;
+}
+
+// Where that switch starts to stand in the middle of a column `w` wide.
+float shell_checkbox_centred(const char* label, float w) {
+    return std::max(0.0f, (w - ui_switch::width(px(20.0f)) - px(12.0f) - ImGui::CalcTextSize(label).x) * 0.5f);
+}
+
+// ---- what's new ([news]) --------------------------------------------------------
+// A few lines about this version over the save card, from the theme that ships
+// with the build: nothing is fetched. What stands before a line's colon is bold.
+float shell_news_height(const LauncherNews* news, float w, int lines, bool draw, const LauncherTheme& th, ImVec2 o) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float pad = px(18.0f), inner = w - pad * 2.0f, text_x = px(18.0f), line_h = ImGui::GetTextLineHeight();
+    float y = o.y + px(12.0f);
+    const std::string title = news->version[0] ? std::string(ui_text("New in")) + " " + news->version : std::string(ui_text("New in this version"));
+    const float title_h = shell_text_size(g_shell_kicker_sm, title.c_str()).y;
+    if (draw) {
+        shell_text(dl, g_shell_kicker_sm, ImVec2(o.x + pad, y), imcol(th.accent), title.c_str());
+        if (news->more[0]) {
+            const char* link = ui_text("All changes");
+            const ImVec2 ls = shell_text_size(g_shell_bold, link);
+            const ImVec2 at(o.x + w - pad - ls.x, y + (title_h - ls.y) * 0.5f);
+            ImGui::SetCursorScreenPos(at);
+            if (ImGui::InvisibleButton("##shell_news_more", ls, ImGuiButtonFlags_EnableNav)) SDL_OpenURL(news->more);
+            const bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+            if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            shell_text(dl, g_shell_bold, at, imcol(hov ? th.accent : th.text), link);
+        }
+    }
+    y += title_h + px(6.0f);
+    for (int i = 0; i < lines; ++i) {
+        const std::string line = news->line[i];
+        const size_t colon = line.find(':');
+        const std::string lead = colon == std::string::npos ? "" : line.substr(0, colon + 1);
+        const float lead_w = lead.empty() ? 0.0f : shell_text_size(g_shell_bold, lead.c_str()).x + px(6.0f);
+        std::string rest = colon == std::string::npos ? line : line.substr(colon + 1);
+        while (!rest.empty() && rest[0] == ' ') rest.erase(0, 1);
+        if (draw) {   // a small gold diamond, as the map's stamps
+            const ImVec2 c(o.x + pad + px(4.0f), y + line_h * 0.5f);
+            const float r = px(4.0f);
+            dl->AddQuadFilled(ImVec2(c.x, c.y - r), ImVec2(c.x + r, c.y), ImVec2(c.x, c.y + r), ImVec2(c.x - r, c.y), imcol(th.accent2));
+            if (!lead.empty()) shell_text(dl, g_shell_bold, ImVec2(o.x + pad + text_x, y), imcol(th.text), lead.c_str());
+        }
+        // The words run on after the lead, then under it.
+        float room = inner - text_x - lead_w, x = o.x + pad + text_x + lead_w;
+        std::string row;
+        size_t at = 0;
+        while (at < rest.size()) {
+            size_t next = rest.find(' ', at);
+            if (next == std::string::npos) next = rest.size();
+            const std::string word = rest.substr(at, next - at), longer = row.empty() ? word : row + " " + word;
+            if (ImGui::CalcTextSize(longer.c_str()).x > room && !row.empty()) {
+                if (draw) dl->AddText(ImVec2(x, y), imcol(th.text_muted), row.c_str());
+                y += line_h; x = o.x + pad + text_x; room = inner - text_x; row = word;
+            } else row = longer;
+            at = next + 1;
+        }
+        if (draw) dl->AddText(ImVec2(x, y), imcol(th.text_muted), row.c_str());
+        y += line_h + px(5.0f);
+    }
+    return y + px(9.0f) - o.y;
 }
 
 // ---- Play page ----------------------------------------------------------------
@@ -1608,11 +1703,12 @@ float shell_update_height() {
     return shell_update_offered() ? ImGui::GetFrameHeight() + ImGui::GetTextLineHeight() + px(18.0f) : 0.0f;
 }
 
-void shell_draw_update(LauncherModel* m, const LauncherTheme& th, ImVec2 at) {
+void shell_draw_update(LauncherModel* m, const LauncherTheme& th, ImVec2 at, float width) {
     if (!shell_update_offered()) return;
-    ImGui::SetCursorScreenPos(at);
+    const char* check = ui_text("Check for updates when the launcher opens");
+    ImGui::SetCursorScreenPos(ImVec2(at.x + shell_checkbox_centred(check, width), at.y));
     bool on = launcher_update_enabled() != 0;
-    if (shell_checkbox(th, ui_text("Check for updates when the launcher opens"), &on)) {
+    if (shell_checkbox(th, check, &on)) {
         launcher_update_set_enabled(on ? 1 : 0);
         if (on) launcher_update_check();
     }
@@ -1620,7 +1716,9 @@ void shell_draw_update(LauncherModel* m, const LauncherTheme& th, ImVec2 at) {
         ImGui::SetTooltip("%s", ui_text("Asks GitHub for a newer release. Nothing is downloaded until you choose to update."));
     LauncherUpdateStatus st;
     launcher_update_get_status(&st);
-    ImGui::SetCursorScreenPos(ImVec2(at.x, at.y + ImGui::GetFrameHeight() + px(8.0f)));
+    // Centred on the width this line had last frame: its buttons come and go.
+    static float s_line_w = 0.0f;
+    ImGui::SetCursorScreenPos(ImVec2(at.x + std::max(0.0f, (width - s_line_w) * 0.5f), at.y + ImGui::GetFrameHeight() + px(8.0f)));
     char line[256];
     auto muted = [&](const char* t) {
         ImGui::PushStyleColor(ImGuiCol_Text, col(th.text_muted));
@@ -1629,6 +1727,7 @@ void shell_draw_update(LauncherModel* m, const LauncherTheme& th, ImVec2 at) {
     };
     // Turned off: say nothing more, unless a download is under way or ready.
     if (!on && st.state != LAUNCHER_UPDATE_DOWNLOADING && st.state != LAUNCHER_UPDATE_READY) return;
+    ImGui::BeginGroup();
     switch (st.state) {
     case LAUNCHER_UPDATE_IDLE:
         if (on) muted(ui_text("Looking for updates..."));
@@ -1678,6 +1777,10 @@ void shell_draw_update(LauncherModel* m, const LauncherTheme& th, ImVec2 at) {
         if (ImGui::SmallButton(ui_text("Try again"))) launcher_update_check();
         break;
     }
+    ImGui::EndGroup();
+    const float line_w = ImGui::GetItemRectSize().x;
+    if (std::fabs(line_w - s_line_w) > 0.5f) ui_motion::mark_busy();   // one more frame, in its place
+    s_line_w = line_w;
     // Keep polling while a worker thread may change the line.
     if (st.state == LAUNCHER_UPDATE_CHECKING || st.state == LAUNCHER_UPDATE_DOWNLOADING) ui_motion::mark_busy();
 }
@@ -1709,7 +1812,8 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     const bool has_map = shell_map_tex().id && map->stop_count > 0;
     const bool disc_panel = shell_disc_needed(m) && prof;
 
-    // Left: kicker, headline, what the save says, PLAY. The logo stands in
+    // Left: kicker, headline, what the save says, PLAY, all on the middle of
+    // the column the cards below fill. The logo stands in
     // for the cover only while the right column shows neither a map nor a
     // cover (the disc is still to choose), so the page never shows its mark twice.
     const bool show_logo = g_shell_art.logo.id && (disc_panel || (!has_map && !g_boxart.id));
@@ -1741,12 +1845,14 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     const float play_h = px(84.0f);
     auto column = [&](float y, bool draw) -> float {   // laid out twice: to measure, then to draw centred
         auto put = [&](ImFont* f, float at, ImU32 c, const char* t, const char* e = nullptr, float k = 1.0f) {
-            return draw ? shell_text(dl, f, ImVec2(o.x, at), c, t, e, k) : shell_text_size(f, t, e, k);
+            const ImVec2 size = shell_text_size(f, t, e, k);
+            return draw ? shell_text(dl, f, ImVec2(o.x + std::floor((left_w - size.x) * 0.5f), at), c, t, e, k) : size;
         };
         if (show_logo) {
             const float lw = std::min(left_w, px(360.0f)), lh = px(150.0f);
             const float k = std::min(lw / g_shell_art.logo.w, lh / g_shell_art.logo.h);
-            if (draw) dl->AddImage(tid(g_shell_art.logo), ImVec2(o.x, y), ImVec2(o.x + g_shell_art.logo.w * k, y + g_shell_art.logo.h * k));
+            const float x = o.x + (left_w - g_shell_art.logo.w * k) * 0.5f;
+            if (draw) dl->AddImage(tid(g_shell_art.logo), ImVec2(x, y), ImVec2(x + g_shell_art.logo.w * k, y + g_shell_art.logo.h * k));
             y += g_shell_art.logo.h * k + px(14.0f);
         }
         y += put(g_shell_kicker, y, imcol(th.accent), kicker).y - px(4.0f);
@@ -1762,20 +1868,32 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
         y += px(10.0f);
         if (!progress.empty()) {
             for (const std::string& line : shell_wrap_text(progress, left_w, 2)) {
-                if (draw) dl->AddText(ImVec2(o.x, y), imcol(th.text_muted), line.c_str());
+                if (draw) dl->AddText(ImVec2(o.x + std::floor((left_w - ImGui::CalcTextSize(line.c_str()).x) * 0.5f), y), imcol(th.text_muted), line.c_str());
                 y += ImGui::GetTextLineHeight();
             }
         }
         y += px(30.0f);
         if (draw) {
-            ImGui::SetCursorScreenPos(ImVec2(o.x, y));
-            rui_play_cta(m, ImVec2(std::min(px(340.0f), left_w), play_h), true);
+            const float play_w = std::min(px(340.0f), left_w);
+            ImGui::SetCursorScreenPos(ImVec2(o.x + (left_w - play_w) * 0.5f, y));
+            rui_play_cta(m, ImVec2(play_w, play_h), true);
         }
         y += play_h + px(18.0f);
         return y + ImGui::GetFrameHeight() + shell_update_height();
     };
-    const float room = bottom_y - o.y - px(24.0f);
+    float room = bottom_y - o.y - px(24.0f);
     const float tall = column(0.0f, false);
+    // What's new sits at the foot of this column, with as many of its lines as
+    // the window has height for; the words above keep the middle of the rest.
+    const LauncherNews* news = launcher_theme_game_news();
+    int news_lines = news->count;
+    float news_h = 0.0f;
+    for (; news_lines > 0; --news_lines) {
+        news_h = shell_news_height(news, left_w, news_lines, false, th, ImVec2(0, 0));
+        if (tall + news_h + px(20.0f) <= room) break;
+    }
+    const ImVec2 news_at(o.x, bottom_y - px(24.0f) - news_h);
+    if (news_lines > 0) room -= news_h + px(20.0f);
     float y = o.y + std::max(0.0f, (room - tall) * 0.5f);   // centred, level with the map beside it
     y = column(y, true) - ImGui::GetFrameHeight() - shell_update_height();
     // PLAY was pressed: the launch is queued, and nothing after it may call
@@ -1785,13 +1903,19 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
         ImGui::Dummy(ImVec2(1.0f, 1.0f));
         return;
     }
-    ImGui::SetCursorScreenPos(ImVec2(o.x + px(4.0f), y));
-    if (!is_ps2_host(m) && (!s_host_controls || !s_host_controls->hide_skip_launcher)) {
+    const bool skip_row = !is_ps2_host(m) && (!s_host_controls || !s_host_controls->hide_skip_launcher);
+    const bool replay_row = launcher_model_record_replay_available(m);
+    const char* skip_text = ui_text("Skip the launcher next time");
+    float skip_x = shell_checkbox_centred(skip_row ? skip_text : ui_text("Record replay"), left_w);
+    if (skip_row && replay_row)   // side by side: half of what the second adds
+        skip_x = std::max(0.0f, skip_x - (px(24.0f + 12.0f) + ui_switch::width(px(20.0f)) + ImGui::CalcTextSize(ui_text("Record replay")).x) * 0.5f);
+    ImGui::SetCursorScreenPos(ImVec2(o.x + skip_x, y));
+    if (skip_row) {
         bool skip = m->s.skip_launcher != 0;
-        if (shell_checkbox(th, ui_text("Skip the launcher next time"), &skip)) launcher_model_request_skip_toggle(m);
+        if (shell_checkbox(th, skip_text, &skip)) launcher_model_request_skip_toggle(m);
     }
-    if (launcher_model_record_replay_available(m)) {
-        ImGui::SameLine(0, px(24.0f));
+    if (replay_row) {
+        if (skip_row) ImGui::SameLine(0, px(24.0f));
         bool rec = m->s.record_replay != 0;
         if (shell_checkbox(th, ui_text("Record replay"), &rec)) launcher_model_toggle_record_replay(m);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
@@ -1800,7 +1924,12 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
         }
     }
 
-    shell_draw_update(m, th, ImVec2(o.x + px(4.0f), y + ImGui::GetFrameHeight() + px(10.0f)));
+    shell_draw_update(m, th, ImVec2(o.x, y + ImGui::GetFrameHeight() + px(10.0f)), left_w);
+    if (news_lines > 0) {
+        shell_card_rect(dl, th, news_at, ImVec2(news_at.x + left_w, news_at.y + news_h));
+        shell_news_height(news, left_w, news_lines, true, th, news_at);
+        room += news_h + px(20.0f);   // the right column's middle is its own
+    }
 
     // Right: the disc while it still needs choosing; else the map (or, for a
     // title without one, the cover), the line under it, and the chips.
@@ -2051,7 +2180,9 @@ void shell_draw_cards_page(LauncherModel* m, const LauncherTheme& th) {
         m, (prof->save.slots > 0 && prof->save.slots <= 2) ? prof->save.slots : 2);
     const float gap = px(24.0f);
     const ImVec2 o = ImGui::GetCursorScreenPos();
-    const float avail_h = ImGui::GetContentRegionAvail().y - px(4.0f);
+    const bool psx = prof->id && !std::strcmp(prof->id, "psx");
+    const float folder_h = psx ? psx_cards_row_height(m) : 0.0f;
+    const float avail_h = ImGui::GetContentRegionAvail().y - px(4.0f) - folder_h;
     const bool side_by_side = slots == 2 && avail_w >= px(440.0f) * 2.0f + gap;
     const float cw = side_by_side ? (avail_w - gap) * 0.5f : avail_w;
     float need = 0.0f;
@@ -2068,6 +2199,12 @@ void shell_draw_cards_page(LauncherModel* m, const LauncherTheme& th) {
     }
     ImGui::SetCursorScreenPos(o);
     ImGui::Dummy(ImVec2(avail_w, y - o.y));
+    if (folder_h > 0.0f) {
+        ImGui::Dummy(ImVec2(0.0f, px(4.0f)));
+        begin_container("cards_folder", ImVec2(std::min(avail_w, px(860.0f)), 0), ImGuiChildFlags_AutoResizeY);
+        draw_psx_cards_row(m);
+        end_container();
+    }
 }
 
 // ---- the finds page ([finds]) ---------------------------------------------------
@@ -2297,7 +2434,7 @@ void shell_finds_poll(LauncherModel* m) {
             if (!file.empty() && psx_bzz_sound(file.data(), file.size(), e.channel, &s)) c = shell_find_clip(s);
         } else if (PsxVab* bank = psx_vab_open(d, e.file, e.vh, e.vb)) {
             if (e.kind == LAUNCHER_FIND_TUNE) {
-                if (psx_vab_tune(bank, d, e.file, e.seq, &s)) c = shell_find_clip(s);
+                if (psx_vab_tune(bank, d, e.file, e.seq, (unsigned)e.only, e.tempo, &s)) c = shell_find_clip(s);
             } else {
                 for (int k = 0; k < psx_vab_sounds(bank); ++k)
                     if ((!e.only || (k < 64 && (e.only >> k & 1))) && psx_vab_sound(bank, k, &s)) c.pads.push_back(shell_find_clip(s));
@@ -2969,7 +3106,8 @@ void shell_draw_dash_tab(LauncherModel* m, const LauncherTheme& th, int tab) {
                 draw_controllers_row(m, th, true);
                 draw_peripherals(m, th);
                 ImGui::Dummy(ImVec2(0, gap));
-                draw_hotkeys_summary(m, th);   // the keys that work mid-game
+                if (prof->id && !std::strcmp(prof->id, "psx")) draw_psx_controls_panel(m, th);
+                else draw_hotkeys_summary(m, th);   // the keys that work mid-game
             } else {
                 p->draw(m, &th);
             }
@@ -3004,7 +3142,8 @@ void shell_draw_body(LauncherModel* m, const LauncherTheme& th, int logical_w) {
             else shell_draw_dash_tab(m, th, g_shell_dash_tab);
             return;
         case LNG_VIEW_MODS:
-            shell_page_title(th, ui_text("Change how it plays"), ui_text("Mods"));
+            // The PSX page draws its own title, as Settings does.
+            if (!psx_mods_page(m)) shell_page_title(th, ui_text("Change how it plays"), ui_text("Mods"));
             draw_mods(m, th);
             return;
         default: break;   // the caller draws the rest as it always has

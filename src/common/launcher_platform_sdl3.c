@@ -83,6 +83,9 @@ static bool window_usable_bounds(SDL_Window* window, SDL_Rect* out) {
     return out->w > 0 && out->h > 0;
 }
 
+#include "launcher_menu_size.h"
+
+static bool policy_bounds(LauncherPlatform* p, SDL_Rect* usable, int* frame_w, int* frame_h);
 #include "launcher_window_policy.h"
 
 // The work area and the frame the window's own decorations take from it, for
@@ -351,6 +354,7 @@ void launcher_platform_refresh_metrics(LauncherPlatform* p) {
         p->logical_w = (int)((float)p->pixel_w / s);
         p->logical_h = (int)((float)p->pixel_h / s);
     }
+    lng_policy_apply_menu_size(p, win_w, win_h);
     if (p->logical_w > 0)
         p->input_scale = (float)win_w / (float)p->logical_w;
     // A move to a monitor with another scale: the floor is in window
