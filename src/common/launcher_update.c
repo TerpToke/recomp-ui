@@ -598,7 +598,7 @@ void launcher_update_download(void) {
 static int player_owned(const wchar_t* rel) {
     static const wchar_t* const names[] = {
         L"settings.toml", L"keybinds.ini", L"input.ini", L"config.ini",
-        L"smashing.ini", L"update.ini", L"disc.cfg", L"moderation.ini",
+        L"smashing.ini", L"update.ini", L"menu.ini", L"disc.cfg", L"moderation.ini",
         L"overlay_captures.json",
     };
     if (!_wcsnicmp(rel, L"saves\\", 6)) return 1;

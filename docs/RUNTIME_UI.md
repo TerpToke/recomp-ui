@@ -35,6 +35,12 @@ a GBA core, or recreate a Genesis renderer without the host's lifecycle rules.
 | Writable low-resolution CPU framebuffer | `recomp_runtime_ui_render_argb8888` | Compatibility fallback; compact by design. |
 | Different UI toolkit | Implement a presentation over the shared model | Do not duplicate settings behavior or console policy. |
 
+A `[shell] style = expedition` theme gives the PSX menu the launcher's fonts, logo
+and scene (`runtime_ui_skin.h`); `menu_title` and `menu_kicker` set its heading.
+Without one the menu keeps its stock look. `recomp_runtime_ui_set_scale` enlarges
+the desktop layout; the PSX provider sets it from the player's *Menu size*
+(`launcher_menu_size.h`, saved as `menu_size` in `menu.ini`, shared with the launcher).
+
 The ImGui presentation is responsive: wide windows show persistent section
 navigation beside the selected page; narrow windows use a drill-in hierarchy.
 Both use the same palette, spacing, radius, and semantic colors as the launcher.

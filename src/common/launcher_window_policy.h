@@ -56,4 +56,32 @@ static void lng_policy_apply_min(LauncherPlatform* p, const SDL_Rect* usable,
     p->min_applied_scale = scale;
 }
 
+// The player's Menu size (launcher_menu_size.h) on top of the display's own
+// scale. A bigger layout needs more room, so it is held back where the screen
+// (a borrowed window: that window) would hold less than the title's smallest
+// layout. Called with logical_w/h and display_scale set for the display alone.
+static void lng_policy_apply_menu_size(LauncherPlatform* p, int win_w, int win_h) {
+    float size = launcher_menu_size_scale();
+    const float need_w = p->min_logical_w > 0 ? (float)p->min_logical_w : 960.0f;
+    const float need_h = p->min_logical_h > 0 ? (float)p->min_logical_h : 640.0f;
+    float room_w = (float)p->logical_w, room_h = (float)p->logical_h;
+    SDL_Rect usable = {0};
+    int frame_w = 0, frame_h = 0;
+    if (size <= 1.0f || win_w <= 0 || win_h <= 0 || room_w <= 0.0f || room_h <= 0.0f) return;
+    if (!p->borrowed_window && policy_bounds(p, &usable, &frame_w, &frame_h)) {
+        // Window coordinates to logical units, at the display's own scale. A
+        // window already bigger than the work area counts as it is.
+        const float fit_w = (float)(usable.w - frame_w) * (float)p->logical_w / (float)win_w;
+        const float fit_h = (float)(usable.h - frame_h) * (float)p->logical_h / (float)win_h;
+        if (fit_w > room_w) room_w = fit_w;
+        if (fit_h > room_h) room_h = fit_h;
+    }
+    if (size > room_w / need_w) size = room_w / need_w;
+    if (size > room_h / need_h) size = room_h / need_h;
+    if (size <= 1.0f) return;
+    p->logical_w = (int)((float)p->logical_w / size);
+    p->logical_h = (int)((float)p->logical_h / size);
+    p->display_scale *= size;
+}
+
 #endif

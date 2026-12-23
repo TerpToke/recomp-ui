@@ -299,6 +299,14 @@ int recomp_runtime_ui_wants_text_input(const RecompRuntimeUi *ui);
 void recomp_runtime_ui_set_backdrop(RecompRuntimeUi *ui, float dim, float opacity);
 
 /*
+ * The player's own size for the menu, on top of how it already grows with the
+ * window: 1 (the default) to 2. Held back where the window is too small for
+ * it. ImGui presentation only; the touch layout has its own size.
+ */
+#define RECOMP_RUNTIME_UI_HAS_SCALE 1
+void recomp_runtime_ui_set_scale(RecompRuntimeUi *ui, float scale);
+
+/*
  * Shows `text` in the footer's status slot for about three seconds, as the
  * menu does for "Saved" -- e.g. "Press again to quit" from a run_action that
  * wants a second press (return 0 from it, or "Done" replaces the text).

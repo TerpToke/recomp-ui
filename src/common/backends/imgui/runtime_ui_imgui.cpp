@@ -9,6 +9,8 @@
 #include "ui_motion.h"   // eased fades and slides (public ImGui API only)
 #include "ui_ambient.h"  // the title's living background, over the dimmed game
 #include "ui_sound.h"    // cues; the host installs the engine (no SDL here)
+#include "ui_switch.h"   // the launcher's on/off switch
+#include "runtime_ui_skin.h"  // a title's own typefaces, logo and scene
 
 #include <algorithm>
 #include <cctype>
@@ -29,10 +31,36 @@ bool g_menu_opened = false;
  * scale (psx_menu_provider_imgui.cpp does) so the text is drawn 1:1. */
 constexpr float kMenuBodyPx = 15.0f;
 
+/* The title's own look (runtime_ui_skin.h), when the host set one. */
+RecompRuntimeUiSkin g_skin_data;
+const RecompRuntimeUiSkin *g_skin = nullptr;
+
+ImU32 fade_u32(const LngColor &c, float alpha) {
+    return ImGui::GetColorU32(ImVec4(c.r, c.g, c.b, c.a * alpha));
+}
+
+/* A skin font by its size at scale 1, or the menu's own font stretched to it. */
+ImVec2 skin_text_size(ImFont *font, float px, const char *text) {
+    return (font ? font : ImGui::GetFont())->CalcTextSizeA(px, FLT_MAX, 0.0f, text);
+}
+void skin_text(ImDrawList *draw, ImFont *font, float px, ImVec2 at, ImU32 color, const char *text) {
+    draw->AddText(font ? font : ImGui::GetFont(), px, at, color, text);
+}
+
 /* A full-width hairline, with a little air above and below. */
 void hairline(const LauncherTheme &theme) {
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const float y = std::floor(p.y + theme.spacing_sm * 0.25f);   // one whole pixel row
+    if (g_skin) {   // the launcher's: gold at both ends
+        const float w = ImGui::GetContentRegionAvail().x;
+        const ImU32 gold = fade_u32(theme.accent2, 0.55f), rest = fade_u32(theme.border, 0.6f);
+        ImGui::GetWindowDrawList()->AddRectFilledMultiColor(
+            ImVec2(p.x, y), ImVec2(p.x + w * 0.5f, y + 1.0f), gold, rest, rest, gold);
+        ImGui::GetWindowDrawList()->AddRectFilledMultiColor(
+            ImVec2(p.x + w * 0.5f, y), ImVec2(p.x + w, y + 1.0f), rest, gold, gold, rest);
+        ImGui::Dummy(ImVec2(0.0f, theme.spacing_sm * 0.5f));
+        return;
+    }
     ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(p.x, y),
                                               ImVec2(p.x + ImGui::GetContentRegionAvail().x, y + 1.0f),
                                               ImGui::ColorConvertFloat4ToU32(ImVec4(
@@ -113,6 +141,20 @@ void accent_tick(ImDrawList *draw, ImVec2 min, ImVec2 max,
 void tracked_title(const char *text, const LauncherTheme &theme) {
     ImDrawList *draw = ImGui::GetWindowDrawList();
     const ImVec2 p = ImGui::GetCursorScreenPos();
+    if (g_skin) {   // the launcher's: handwritten, with a line running out of it
+        const float px = theme.spacing_sm / 8.0f * RecompRuntimeUiSkin::kKickerPx;
+        const ImVec2 size = skin_text_size(g_skin->kicker, px, text);
+        const float w = ImGui::GetContentRegionAvail().x;
+        skin_text(draw, g_skin->kicker, px, p, fade_u32(theme.accent2, 1.0f), text);
+        const float x = p.x + size.x + theme.spacing_md * 0.75f;
+        const float y = std::floor(p.y + size.y * 0.56f);
+        if (x < p.x + w)
+            draw->AddRectFilledMultiColor(ImVec2(x, y), ImVec2(p.x + w, y + 1.0f),
+                                          fade_u32(theme.accent2, 0.6f), fade_u32(theme.accent2, 0.0f),
+                                          fade_u32(theme.accent2, 0.0f), fade_u32(theme.accent2, 0.6f));
+        ImGui::Dummy(ImVec2(size.x, size.y));
+        return;
+    }
     const float h = ImGui::GetTextLineHeight();
     const float tick = std::max(3.0f, theme.spacing_sm * 0.4f);
     draw->AddRectFilled(ImVec2(p.x, p.y + h * 0.12f), ImVec2(p.x + tick, p.y + h * 0.9f),
@@ -128,72 +170,71 @@ void tracked_title(const char *text, const LauncherTheme &theme) {
     ImGui::Dummy(ImVec2(x - p.x, h));
 }
 
-/* The section list, drawn like the launcher's settings sidebar: each entry is
- * one button, the chosen one filled with the accent tick beside it, the others
- * muted until pointed at. The fill is fainter while the rows have the focus.
- * The chosen fill is one pill that slides from entry to entry; a hover fill
- * fades in and out. */
-void draw_sections(RecompRuntimeUi *ui, const LauncherTheme &theme,
-                   bool enter_on_click, float entry_h = 0.0f) {
-    if (entry_h <= 0.0f) entry_h = theme.row_height;
-    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
-    ImDrawList *list = ImGui::GetWindowDrawList();
-    list->ChannelsSplit(2);   // 0: fills and the pill, 1: labels
-    // The chosen entry's top in content space (its box reaches half an item
-    // gap above the list, so it can be negative).
-    bool have_pill = false;
-    float pill_y = 0.0f;
-    ImVec2 pill_size(0.0f, 0.0f);
-    float pill_x = 0.0f;
-    for (size_t index = 0; index < ui->section_count; ++index) {
-        ImGui::PushID(static_cast<int>(index));
-        const bool selected = index == ui->section_index;
-        const bool clicked = ImGui::Selectable("##section", selected, 0,
-                                               ImVec2(0.0f, entry_h));
-        const bool hovered = ImGui::IsItemHovered();
-        {
-            const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
-            const ImGuiID id = ImGui::GetItemID();
-            const float hover = ui_motion::fade(id, hovered && !selected);
-            const float lit = ui_motion::fade(id + 1, selected || hovered);
-            list->ChannelsSetCurrent(0);
-            if (hover > 0.0f)
-                list->AddRectFilled(min, max, u32(theme.control_hovered, 0.6f * hover),
-                                    theme.radius_sm);
-            list->ChannelsSetCurrent(1);
-            if (selected) {
-                have_pill = true;
-                pill_y = min.y - ImGui::GetWindowPos().y + ImGui::GetScrollY();
-                pill_size = ImVec2(max.x - min.x, max.y - min.y);
-                pill_x = min.x;
-            }
-            list->AddText(ImVec2(min.x + theme.spacing_md,
-                                 min.y + (max.y - min.y - ImGui::GetTextLineHeight()) * 0.5f),
-                          mix_u32(theme.text_muted, theme.text, lit),
-                          ui->sections[index]);
-        }
-        if ((clicked || hovered) &&
-            (index != ui->section_index || (clicked && enter_on_click))) {
-            const int was_in_section = ui->in_section;
-            recomp_runtime_ui_enter_section(ui, index);
-            if (!(clicked && enter_on_click)) ui->in_section = was_in_section;
-        }
-        ImGui::PopID();
+/* The control at the right of a skinned row. A setting with values sits in a
+ * box of one width, so every value on the page lines up, with an arrow at each
+ * end for left and right. Returns the box's left edge. */
+constexpr float kValueBoxW = 196.0f;   // at scale 1
+struct ValueBox { ImVec2 min, max; float arrow; };
+ValueBox value_box(ImVec2 row_max, float row_top, const LauncherTheme &theme) {
+    const float unit = theme.spacing_sm / 8.0f;
+    const float h = 32.0f * unit, mid = (row_top + row_max.y) * 0.5f;
+    const float right = row_max.x - theme.spacing_md;
+    return {ImVec2(right - kValueBoxW * unit, std::floor(mid - h * 0.5f)),
+            ImVec2(right, std::floor(mid - h * 0.5f) + h), 30.0f * unit};
+}
+void draw_arrow(ImDrawList *draw, ImVec2 c, float r, int direction, ImU32 color) {
+    const float d = r * (direction < 0 ? -1.0f : 1.0f);
+    // Wound one way for both, or the fill's soft edge turns inside out.
+    if (direction < 0)
+        draw->AddTriangleFilled(ImVec2(c.x + d * 0.8f, c.y), ImVec2(c.x - d * 0.5f, c.y - r),
+                                ImVec2(c.x - d * 0.5f, c.y + r), color);
+    else
+        draw->AddTriangleFilled(ImVec2(c.x + d * 0.8f, c.y), ImVec2(c.x - d * 0.5f, c.y + r),
+                                ImVec2(c.x - d * 0.5f, c.y - r), color);
+}
+/* The arrow the pointer is on: -1, 1, or 0 for neither. */
+int hovered_arrow(const ValueBox &box) {
+    if (!ImGui::IsMouseHoveringRect(box.min, box.max)) return 0;
+    const float x = ImGui::GetIO().MousePos.x;
+    return x < box.min.x + box.arrow ? -1 : x >= box.max.x - box.arrow ? 1 : 0;
+}
+void draw_value_box(ImDrawList *draw, const ValueBox &box, const char *text, const RecompRuntimeUiItem *item,
+                    int value, bool selected, bool enabled, int arrow, float flash, const LauncherTheme &theme) {
+    const float r = theme.radius_sm, alpha = enabled ? 1.0f : 0.45f;
+    draw->AddRectFilled(box.min, box.max, fade_u32(selected ? theme.background : theme.control, 0.85f * alpha), r);
+    if (item->type == RECOMP_RUNTIME_UI_INT && item->maximum - item->minimum >= 10) {
+        // A level (volume): the box fills up with it.
+        const float t = std::clamp((float)(value - item->minimum) / (float)(item->maximum - item->minimum), 0.0f, 1.0f);
+        const float x0 = box.min.x + box.arrow, x1 = box.max.x - box.arrow;
+        const float y0 = box.max.y - (box.max.y - box.min.y) * 0.18f;
+        const float y1 = y0 + std::max(2.0f, r * 0.4f);
+        draw->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), fade_u32(theme.border, alpha), r);
+        if (t > 0.0f)
+            draw->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + (x1 - x0) * t, y1), fade_u32(theme.accent, alpha), r);
     }
-    if (have_pill) {
-        const float y = ui_motion::glide(ImGui::GetID("##section-pill"), pill_y, g_menu_opened) -
-                        ImGui::GetScrollY() + ImGui::GetWindowPos().y;
-        const float strength = ui_motion::glide(ImGui::GetID("##section-pill-a"),
-                                                ui->in_section ? 0.7f : 1.0f, g_menu_opened);
-        const ImVec2 min(pill_x, y), max(pill_x + pill_size.x, y + pill_size.y);
-        list->ChannelsSetCurrent(0);
-        list->AddRectFilled(min, max, u32(theme.control, strength), theme.radius_sm);
-        accent_tick(list, min, max, theme);
+    if (flash > 0.0f) draw->AddRectFilled(box.min, box.max, fade_u32(theme.accent2, 0.22f * flash), r);
+    draw->AddRect(box.min, box.max, fade_u32(selected && enabled ? theme.accent2 : theme.border,
+                                             (selected && enabled ? 0.55f : 1.0f) * alpha), r, 0, 1.0f);
+    const float mid = (box.min.y + box.max.y) * 0.5f, size = theme.spacing_sm * 0.6f;
+    for (int side = -1; side <= 1; side += 2) {
+        // A level stops at its ends; a list of choices goes round.
+        const bool stop = item->type == RECOMP_RUNTIME_UI_INT &&
+                          value == (side < 0 ? item->minimum : item->maximum);
+        const LngColor &c = arrow == side ? theme.accent : selected ? theme.accent2 : theme.text_muted;
+        draw_arrow(draw, ImVec2(side < 0 ? box.min.x + box.arrow * 0.5f : box.max.x - box.arrow * 0.5f, mid),
+                   size, side, fade_u32(c, (stop ? 0.25f : 0.9f) * alpha));
     }
-    list->ChannelsMerge();
-    ImGui::PopStyleColor(3);
+    // A value too long for the box is drawn smaller rather than cut.
+    float px = ImGui::GetFontSize();
+    ImVec2 text_size = ImGui::CalcTextSize(text);
+    const float room = box.max.x - box.min.x - box.arrow * 2.0f;
+    if (text_size.x > room) {
+        px *= room / text_size.x;
+        text_size = ImGui::GetFont()->CalcTextSizeA(px, FLT_MAX, 0.0f, text);
+    }
+    draw->AddText(ImGui::GetFont(), px,
+                  ImVec2((box.min.x + box.max.x - text_size.x) * 0.5f, mid - text_size.y * 0.5f),
+                  fade_u32(theme.text, alpha), text);
 }
 
 /* Scrolling that follows the selection glides there (the window's own
@@ -235,6 +276,91 @@ void reveal_changed_row(bool reveal, ImGuiID key) {
     target = std::clamp(ImGui::GetScrollY() + delta, 0.0f, ImGui::GetScrollMaxY());
     applied = ImGui::GetScrollY();
     on = 1.0f;
+}
+
+/* The section list, drawn like the launcher's settings sidebar: each entry is
+ * one button, the chosen one filled with the accent tick beside it, the others
+ * muted until pointed at. The fill is fainter while the rows have the focus.
+ * The chosen fill is one pill that slides from entry to entry; a hover fill
+ * fades in and out. */
+void draw_sections(RecompRuntimeUi *ui, const LauncherTheme &theme,
+                   bool enter_on_click, float entry_h = 0.0f) {
+    if (entry_h <= 0.0f) entry_h = theme.row_height;
+    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
+    ImDrawList *list = ImGui::GetWindowDrawList();
+    list->ChannelsSplit(2);   // 0: fills and the pill, 1: labels
+    // The chosen entry's top in content space (its box reaches half an item
+    // gap above the list, so it can be negative).
+    bool have_pill = false;
+    float pill_y = 0.0f;
+    ImVec2 pill_size(0.0f, 0.0f);
+    float pill_x = 0.0f;
+    // A list too long for the window follows the selection, as the rows do.
+    const ImGuiID glide_key = ImGui::GetID("##section-scroll");
+    float &shown_section = ui_motion::value(glide_key + 3, -1.0f);
+    const bool moved = shown_section != (float)ui->section_index;
+    shown_section = (float)ui->section_index;
+    apply_scroll_glide(glide_key);
+    for (size_t index = 0; index < ui->section_count; ++index) {
+        ImGui::PushID(static_cast<int>(index));
+        const bool selected = index == ui->section_index;
+        const bool clicked = ImGui::Selectable("##section", selected, 0,
+                                               ImVec2(0.0f, entry_h));
+        const bool hovered = ImGui::IsItemHovered();
+        reveal_changed_row(moved && selected, glide_key);
+        {
+            const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+            const ImGuiID id = ImGui::GetItemID();
+            const float hover = ui_motion::fade(id, hovered && !selected);
+            const float lit = ui_motion::fade(id + 1, selected || hovered);
+            list->ChannelsSetCurrent(0);
+            if (hover > 0.0f)
+                list->AddRectFilled(min, max, u32(theme.control_hovered, 0.6f * hover),
+                                    theme.radius_sm);
+            list->ChannelsSetCurrent(1);
+            if (selected) {
+                have_pill = true;
+                pill_y = min.y - ImGui::GetWindowPos().y + ImGui::GetScrollY();
+                pill_size = ImVec2(max.x - min.x, max.y - min.y);
+                pill_x = min.x;
+            }
+            list->AddText(g_skin && g_skin->bold ? g_skin->bold : ImGui::GetFont(), ImGui::GetFontSize(),
+                          ImVec2(min.x + theme.spacing_md,
+                                 min.y + (max.y - min.y - ImGui::GetTextLineHeight()) * 0.5f),
+                          mix_u32(theme.text_muted, theme.text, lit),
+                          ui->sections[index]);
+        }
+        if ((clicked || hovered) &&
+            (index != ui->section_index || (clicked && enter_on_click))) {
+            const int was_in_section = ui->in_section;
+            recomp_runtime_ui_enter_section(ui, index);
+            if (!(clicked && enter_on_click)) ui->in_section = was_in_section;
+        }
+        ImGui::PopID();
+    }
+    if (have_pill) {
+        const float y = ui_motion::glide(ImGui::GetID("##section-pill"), pill_y, g_menu_opened) -
+                        ImGui::GetScrollY() + ImGui::GetWindowPos().y;
+        const float strength = ui_motion::glide(ImGui::GetID("##section-pill-a"),
+                                                ui->in_section ? 0.7f : 1.0f, g_menu_opened);
+        const ImVec2 min(pill_x, y), max(pill_x + pill_size.x, y + pill_size.y);
+        list->ChannelsSetCurrent(0);
+        list->AddRectFilled(min, max, u32(theme.control, strength), theme.radius_sm);
+        accent_tick(list, min, max, theme);
+        if (g_skin) {   // the firefly under the launcher's open tab
+            const ImVec2 c(max.x - theme.spacing_md, (min.y + max.y) * 0.5f);
+            const float dot = theme.spacing_sm * 0.36f;
+            const float pulse = ui_motion::reduced()
+                ? 1.0f : 0.75f + 0.25f * std::sin((float)ImGui::GetTime() * 2.2f);
+            for (int i = 4; i >= 1; --i)
+                list->AddCircleFilled(c, dot + dot * 0.8f * i, fade_u32(theme.accent2, 0.06f * (5 - i) * pulse), 20);
+            list->AddCircleFilled(c, dot, fade_u32(theme.accent2, 0.95f), 16);
+        }
+    }
+    list->ChannelsMerge();
+    ImGui::PopStyleColor(3);
 }
 
 void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
@@ -296,6 +422,7 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
         }
     };
     static std::unordered_map<ImGuiID, ImGuiID> shown_values;
+    ImFont *name_font = g_skin && g_skin->bold ? g_skin->bold : ImGui::GetFont();
     for (size_t index = 0; index < count; ++index) {
         char folder[96];
         const RecompRuntimeUiItem *item = recomp_runtime_ui_page_entry(
@@ -307,11 +434,14 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
             const bool selected = ui->in_section && index == ui->row_index;
             const ImVec2 folder_at = ImGui::GetCursorScreenPos();
             const float folder_w = ImGui::GetContentRegionAvail().x;
-            list->AddText(ImVec2(folder_at.x + theme.spacing_md,
+            list->AddText(name_font, ImGui::GetFontSize(), ImVec2(folder_at.x + theme.spacing_md,
                                  folder_at.y + (min_row_h - line_h) * 0.5f),
                           u32(theme.text), folder);
             const char *chevron = ">";
-            list->AddText(ImVec2(folder_at.x + folder_w - theme.spacing_md -
+            if (g_skin)
+                draw_arrow(list, ImVec2(folder_at.x + folder_w - theme.spacing_md * 1.5f, folder_at.y + min_row_h * 0.5f),
+                           theme.spacing_sm * 0.6f, 1, u32(selected ? theme.accent2 : theme.text_muted));
+            else list->AddText(ImVec2(folder_at.x + folder_w - theme.spacing_md -
                                      ImGui::CalcTextSize(chevron).x,
                                  folder_at.y + (min_row_h - line_h) * 0.5f),
                           u32(selected ? theme.accent2 : theme.text_muted), chevron);
@@ -363,7 +493,10 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
          * row's height. The description wraps in the room the value leaves,
          * a little smaller and muted, and the row grows to hold it. */
         const bool has_desc = item->description && item->description[0];
-        const bool stepped_value = item->type == RECOMP_RUNTIME_UI_INT;
+        /* Skinned: a switch for on/off, an arrow for an action, and one box
+         * width for every value (value_box). */
+        const bool skinned = g_skin && !touch_friendly && item->type != RECOMP_RUNTIME_UI_TEXT;
+        const bool stepped_value = item->type == RECOMP_RUNTIME_UI_INT && !skinned;
         const float row_w = ImGui::GetContentRegionAvail().x;
         const ImVec2 value_size = ImGui::CalcTextSize(value);
         const float step_button_w =
@@ -373,7 +506,11 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
                              theme.spacing_sm;
         const float control_w = stepped_value
                                     ? step_button_w * 2.0f + step_gap * 2.0f + slot_w
-                                    : value_size.x;
+                                    : skinned
+                                          ? (item->type == RECOMP_RUNTIME_UI_ACTION
+                                                 ? theme.spacing_md
+                                                 : kValueBoxW * desktop_scale)
+                                          : value_size.x;
         const float text_w = std::max(1.0f, row_w - theme.spacing_md * 3.0f - control_w);
         const float desc_px = ImGui::GetFontSize() * (touch_friendly ? 1.0f : 0.88f);
         const float desc_gap = touch_friendly ? 4.0f : 3.0f * desktop_scale;
@@ -387,15 +524,19 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
         // top of the row selectable; without AllowOverlap the selectable would
         // swallow the clicks meant for them.
         const ImGuiSelectableFlags row_flags =
-            (item->type == RECOMP_RUNTIME_UI_INT ||
-             item->type == RECOMP_RUNTIME_UI_TEXT)
+            (stepped_value || item->type == RECOMP_RUNTIME_UI_TEXT)
                 ? ImGuiSelectableFlags_AllowOverlap : 0;
         if (ImGui::Selectable("##setting", selected, row_flags,
                               ImVec2(0.0f, row_h))) {
             ui->row_index = index;
             ui->in_section = 1;
-            if (item->type != RECOMP_RUNTIME_UI_INT)
-                recomp_runtime_ui_adjust_current(ui, 1, 1, 0);
+            const bool boxed = skinned && (item->type == RECOMP_RUNTIME_UI_INT ||
+                                           item->type == RECOMP_RUNTIME_UI_CHOICE);
+            const int arrow = boxed ? hovered_arrow(value_box(ImGui::GetItemRectMax(), start.y, theme)) : 0;
+            // A click on a row takes its next value; on an arrow, that way.
+            // A level only moves by its arrows.
+            if (arrow || item->type != RECOMP_RUNTIME_UI_INT)
+                recomp_runtime_ui_adjust_current(ui, arrow ? arrow : 1, 1, 0);
         }
         row_fills(selected);
         reveal_changed_row(changed && static_cast<int>(index) == row, glide_key);
@@ -434,12 +575,36 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
         const ImU32 label_color = u32(enabled ? theme.text : theme.text_muted,
                                       enabled ? 1.0f : 0.65f);
         const float text_top = start.y + (row_h - content_h) * 0.5f;
-        draw->AddText(ImVec2(start.x + theme.spacing_md, text_top),
+        draw->AddText(name_font, ImGui::GetFontSize(), ImVec2(start.x + theme.spacing_md, text_top),
                       label_color, item->label ? item->label : "");
         const bool editing_this = item->type == RECOMP_RUNTIME_UI_TEXT &&
                                   ui->editing_text && selected;
         const float minus_x = end.x - theme.spacing_md - control_w;
-        if (!editing_this) {
+        if (skinned) {
+            const ValueBox box = value_box(end, start.y, theme);
+            const bool pointed = enabled && ImGui::IsItemHovered();
+            if (item->type == RECOMP_RUNTIME_UI_ACTION) {
+                draw_arrow(draw, ImVec2(end.x - theme.spacing_md * 1.5f, (start.y + end.y) * 0.5f),
+                           theme.spacing_sm * 0.6f, 1,
+                           u32(selected && enabled ? theme.accent2 : theme.text_muted, enabled ? 1.0f : 0.5f));
+            } else if (item->type == RECOMP_RUNTIME_UI_BOOL) {
+                const float h = theme.spacing_sm * 2.75f, w = ui_switch::width(h);
+                int on = 0;
+                const bool known = recomp_runtime_ui_current_value(ui, item, &on) != 0;
+                const float slide = ui_motion::fade(ImGui::GetID("##switch"), known && on != 0);
+                const float lift = ui_motion::fade(ImGui::GetID("##switch-hover"), pointed);
+                ui_switch::draw(draw, ImVec2(box.max.x - w, std::floor((start.y + end.y - h) * 0.5f)), h,
+                                slide, lift, theme);
+                draw->AddText(ImVec2(box.max.x - w - theme.spacing_sm * 1.25f - value_size.x,
+                                     start.y + (row_h - line_h) * 0.5f),
+                              mix_u32(theme.text_muted, theme.text, slide, enabled ? 1.0f : 0.5f), value);
+            } else {
+                int current = 0;
+                recomp_runtime_ui_current_value(ui, item, &current);
+                draw_value_box(draw, box, value, item, current, selected, enabled,
+                               pointed ? hovered_arrow(box) : 0, flash, theme);
+            }
+        } else if (!editing_this) {
             const float value_y = start.y + (row_h - line_h) * 0.5f;
             const ImVec2 at = stepped_value
                 ? ImVec2(minus_x + step_button_w + step_gap + (slot_w - value_size.x) * 0.5f,
@@ -549,6 +714,87 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
     ImGui::PopStyleVar();
 }
 
+/* Up one page. Skinned: an arrow in a round button beside the page's name. */
+bool back_button(const LauncherTheme &theme) {
+    if (!g_skin) return ImGui::SmallButton("< Back");
+    const float h = skin_text_size(g_skin->kicker, theme.spacing_sm / 8.0f * RecompRuntimeUiSkin::kKickerPx, "A").y;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const bool clicked = ImGui::InvisibleButton("##back", ImVec2(h, h));
+    const float lift = ui_motion::fade(ImGui::GetItemID(), ImGui::IsItemHovered());
+    const ImVec2 c(at.x + h * 0.5f, at.y + h * 0.5f);
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    draw->AddCircleFilled(c, h * 0.46f, mix_u32(theme.control, theme.accent, lift), 24);
+    draw_arrow(draw, ImVec2(c.x - h * 0.04f, c.y), h * 0.2f, -1, mix_u32(theme.text, theme.accent_text, lift));
+    return clicked;
+}
+
+/* The skinned header: the scene behind the head of the panel, the handwritten
+ * line over a big title as on the launcher's pages, and the logo at the right,
+ * standing a little out of the panel's top where the window has the room.
+ * Compact, for a short window or a big Menu size, is one line of it. */
+void skin_header(const RecompRuntimeUi *ui, const LauncherTheme &theme, bool compact) {
+    const RecompRuntimeUiSkin &skin = *g_skin;
+    const float unit = theme.spacing_sm / 8.0f;
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    const ImVec2 win = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float w = ImGui::GetContentRegionAvail().x;
+    const ImTextureID atlas = ImGui::GetIO().Fonts->TexID;
+    if (skin.scene) {
+        // Fades out downward, so the rows keep a plain ground: the picture's
+        // corners carry the fade, and a straight edge blends across them.
+        const float h = std::min(size.x / skin.scene.aspect, size.y);
+        const int first = draw->VtxBuffer.Size;
+        draw->AddImageRounded(atlas, ImVec2(win.x + 1.0f, win.y + 1.0f), ImVec2(win.x + size.x - 1.0f, win.y + h),
+                              skin.scene.uv0, skin.scene.uv1, fade_u32({1.0f, 1.0f, 1.0f, 1.0f}, 0.6f * ui->opacity),
+                              theme.radius_lg, ImDrawFlags_RoundCornersTop);
+        for (int i = first; i < draw->VtxBuffer.Size; ++i) {
+            ImDrawVert &v = draw->VtxBuffer[i];
+            v.col = ui_motion::with_alpha(v.col, std::clamp(1.0f - (v.pos.y - win.y) / h, 0.0f, 1.0f));
+        }
+        // And darker toward the left, under the words, the same way.
+        const int shade = draw->VtxBuffer.Size;
+        const float reach = size.x * 0.55f;
+        draw->AddRectFilled(ImVec2(win.x + 1.0f, win.y + 1.0f), ImVec2(win.x + reach, win.y + h),
+                            fade_u32(theme.background, 0.8f * ui->opacity), theme.radius_lg,
+                            ImDrawFlags_RoundCornersTopLeft);
+        for (int i = shade; i < draw->VtxBuffer.Size; ++i) {
+            ImDrawVert &v = draw->VtxBuffer[i];
+            v.col = ui_motion::with_alpha(v.col, std::clamp(1.0f - (v.pos.x - win.x) / reach, 0.0f, 1.0f));
+        }
+    }
+    const char *heading = skin.heading ? skin.heading : ui->config.title ? ui->config.title : "Settings";
+    // The game's own line (which disc is in) wins over the title's.
+    const char *over = ui->config.subtitle && ui->config.subtitle[0] ? ui->config.subtitle
+                     : skin.kicker_text ? skin.kicker_text : "";
+    const float over_px = RecompRuntimeUiSkin::kKickerPx * unit;
+    const float title_px = RecompRuntimeUiSkin::kTitlePx * unit * (compact ? 0.75f : 1.0f);
+    const float over_h = compact ? 0.0f : over_px * 0.86f;
+    const float over_w = skin_text_size(skin.kicker, over_px, over).x;
+    const float title_w = skin_text_size(skin.title, title_px, heading).x;
+    const ImVec2 over_at = compact ? ImVec2(p.x + title_w + theme.spacing_md * 0.75f, p.y + title_px * 0.25f)
+                                   : ImVec2(p.x, p.y - over_px * 0.2f);
+    skin_text(draw, skin.title, title_px, ImVec2(p.x, p.y + over_h), fade_u32(theme.text, 1.0f), heading);
+    const float h = over_h + title_px * 1.08f;
+    float room = w;
+    if (skin.logo) {
+        const float lh = RecompRuntimeUiSkin::kLogoH * unit * (compact ? 0.6f : 1.0f), lw = lh * skin.logo.aspect;
+        room = w - lw - theme.spacing_md;
+        if ((compact ? title_w : std::max(over_w, title_w)) <= room) {
+            const float top = std::max(p.y + h - lh - 4.0f * unit, 4.0f);
+            const ImVec2 at(std::floor(p.x + w - lw), std::floor(top));
+            draw->PushClipRectFullScreen();
+            draw->AddImage(atlas, at, ImVec2(at.x + lw, at.y + lh), skin.logo.uv0, skin.logo.uv1,
+                           fade_u32({1.0f, 1.0f, 1.0f, 1.0f}, 1.0f));
+            draw->PopClipRect();
+        }
+    }
+    if (over_at.x - p.x + over_w <= room)
+        skin_text(draw, skin.kicker, over_px, over_at, fade_u32(theme.accent, 1.0f), over);
+    ImGui::Dummy(ImVec2(w, h));
+    hairline(theme);
+}
+
 void push_runtime_style(const LauncherTheme &theme, bool touch_friendly,
                         float opacity, float desktop_scale = 1.0f) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, theme.radius_lg);
@@ -637,6 +883,11 @@ void draw_toast(RecompRuntimeUi *ui, const LauncherTheme &theme) {
 
 } // namespace
 
+void recomp_runtime_ui_set_skin(const RecompRuntimeUiSkin *skin) {
+    if (skin) g_skin_data = *skin;
+    g_skin = skin ? &g_skin_data : nullptr;
+}
+
 extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
     if (!ui || ImGui::GetCurrentContext() == nullptr) return;
     if (!ui->open) {
@@ -721,7 +972,7 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
     // that same space, so a 1800-line game does not retain a 680-line panel
     // and tiny controls. Keep ordinary and small-window layouts unchanged.
     const float desktop_scale = touch_friendly
-        ? 1.0f : std::clamp(short_axis / 720.0f, 1.0f, 3.0f);
+        ? 1.0f : recomp_runtime_ui_desktop_scale(display.x, display.y, ui->scale);
     const float touch_row_height =
         std::clamp(short_axis * 0.085f, 92.0f, 124.0f);
     const float metric_scale =
@@ -734,11 +985,14 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
         theme.radius_sm *= metric_scale;
         theme.radius_lg *= metric_scale;
     }
+    // A short window, or a big Menu size: spend the height on the rows.
+    const bool compact = g_skin && !touch_friendly && display.y < 560.0f * desktop_scale;
     const float margin = touch_friendly
         ? std::max(20.0f, short_axis * 0.025f)
-        : 24.0f * desktop_scale;
-    const float max_width = touch_friendly ? display.x : 780.0f * desktop_scale;
-    const float max_height = touch_friendly ? display.y : 560.0f * desktop_scale;
+        : (compact ? 12.0f : 24.0f) * desktop_scale;
+    // A skin's bigger header and boxed values need a little more room.
+    const float max_width = touch_friendly ? display.x : (g_skin ? 900.0f : 780.0f) * desktop_scale;
+    const float max_height = touch_friendly ? display.y : (g_skin ? 640.0f : 560.0f) * desktop_scale;
     const float width = display.x - margin * 2.0f < max_width
                             ? display.x - margin * 2.0f
                             : max_width;
@@ -753,6 +1007,14 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
 
     push_runtime_style(theme, touch_friendly, ui->opacity, desktop_scale);
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * open_in);
+    if (g_skin) {   // a slim scrollbar in the title's own colours
+        ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, touch_friendly ? ImGui::GetStyle().ScrollbarSize
+                                                                        : 10.0f * desktop_scale);
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, col(theme.border));
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, col(theme.accent, 0.7f));
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, col(theme.accent));
+    }
     // The host drives selection through recomp_runtime_ui_handle_input. ImGui's
     // own keyboard/gamepad navigation would move a second, hidden cursor over
     // the same rows, and Enter / A would activate whichever row that one is
@@ -786,7 +1048,9 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
         ImGui::SetWindowFontScale(menu_font_scale);
         // Header: the title larger, beside the accent tick; the subtitle
         // muted at the right on the same line; a hairline under both.
-        {
+        if (g_skin) {
+            skin_header(ui, theme, compact);
+        } else {
             const ImVec2 p = ImGui::GetCursorScreenPos();
             const float body_h = ImGui::GetTextLineHeight();
             ImGui::SetWindowFontScale(menu_font_scale * 1.3f);
@@ -830,12 +1094,13 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
         caps_w -= hint_gap;
         const float close_h = touch_friendly
             ? std::max(ImGui::GetFrameHeight(), theme.row_height * 0.82f)
+            : g_skin ? theme.row_height * 0.86f
             : std::max(ImGui::GetFrameHeight(), cap_h);
         const char *close_label = "Resume";
         const float available_w = ImGui::GetContentRegionAvail().x;
         const float wanted_close_w = touch_friendly
             ? std::max(320.0f, ImGui::CalcTextSize(close_label).x + theme.spacing_lg * 2.0f)
-            : ImGui::CalcTextSize(close_label).x + theme.spacing_lg * 2.0f;
+            : ImGui::CalcTextSize(close_label).x + theme.spacing_lg * (g_skin ? 3.0f : 2.0f);
         const float close_w = std::min(wanted_close_w, available_w * 0.4f);
         const float text_w = std::max(1.0f, available_w - close_w - ImGui::GetStyle().ItemSpacing.x);
         char hint[384];
@@ -851,6 +1116,8 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
         if (ui->status_frames)
             text_h += ImGui::GetStyle().ItemSpacing.y +
                       ImGui::CalcTextSize(ui->status, nullptr, false, text_w).y;
+        // Skinned, a status takes the hints' place, so the page keeps still.
+        if (g_skin) text_h = caps ? cap_h : ImGui::CalcTextSize(hint, nullptr, false, text_w).y;
         const float footer_content_h = std::max(text_h, close_h);
         const float footer_h = footer_content_h + theme.spacing_lg + 2.0f;
         const float content_h = std::max(1.0f, ImGui::GetContentRegionAvail().y - footer_h);
@@ -864,8 +1131,13 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
             ImGui::BeginChild("##sections", ImVec2(sidebar_w, content_h), false);
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
                                 ImVec2(ImGui::GetStyle().ItemSpacing.x, theme.spacing_sm * 0.4f));
-            draw_sections(ui, theme, false,
-                          touch_friendly ? theme.row_height : theme.row_height * 0.8f);
+            float entry_h = touch_friendly ? theme.row_height : theme.row_height * 0.8f;
+            if (g_skin && !touch_friendly && ui->section_count) {
+                // Closer together before the list has to scroll.
+                const float fit = content_h / (float)ui->section_count - ImGui::GetStyle().ItemSpacing.y;
+                entry_h = std::clamp(std::floor(fit), theme.row_height * 0.6f, entry_h);
+            }
+            draw_sections(ui, theme, false, entry_h);
             ImGui::PopStyleVar();
             ImGui::EndChild();
             ImGui::SameLine(0.0f, theme.spacing_lg);
@@ -879,7 +1151,7 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
             char page_title[256];
             recomp_runtime_ui_page_title(ui, page_title, sizeof(page_title));
             if (ui->page[0]) {
-                if (ImGui::SmallButton("< Back")) recomp_runtime_ui_leave_folder(ui);
+                if (back_button(theme)) recomp_runtime_ui_leave_folder(ui);
                 ImGui::SameLine();
             }
             tracked_title(page_title, theme);
@@ -891,14 +1163,18 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
             ImGui::BeginChild("##content", ImVec2(0.0f, content_h), false);
             if (ui->in_section) {
-                if (ImGui::SmallButton("< Back") &&
+                if (back_button(theme) &&
                     !recomp_runtime_ui_leave_folder(ui))
                     recomp_runtime_ui_leave_section(ui);
                 ImGui::SameLine();
                 char page_title[256];
                 recomp_runtime_ui_page_title(ui, page_title, sizeof(page_title));
-                ImGui::TextUnformatted(page_title);
-                ImGui::Separator();
+                if (g_skin) {
+                    tracked_title(page_title, theme);
+                } else {
+                    ImGui::TextUnformatted(page_title);
+                    ImGui::Separator();
+                }
                 draw_items(ui, theme, touch_friendly, desktop_scale);
             } else {
                 draw_sections(ui, theme, true, theme.row_height);
@@ -913,9 +1189,18 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
         ImGui::BeginChild("##footer", ImVec2(text_w, footer_content_h), false,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         ImGui::PushTextWrapPos(0.0f);
-        if (caps) {
+        if (g_skin && ui->status_frames) {
+            float px = RecompRuntimeUiSkin::kKickerPx * theme.spacing_sm / 8.0f;
+            const float w = skin_text_size(g_skin->kicker, px, ui->status).x;
+            if (w > text_w) px *= text_w / w;
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            skin_text(ImGui::GetWindowDrawList(), g_skin->kicker, px,
+                      ImVec2(at.x, at.y + (footer_content_h - skin_text_size(g_skin->kicker, px, "A").y) * 0.5f),
+                      fade_u32(theme.accent2, 1.0f), ui->status);
+        } else if (caps) {
             ImDrawList *draw = ImGui::GetWindowDrawList();
             ImVec2 at = ImGui::GetCursorScreenPos();
+            if (g_skin) at.y += (footer_content_h - cap_h) * 0.5f;
             for (const Hint &h : hints) {
                 const ImVec2 key_size = ImGui::CalcTextSize(h.key);
                 const ImVec2 cap_max(at.x + key_size.x + cap_pad_x * 2.0f, at.y + cap_h);
@@ -931,9 +1216,11 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
             ImGui::TextDisabled("%s", hint);
         }
         if (ui->status_frames) {
-            ImGui::PushStyleColor(ImGuiCol_Text, col(theme.accent2));
-            ImGui::TextUnformatted(ui->status);
-            ImGui::PopStyleColor();
+            if (!g_skin) {
+                ImGui::PushStyleColor(ImGuiCol_Text, col(theme.accent2));
+                ImGui::TextUnformatted(ui->status);
+                ImGui::PopStyleColor();
+            }
             recomp_runtime_ui_advance_status(ui, ImGui::GetIO().DeltaTime * 60.0f);
         }
         ImGui::PopTextWrapPos();
@@ -951,12 +1238,30 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, col(theme.accent_dim));
             ImGui::PushStyleColor(ImGuiCol_Text, col(theme.accent_text));
             ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
-            if (ImGui::Button(close_label, ImVec2(close_w, close_h)))
+            if (g_skin) ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, theme.radius_lg * 0.7f);
+            if (ImGui::Button(g_skin ? "##resume" : close_label, ImVec2(close_w, close_h)))
                 recomp_runtime_ui_close(ui);
+            if (g_skin) {   // the launcher's PLAY: the big face, a gold line just inside
+                ImGui::PopStyleVar();
+                const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+                const float in = theme.spacing_sm * 0.4f, px = theme.spacing_sm * 2.4f;
+                const ImVec2 size = skin_text_size(g_skin->title, px, close_label);
+                ImDrawList *draw = ImGui::GetWindowDrawList();
+                draw->AddRect(ImVec2(a.x + in, a.y + in), ImVec2(b.x - in, b.y - in),
+                              fade_u32(theme.accent2, 0.65f), theme.radius_lg * 0.7f - in, 0,
+                              std::max(1.0f, theme.spacing_sm * 0.16f));
+                skin_text(draw, g_skin->title, px,
+                          ImVec2((a.x + b.x - size.x) * 0.5f, (a.y + b.y - size.y) * 0.5f),
+                          fade_u32(theme.accent_text, 1.0f), close_label);
+            }
             ImGui::PopStyleColor(5);
         }
     }
     ImGui::End();
+    if (g_skin) {
+        ImGui::PopStyleColor(4);
+        ImGui::PopStyleVar();
+    }
     ImGui::PopStyleVar();   // the opening fade
     pop_runtime_style();
     // Over the menu too: a shortcut can still answer while it is open.
