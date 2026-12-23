@@ -303,7 +303,7 @@ typedef struct {
     unsigned offset, size;
     int w, h;
 } LauncherFindPicture;
-#define LAUNCHER_FIND_NOTES 16
+#define LAUNCHER_FIND_NOTES 32
 typedef struct {
     char title[48], text[480];
 } LauncherFindNote;
