@@ -17,6 +17,7 @@
 #include "launcher_backend.h"
 #include "launcher_boot_timing.h"
 #include "launcher_theme_overrides.h"
+#include "launcher_menu_size.h"
 #include "launcher_update.h"
 #include "launcher_gl.h"
 #include "launcher_input.h"
@@ -48,6 +49,8 @@
 #include "imgui.h"
 // Eased hovers, slides, page fades and wheel scrolling (ui_motion.h).
 #include "ui_motion.h"
+#include "ui_switch.h"
+#include "recomp_ui_psx_launcher_rows.h"
 #include "ui_ambient.h"   // the living background: motes, light shafts, fireflies
 #define UI_SOUND_ENGINE        // SDL is already included (launcher_sdlcompat.h)
 #include "ui_sound.h"     // synthesized cues: hover notes, select, PLAY's swell
@@ -57,6 +60,7 @@
 #include "launcher_mod_button.h"
 #include "launcher_player_tabs.h" // the dashboard tab strips
 #include "launcher_cover.h"       // the cover button: fetch, check, save
+#include "imgui_internal.h"   // where the keyboard focus is (row_label_right)
 #if defined(LNG_SDL3)
   #include "imgui_impl_sdl3.h"
   #define LNG_ImplSDL_InitForOpenGL  ImGui_ImplSDL3_InitForOpenGL
@@ -231,6 +235,16 @@ static void refresh_shader_presets() {
 // The theme pointer is set once per launcher run and read every frame, so the
 // volatile access cost is irrelevant.
 const LauncherTheme* volatile g_th = nullptr;
+
+/* The title's own rows for the PSX Settings pages (recomp_ui_psx_launcher_rows.h). */
+static const RecompUiPsxLauncherRows* g_psx_title_rows = nullptr;
+extern "C" void recomp_ui_psx_launcher_set_rows(const RecompUiPsxLauncherRows* rows) { g_psx_title_rows = rows; }
+
+/* One on/off control for the whole launcher: with the shell on, every
+ * ImGui::Checkbox below is the sliding switch the in-game menu has too
+ * (ui_switch.h). Other launchers keep ImGui's tick box. */
+namespace ImGui { static bool RuiCheckbox(const char* label, bool* on); }
+#define Checkbox RuiCheckbox
 
 namespace {
 
@@ -1786,6 +1800,8 @@ static void apply_theme_style(const LauncherTheme& th) {
     style.Colors[ImGuiCol_HeaderHovered]   = col(th.control_hovered);
     style.Colors[ImGuiCol_HeaderActive]    = col(th.accent);
     style.Colors[ImGuiCol_CheckMark]       = col(th.accent);
+    style.Colors[ImGuiCol_SliderGrab]      = col(th.accent);
+    style.Colors[ImGuiCol_SliderGrabActive] = col(th.text);
     style.Colors[ImGuiCol_Text]            = col(th.text);
     style.Colors[ImGuiCol_TextDisabled]    = col(th.text_muted);
 #if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM >= 19100
@@ -1899,11 +1915,10 @@ void glow_rect(ImDrawList* dl, ImVec2 mn, ImVec2 mx, float rounding,
 // Filled rounded rect with a vertical gradient (top -> bottom).
 void grad_rect(ImDrawList* dl, ImVec2 mn, ImVec2 mx, float rounding,
                const LngColor& top, const LngColor& bot) {
-    dl->AddRectFilled(mn, mx, imcol(bot), rounding);   // base (rounded)
-    // overlay a gradient clipped to the rounded rect via a slightly-inset fill
-    dl->PushClipRect(mn, mx, true);
-    dl->AddRectFilledMultiColor(mn, mx, imcol(top), imcol(top), imcol(bot), imcol(bot));
-    dl->PopClipRect();
+    const int from = dl->VtxBuffer.Size;
+    dl->AddRectFilled(mn, mx, imcol(bot), rounding);
+    // The rounded shape's own points take the gradient, so its corners stay round.
+    ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, from, dl->VtxBuffer.Size, mn, ImVec2(mn.x, mx.y), imcol(top), imcol(bot));
 }
 
 // ---- primitive icons (crisp at any DPI, no font dependency) -------------------
@@ -1930,6 +1945,7 @@ void draw_dot(bool on, const LngColor& good, const LngColor& off) {
 // `arrow` draws the ▶. PLAY wants it; a primary action that is not "start the
 // game" does not -- an Automatch button that already carries ⚡ would show two
 // glyphs arguing about what it does.
+bool shell_on();   // launcher_shell.inc
 bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = true,
               bool arrow = true) {
     const LauncherTheme& th = *g_th;
@@ -1945,7 +1961,8 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
     bool foc = ImGui::IsItemFocused();   // gamepad/keyboard nav focus
     ImVec2 mn = p, mx = ImVec2(p.x + size.x, p.y + size.y);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    float r = px(th.radius_sm);
+    // The shell's PLAY takes the corners of the cards it stands among.
+    float r = px(shell_on() ? 14.0f : th.radius_sm);
 
     // A button that is off is drawn off: the panel's own fill, no glow, a
     // muted label. With the accent fill and only its label faded, a PLAY that
@@ -2025,11 +2042,39 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
 
 // Uppercase section eyebrow with letter-spacing + a short accent tick, e.g.
 //   ▎ CONTROLLERS   — encodes "this is a section header", arcade panel style.
-/* PSX Settings sidebar state (launcher_psx_settings.inc). While a section is
+// The shell's fonts and page title (launcher_shell.inc), which the PSX pages
+// use when the title has the shell on.
+extern ImFont* g_shell_kicker_sm;
+extern ImFont* g_shell_bold;
+bool shell_on();
+void shell_page_title(const LauncherTheme& th, const char* kicker, const char* title);
+
+/* PSX Settings and Mods state (launcher_psx_settings.inc). While a section is
  * drawn, its rows are ruled with hairlines (row_label_right), a sub-heading
  * gets room above it, and an eyebrow that only repeats the section's own title
- * ("SYSTEM" under General, "AUDIO" under Audio) is left out. */
+ * ("AUDIO" under Audio) is left out. */
 static bool g_psx_rows_ruled = false;
+// Row names in the page's full text colour rather than the quiet one.
+static bool g_psx_row_strong = false;
+/* What the next row's name says when pointed at: what it does, and why it is
+ * greyed out when it is. Set just before the row, taken by row_label_right. */
+static std::string g_psx_row_tip;
+/* The settings search: while `rows` is set, every row drawn is noted in it. */
+struct PsxFoundRow { std::string label, tip, group; int section; };
+static std::vector<PsxFoundRow>* g_psx_rows_found = nullptr;
+static int g_psx_found_section = 0;
+static std::string g_psx_group;          // the heading the next rows are under
+/* The card beside the rows (psx_side_card) follows the pointer or the keyboard
+ * from row to row and keeps the last one. `id` is the setting's own id, or
+ * "mod:<package>" for a mod and its options; the row's owner sets it. */
+struct PsxCardRow { std::string id, label, tip, group, fresh; };
+static PsxCardRow g_psx_card_now, g_psx_card_first;
+static bool g_psx_card_shown = false;    // it says what a tooltip would
+static std::string g_psx_peek;           // the choice pointed at in an open list
+static std::string g_psx_row_id, g_psx_row_owner, g_psx_row_fresh;
+// The row a search result leads to: scrolled to and lit for a moment.
+static std::string g_psx_goto_row;
+static double g_psx_goto_until = 0.0;
 static bool g_psx_row_rule_next = false;
 static bool g_psx_section_has_content = false;
 static const char* g_psx_section_title = nullptr;
@@ -2052,8 +2097,63 @@ static bool psx_eyebrow_repeats_title(const char* s) {
             if (std::toupper((unsigned char)*a) != std::toupper((unsigned char)*b)) return false;
         return !*a && !*b;
     };
-    return same(s, g_psx_section_title) ||
-           (same(g_psx_section_title, "General") && same(s, "SYSTEM"));
+    return same(s, g_psx_section_title);
+}
+// Help for the rows recomp-ui draws itself; a host's rows bring their own.
+static const char* row_help(const char* text) {
+    static const struct { const char *row, *help; } kHelp[] = {
+        {"Volume", "Adjust output volume without changing game speed."},
+        {"Sample rate", "Choose the host audio output sample rate; game speed is unchanged."},
+        {"High-quality SPU", "Enhanced audio processing where supported; audible differences can be subtle."},
+        {"VSync", "Synchronize presentation with the display to reduce tearing. This does not increase game simulation speed."},
+        {"Renderer", "Choose the graphics backend. OpenGL is needed for external texture replacements."},
+        {"Internal resolution", "Choose the resolution used to draw the game; higher settings require more GPU work."},
+        {"Dynamic resolution", "Allow internal resolution to decrease when the GPU cannot keep up."},
+        {"Lowest resolution", "Lowest resolution permitted by dynamic resolution."},
+        {"Antialiasing", "Smooth polygon edges; higher quality can require more GPU work."},
+        {"FMV filtering", "Choose how original video frames are scaled. This does not add video detail."},
+        {"Language", "Select the launcher interface language. The game's own language may be selected separately."},
+    };
+    for (const auto& h : kHelp) if (!strcmp(text, h.row)) return h.help;
+    if (!g_psx_rows_ruled) return nullptr;
+    static const struct { const char *row, *help; } kPsxHelp[] = {
+        {"Fullscreen", "Borderless fills the screen and lets you switch windows freely. Exclusive takes the screen over."},
+        {"Aspect ratio", "The shape of the picture. 4:3 is the original."},
+        {"Window size", "How big the game's window opens when it is not fullscreen."},
+        {"Render thread", "Draws on a separate thread so the game keeps running while a frame renders. Turn off if you see stutter or glitches."},
+        {"Present thread", "Shows finished frames from another thread, so waiting for the display never stalls drawing. Needs Render thread."},
+        {"BIOS file", "The PlayStation BIOS the game starts with."},
+        {"Skip launcher", "Start the game straight away next time."},
+    };
+    for (const auto& h : kPsxHelp) if (!strcmp(text, h.row)) return h.help;
+    return nullptr;
+}
+static void row_tooltip(const char* text) {
+    if (g_psx_card_shown) return;
+    ImGui::BeginTooltip();
+    ImGui::PushTextWrapPos(px(420));
+    ImGui::TextUnformatted(text);
+    ImGui::PopTextWrapPos();
+    ImGui::EndTooltip();
+}
+/* A group's heading: the shell's handwriting with a rule running off to the
+ * right, or the quiet capitals of every other launcher. */
+static bool psx_group_heading(const char* text) {
+    if (!g_shell_kicker_sm) return false;
+    const LauncherTheme& th = *g_th;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float right = p.x + ImGui::GetContentRegionAvail().x;
+    ImGui::PushFont(g_shell_kicker_sm);
+    const ImVec2 size = ImGui::CalcTextSize(text);
+    dl->AddText(p, imcol(th.accent2), text);
+    ImGui::PopFont();
+    const float y = p.y + size.y * 0.55f;
+    if (p.x + size.x + px(14.0f) < right)
+        dl->AddRectFilledMultiColor(ImVec2(p.x + size.x + px(14.0f), y), ImVec2(right, y + px(1.0f)),
+            imcol(th.accent2, 0.55f), imcol(th.accent2, 0.0f), imcol(th.accent2, 0.0f), imcol(th.accent2, 0.55f));
+    ImGui::Dummy(ImVec2(size.x, size.y));
+    return true;
 }
 void eyebrow_tracked(const char* s) {
     const LauncherTheme& th = *g_th;
@@ -2069,6 +2169,8 @@ void eyebrow_tracked(const char* s) {
         sub_heading = g_psx_section_title != nullptr;
     }
     if (sub_heading) {
+        g_psx_group = s;
+        if (psx_group_heading(s)) return;
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 p = ImGui::GetCursorScreenPos();
         float x = p.x;
@@ -2202,10 +2304,12 @@ void kv(const char* k, const char* v, const LauncherTheme& th,
 // that — which is what lets a right-anchored stepper line its LEFT edge up
 // with the dropdowns above it instead of floating a few pixels inside them.
 // 0 keeps the natural width every other caller has always had.
+static bool g_psx_compact_settings=false;
 void stepper(const char* id, int value, const char* suffix, int* out_delta,
              float total_w = 0.0f) {
     ImGui::PushID(id);
-    const float bh = px(30), bw = px(32), gap = px(6);
+    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
+    const float bh = g_psx_compact_settings ? ImGui::GetFrameHeight() : px(30), bw = px(32), gap = px(6);
     float fw = px(58);
     if (total_w > 0.0f) {
         const float want = total_w - bw * 2.0f - gap * 2.0f;
@@ -2223,6 +2327,7 @@ void stepper(const char* id, int value, const char* suffix, int* out_delta,
     ImGui::SameLine(0, 0);
     ImGui::SetCursorPosX(cx + fw + gap);
     if (ImGui::Button("+", ImVec2(bw, bh))) *out_delta = +5;
+    ImGui::PopStyleVar();
     ImGui::PopID();
 }
 
@@ -2261,12 +2366,16 @@ void row_label(const char* text, const LauncherTheme& th, float col_w = 0.0f) {
  * long to leave room keeps a minimum gap and lets its control run wide rather
  * than colliding with the text.
  */
-static bool g_psx_compact_settings=false;
-// Which half of draw_display_controls the PSX sidebar is drawing.
-enum { PSX_DISPLAY_PART_ALL, PSX_DISPLAY_PART_SCREEN, PSX_DISPLAY_PART_GRAPHICS };
+// Which rows of draw_display_controls the PSX Settings page is drawing: the
+// window, how frames are drawn, the renderer, or its threads.
+enum { PSX_DISPLAY_PART_ALL, PSX_DISPLAY_PART_SCREEN, PSX_DISPLAY_PART_GRAPHICS,
+       PSX_DISPLAY_PART_RENDERER, PSX_DISPLAY_PART_THREADS };
 static int g_psx_display_part=PSX_DISPLAY_PART_ALL;
 static void draw_psx_picture_controls(LauncherModel* m);
+static bool psx_owns_skip_launcher(const LauncherModel* m);
 static void psx_title_display_mods(LauncherModel* m);
+static void psx_subgroup(const char* label);
+static void psx_menu_size_row();
 /* The label column of a compact (PSX) settings row. Labels take whatever the
  * card leaves beside a full-width control, so a wide card keeps its labels on
  * one line and every control starts at the same x -- checkboxes, fields and
@@ -2278,10 +2387,27 @@ static float settings_label_width() {
     const float gap = g_th ? px(g_th->spacing_md) : px(12);
     return std::max(fixed, avail - px(230) - gap);
 }
+/* Whether the keyboard or controller is on something between y0 and y1 of the
+ * current window. */
+static bool psx_row_focused(float y0, float y1) {
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    if (!g.NavCursorVisible || !g.NavId || g.NavWindow != g.CurrentWindow) return false;
+    const ImRect at = ImGui::WindowRectRelToAbs(g.NavWindow, g.NavWindow->NavRectRel[g.NavLayer]);
+    const float y = (at.Min.y + at.Max.y) * 0.5f;
+    return y >= y0 && y < y1;
+}
 void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
     if (g_psx_compact_settings) {
         const float x = ImGui::GetCursorPosX(), y = ImGui::GetCursorPosY();
         const float label_w = settings_label_width();
+        std::string tip;
+        std::string row_id = g_psx_row_id.empty() ? g_psx_row_owner : g_psx_row_id, fresh;
+        std::swap(tip, g_psx_row_tip);
+        std::swap(fresh, g_psx_row_fresh);
+        g_psx_row_id.clear();
+        if (tip.empty()) if (const char* help = row_help(text)) tip = ui_text(help);
+        if (g_psx_rows_found && g_psx_rows_ruled)
+            g_psx_rows_found->push_back({ui_text(text), tip, g_psx_group, g_psx_found_section});
         float lit = 0.0f;   // 0..1, the row under the pointer brightens
         if (g_psx_rows_ruled) {
             const float gap = ImGui::GetStyle().ItemSpacing.y;
@@ -2300,6 +2426,16 @@ void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
                                   my < span->second.y1 + gap * 0.5f &&
                                   mx >= 0.0f && mx < ImGui::GetWindowWidth();
                 lit = ui_motion::fade(rid, over);
+                if (!g_psx_rows_found) {
+                    const PsxCardRow row{row_id, ui_text(text), tip, g_psx_group, fresh};
+                    if (g_psx_card_first.label.empty()) g_psx_card_first = row;
+                    const bool same = g_psx_card_now.label == row.label && g_psx_card_now.id == row.id;
+                    if (over || same || psx_row_focused(wp.y + span->second.y0 - ImGui::GetScrollY(),
+                                                        wp.y + span->second.y1 - ImGui::GetScrollY()))
+                        g_psx_card_now = row;
+                }
+                // The help belongs to the name; the control keeps its own.
+                if (over && lit > 0.9f && mx < x + label_w && !tip.empty()) row_tooltip(tip.c_str());
                 if (lit > 0.0f) {
                     const ImVec2 at = ImGui::GetCursorScreenPos();
                     const float top = at.y - gap * 0.5f + 1.0f;
@@ -2309,6 +2445,18 @@ void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
                         ImVec2(at.x - inset, top),
                         ImVec2(at.x + ImGui::GetContentRegionAvail().x + inset, bottom),
                         imcol(th.control_hovered, 0.45f * lit), px(th.radius_sm));
+                }
+            }
+            if (!g_psx_rows_found && !g_psx_goto_row.empty() && g_psx_goto_row == ui_text(text)) {
+                const double left = g_psx_goto_until - ImGui::GetTime();
+                if (left > 1.95) ImGui::SetScrollHereY(0.35f);
+                if (left <= 0.0) g_psx_goto_row.clear();
+                else {
+                    const ImVec2 at = ImGui::GetCursorScreenPos();
+                    const float inset = px(th.spacing_sm);
+                    ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(at.x - inset, at.y - gap * 0.5f),
+                        ImVec2(at.x + ImGui::GetContentRegionAvail().x + inset, at.y + ImGui::GetFrameHeight() + gap * 0.5f),
+                        imcol(th.accent, 0.28f * (float)std::min(1.0, left)), px(th.radius_sm));
                 }
             }
             // A hairline between rows of one group (none above a group's
@@ -2336,7 +2484,9 @@ void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
             const char* open = std::strrchr(shown, '(');
             if (open && open > shown + 1 && open[-1] == ' ') range = open;
         }
-        ImVec4 label_col = col(th.text_muted);
+        ImVec4 label_col = col(g_psx_row_strong ? th.text : th.text_muted);
+        ImFont* strong = g_psx_row_strong ? g_shell_bold : nullptr;
+        if (strong) ImGui::PushFont(strong);
         if (lit > 0.0f) {
             const ImVec4 bright = col(th.text);
             const float k = 0.8f * lit;
@@ -2357,6 +2507,7 @@ void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
         } else {
             ImGui::TextColored(label_col, "%s", shown);
         }
+        if (strong) ImGui::PopFont();
         ImGui::PopTextWrapPos();
         // A wrapped label reserves its full height before the next row.
         ImGui::SameLine();
@@ -2367,18 +2518,7 @@ void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
     ImGui::TextColored(col(th.text_muted), "%s", ui_text(text));
     // Label help also covers compound widgets (steppers and device pickers).
     if (ImGui::IsItemHovered()) {
-        const char* help = nullptr;
-        if (!strcmp(text, "Volume")) help = "Adjust output volume without changing game speed.";
-        else if (!strcmp(text, "Sample rate")) help = "Choose the host audio output sample rate; game speed is unchanged.";
-        else if (!strcmp(text, "High-quality SPU")) help = "Enhanced audio processing where supported; audible differences can be subtle.";
-        else if (!strcmp(text, "VSync")) help = "Synchronize presentation with the display to reduce tearing. This does not increase game simulation speed.";
-        else if (!strcmp(text, "Renderer")) help = "Choose the graphics backend. OpenGL is needed for external texture replacements.";
-        else if (!strcmp(text, "Internal resolution")) help = "Choose the resolution used to draw the game; higher settings require more GPU work.";
-        else if (!strcmp(text, "Dynamic resolution")) help = "Allow internal resolution to decrease when the GPU cannot keep up.";
-        else if (!strcmp(text, "Lowest resolution")) help = "Lowest resolution permitted by dynamic resolution.";
-        else if (!strcmp(text, "Antialiasing")) help = "Smooth polygon edges; higher quality can require more GPU work.";
-        else if (!strcmp(text, "FMV filtering")) help = "Choose how original video frames are scaled. This does not add video detail.";
-        else if (!strcmp(text, "Language")) help = "Select the launcher interface language. The game's own language may be selected separately.";
+        const char* help = row_help(text);
         if (help) ImGui::SetTooltip("%s", ui_text(help));
     }
     ImGui::SameLine(0.0f, 0.0f);
@@ -2420,6 +2560,9 @@ float settings_fit_w(const char* row_label, const LauncherTheme& th,
     if (w > room) w = room > floor_w ? room : floor_w;
     return w;
 }
+
+/* A settings button's height: a PSX row's button is as tall as a dropdown. */
+static float settings_btn_h() { return g_psx_compact_settings ? ImGui::GetFrameHeight() : px(30); }
 
 /* The widest of a list of labels, as the control draws them (ui_text). */
 template <typename LabelAt>
@@ -6045,7 +6188,7 @@ static void draw_aspect_row(LauncherModel* m, const LauncherTheme& th) {
         ctrl_w += px(8) + ImGui::CalcTextSize("EXPERIMENTAL").x;
     row_label_right(row, th, ctrl_w);
     ImGui::PushID("aspect_ratio");
-    if (ImGui::Button(launcher_model_aspect_label(m), ImVec2(btn_w, px(30))))
+    if (ImGui::Button(launcher_model_aspect_label(m), ImVec2(btn_w, settings_btn_h())))
         launcher_model_cycle_aspect(m);
     if (m->aspect_experimental) {
         ImGui::SameLine(0, px(8));
@@ -6241,13 +6384,16 @@ void draw_render_pipeline_controls(LauncherModel* m, const LauncherTheme& th) {
 }
 
 void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
-    // The PSX sidebar shows this list as two sections: Display (the window and
-    // how frames reach the screen) and Graphics (how frames are drawn). Every
-    // other caller leaves the part at ALL and gets one list.
-    const bool on_screen = g_psx_display_part != PSX_DISPLAY_PART_GRAPHICS;
-    const bool drawing   = g_psx_display_part != PSX_DISPLAY_PART_SCREEN;
-    eyebrow(on_screen ? "DISPLAY" : "GRAPHICS");
-    if (g_psx_compact_settings && on_screen) psx_title_display_mods(m);
+    // PSX Settings shows this list in parts: the window and how frames reach
+    // the screen under Display, how frames are drawn and the renderer under
+    // Graphics, the threads under Advanced. Every other caller leaves the part
+    // at ALL and gets one list.
+    const int part = g_psx_display_part;
+    const bool on_screen = part == PSX_DISPLAY_PART_ALL || part == PSX_DISPLAY_PART_SCREEN;
+    const bool drawing   = part == PSX_DISPLAY_PART_ALL || part == PSX_DISPLAY_PART_GRAPHICS;
+    const bool renderer  = part == PSX_DISPLAY_PART_ALL || part == PSX_DISPLAY_PART_RENDERER;
+    const bool threads   = part == PSX_DISPLAY_PART_ALL || part == PSX_DISPLAY_PART_THREADS;
+    if (part == PSX_DISPLAY_PART_ALL) eyebrow("DISPLAY");
 
     // PS2 owns density/aspect in Mods and currently applies only window mode
     // from this card. Legacy scale/filter rows have no host consumer here.
@@ -6257,14 +6403,18 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
     }
 
     if (!any_deep_display(m)) {
-        if (!on_screen) { draw_psx_picture_controls(m); return; }
+        if (!on_screen) {
+            if (drawing) draw_psx_picture_controls(m);
+            if (threads) draw_render_pipeline_controls(m, th);
+            return;
+        }
         // ---- legacy minimal surface (SNES/NES etc.) ---------------------------
         // Labels at the left edge, controls at the right (row_label_right), so
         // no measuring pass over the labels is needed and the card reads as a
         // grid flush on both sides.
         const float cb = ImGui::GetFrameHeight();   // a checkbox is square
         row_window_scale(m, th);
-        draw_render_pipeline_controls(m, th);
+        if (threads) draw_render_pipeline_controls(m, th);
 
     // Universal fullscreen row (every console; Off/Borderless/Exclusive,
         // the legacy launcher's vocabulary). Sits right under Window scale,
@@ -6276,7 +6426,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
             row_label_right("Screen layout", th, lw);
             ImGui::PushID("screen_layout");
             if (ImGui::Button(ui_text(launcher_model_display_layout_label(m)),
-                              ImVec2(lw, px(30))))
+                              ImVec2(lw, settings_btn_h())))
                 launcher_model_cycle_display_layout(m);
             ImGui::PopID();
         }
@@ -6291,7 +6441,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
                 launcher_model_cycle_scaling_filter, launcher_model_scaling_filter_label);
             row_label_right("Scaling filter", th, fw);
             if (ImGui::Button(ui_text(launcher_model_scaling_filter_label(m)),
-                              ImVec2(fw, px(30))))
+                              ImVec2(fw, settings_btn_h())))
                 launcher_model_cycle_scaling_filter(m);
         } else if (!m->linear_filter_hidden && (!m->profile || !m->profile->video.hide_legacy_filter)) {
             row_label_right("Linear filtering", th, cb);
@@ -6354,7 +6504,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(col(th.text_muted), "%s", elided);
             ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - bw);
-            if (ImGui::Button(ui_text("Browse"), ImVec2(bw, px(30)))) {
+            if (ImGui::Button(ui_text("Browse"), ImVec2(bw, settings_btn_h()))) {
                 ui_pick_folder(m, "Select HD pack folder (contains hires.txt)",
                                [m](const char* path) {
                                    if (path) launcher_model_set_hdpack_dir(m, path);
@@ -6371,17 +6521,19 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
     // loads, Fullscreen.
     // Labels left, controls right (row_label_right), same as the legacy card.
     const float cb = ImGui::GetFrameHeight();   // a checkbox is square
+    if (on_screen && g_psx_rows_ruled) row_fullscreen(m, th);   // PSX Settings leads with it
     if (!on_screen) {
         // Graphics starts at the renderer; the window rows are on Display.
     } else if (m->has_window_size) {
         const float ww = settings_cycle_w(m, "Window size", th,
             launcher_model_cycle_window_size, launcher_model_window_size_label);
         row_label_right("Window size", th, ww);
-        if (ImGui::Button(ui_text(launcher_model_window_size_label(m)), ImVec2(ww, px(30))))
+        if (ImGui::Button(ui_text(launcher_model_window_size_label(m)), ImVec2(ww, settings_btn_h())))
             launcher_model_cycle_window_size(m);
     } else {
         row_window_scale(m, th);
     }
+    if (on_screen && g_psx_rows_ruled) psx_menu_size_row();
 
     // NES module rows can appear on this branch too (has_renderer puts NES
     // on the deep surface): integer scaling right under the window row,
@@ -6394,7 +6546,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
 
     /* renderer_offered, not has_renderer: a host that declares its renderers
      * may declare NONE, and an empty dropdown is worse than no row. */
-    if (drawing && launcher_model_renderer_offered(m)) {
+    if (renderer && launcher_model_renderer_offered(m)) {
         /* A list, not a cycle button. The vocabulary is up to five entries on
          * hosts that supply their own (Auto / D3D11 / D3D9 / OpenGL /
          * Software), and reaching the last one by clicking through the other
@@ -6431,7 +6583,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
             ImGui::TextColored(col(th.text_muted), "%s", ui_text(note));
     }
 
-    if (drawing) draw_render_pipeline_controls(m, th);
+    if (threads) draw_render_pipeline_controls(m, th);
     if (g_psx_compact_settings && drawing) draw_psx_picture_controls(m);
     if (drawing && m->has_automatic_quality) {
         row_label_right("Automatic quality", th, cb);
@@ -6482,7 +6634,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
             launcher_model_cycle_supersampling, launcher_model_supersampling_label);
         row_label_right("Supersampling", th, sw);
         ImGui::PushID("supersampling");
-        if (ImGui::Button(ui_text(launcher_model_supersampling_label(m)), ImVec2(sw, px(30))))
+        if (ImGui::Button(ui_text(launcher_model_supersampling_label(m)), ImVec2(sw, settings_btn_h())))
             launcher_model_cycle_supersampling(m);
         ImGui::PopID();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
@@ -6497,7 +6649,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
     // Universal fullscreen row (every console — no longer gated on the
     // vestigial has_fullscreen_toggle). A tri-state dropdown, so Exclusive is
     // both reachable and visible without pressing through the other two.
-    if (on_screen) row_fullscreen(m, th);
+    if (on_screen && !g_psx_rows_ruled) row_fullscreen(m, th);
     if (on_screen && m->num_display_layouts > 0) {
         /* These labels come from the HOST, and a button (unlike a combo) does
          * not elide, so it is as wide as the widest layout name it cycles
@@ -6507,11 +6659,12 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         row_label_right("Screen layout", th, lw);
         ImGui::PushID("screen_layout");
         if (ImGui::Button(ui_text(launcher_model_display_layout_label(m)),
-                          ImVec2(lw, px(30))))
+                          ImVec2(lw, settings_btn_h())))
             launcher_model_cycle_display_layout(m);
         ImGui::PopID();
     }
     if (on_screen) draw_aspect_row(m, th);
+    if (g_psx_compact_settings && on_screen) psx_title_display_mods(m);
 
     if (!drawing) {
         // Filters are Graphics rows.
@@ -6520,13 +6673,13 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
             launcher_model_cycle_scaling_filter, launcher_model_scaling_filter_label);
         row_label_right("Scaling filter", th, fw);
         if (ImGui::Button(ui_text(launcher_model_scaling_filter_label(m)),
-                          ImVec2(fw, px(30))))
+                          ImVec2(fw, settings_btn_h())))
             launcher_model_cycle_scaling_filter(m);
     } else if (m->has_texture_filter) {
         const float tw = settings_cycle_w(m, "Texture filtering", th,
             launcher_model_toggle_texture_filter, launcher_model_texture_filter_label);
         row_label_right("Texture filtering", th, tw);
-        if (ImGui::Button(ui_text(launcher_model_texture_filter_label(m)), ImVec2(tw, px(30))))
+        if (ImGui::Button(ui_text(launcher_model_texture_filter_label(m)), ImVec2(tw, settings_btn_h())))
             launcher_model_toggle_texture_filter(m);
     } else if (!m->linear_filter_hidden && (!m->profile || !m->profile->video.hide_legacy_filter)) {
         row_label_right("Linear filtering", th, cb);
@@ -6552,7 +6705,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
             launcher_model_cycle_aa, launcher_model_aa_label);
         row_label_right("Antialiasing", th, aw);
         ImGui::PushID("antialiasing");
-        if (ImGui::Button(ui_text(launcher_model_aa_label(m)), ImVec2(aw, px(30))))
+        if (ImGui::Button(ui_text(launcher_model_aa_label(m)), ImVec2(aw, settings_btn_h())))
             launcher_model_cycle_aa(m);
         ImGui::PopID();
     }
@@ -6570,7 +6723,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         if (aa_off) ImGui::BeginDisabled();
         if (ImGui::Button(ui_text(aa_off ? "Nearest"
                                          : launcher_model_fmv_filter_label(m)),
-                          ImVec2(vw, px(30))))
+                          ImVec2(vw, settings_btn_h())))
             launcher_model_cycle_fmv_filter(m);
         if (aa_off) {
             ImGui::EndDisabled();
@@ -6600,7 +6753,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         const float kw = settings_cycle_w(m, "Screen model", th,
             launcher_model_cycle_screen_kind, launcher_model_screen_kind_label);
         row_label_right("Screen model", th, kw);
-        if (ImGui::Button(ui_text(launcher_model_screen_kind_label(m)), ImVec2(kw, px(30))))
+        if (ImGui::Button(ui_text(launcher_model_screen_kind_label(m)), ImVec2(kw, settings_btn_h())))
             launcher_model_cycle_screen_kind(m);
     }
 
@@ -6639,7 +6792,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
             const float pw = settings_cycle_w(m, "Presentation target", th,
                 launcher_model_cycle_interp_fps, launcher_model_interp_fps_label);
             row_label_right("Presentation target", th, pw);
-            if (ImGui::Button(ui_text(launcher_model_interp_fps_label(m)), ImVec2(pw, px(30))))
+            if (ImGui::Button(ui_text(launcher_model_interp_fps_label(m)), ImVec2(pw, settings_btn_h())))
                 launcher_model_cycle_interp_fps(m);
         }
     }
@@ -6690,7 +6843,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         const float bw = settings_cycle_w(m, "Rewind buffer", th,
             launcher_model_cycle_rewind_depth, launcher_model_rewind_depth_label);
         row_label_right("Rewind buffer", th, bw);
-        if (ImGui::Button(ui_text(launcher_model_rewind_depth_label(m)), ImVec2(bw, px(30))))
+        if (ImGui::Button(ui_text(launcher_model_rewind_depth_label(m)), ImVec2(bw, settings_btn_h())))
             launcher_model_cycle_rewind_depth(m);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
             ImGui::SetTooltip(
@@ -6701,7 +6854,7 @@ void draw_display_controls(LauncherModel* m, const LauncherTheme& th) {
         const float iw = settings_cycle_w(m, "Rewind interval", th,
             launcher_model_cycle_rewind_interval, launcher_model_rewind_interval_label);
         row_label_right("Rewind interval", th, iw);
-        if (ImGui::Button(ui_text(launcher_model_rewind_interval_label(m)), ImVec2(iw, px(30))))
+        if (ImGui::Button(ui_text(launcher_model_rewind_interval_label(m)), ImVec2(iw, settings_btn_h())))
             launcher_model_cycle_rewind_interval(m);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
             ImGui::SetTooltip(
@@ -6819,12 +6972,14 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
             launcher_model_cycle_freq, launcher_model_freq_label);
         row_label_right("Sample rate", th, fw);
         if (ImGui::Button(ui_text(launcher_model_freq_label(m)),
-                          ImVec2(fw, px(30))))
+                          ImVec2(fw, settings_btn_h())))
             launcher_model_cycle_freq(m);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Choose the host audio output sample rate. Game and music speed stay unchanged.");
     }
-    row_label_right("Volume", th, px(SETTINGS_CTRL_W));
-    int dv = 0; stepper("vol", m->s.volume, "%", &dv, px(SETTINGS_CTRL_W));
+    // As wide as the boxes above and below it.
+    const float vol_w = g_psx_compact_settings ? settings_fit_w("Volume", th, 0, false) : px(SETTINGS_CTRL_W);
+    row_label_right("Volume", th, vol_w);
+    int dv = 0; stepper("vol", m->s.volume, "%", &dv, vol_w);
     if (dv) launcher_model_volume_delta(m, dv);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Adjust the game's output volume.");
 
@@ -6961,7 +7116,7 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(col(th.text_muted), "%s", elided);
             ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - bw);
-            if (ImGui::Button(ui_text("Browse"), ImVec2(bw, px(30)))) {  // px(30) matches the other settings buttons + the row's frame height (px(28) sat the label high)
+            if (ImGui::Button(ui_text("Browse"), ImVec2(bw, settings_btn_h()))) {  // px(30) matches the other settings buttons + the row's frame height (px(28) sat the label high)
                 auto selected_path = [m](const char* path) {
                     if (path) launcher_model_set_msu1_dir(m, path);
                 };
@@ -6977,11 +7132,12 @@ void draw_audio_controls(LauncherModel* m, const LauncherTheme& th) {
     // mini-section (mirrors the real PSX launcher's Language cycle).
     if (m->num_languages > 0) {
         ImGui::Dummy(ImVec2(0, px(6)));
-        eyebrow("LOCALIZATION");
+        if (g_psx_rows_ruled) psx_subgroup("Language");
+        else eyebrow("LOCALIZATION");
         const float lw = settings_cycle_w(m, "Language", th,
             launcher_model_cycle_language, launcher_model_language_label);
         row_label_right("Language", th, lw);
-        if (ImGui::Button(ui_text(launcher_model_language_label(m)), ImVec2(lw, px(30))))
+        if (ImGui::Button(ui_text(launcher_model_language_label(m)), ImVec2(lw, settings_btn_h())))
             launcher_model_cycle_language(m);
     }
     draw_audio_buffer_setting(m, th);
@@ -7217,6 +7373,37 @@ void draw_system_controls(LauncherModel* m, const LauncherTheme& th) {
     const float btn_h = px(34);
     const float browse_w = px(96);
 
+    const bool one_line = g_psx_rows_ruled && is_psx;
+    const char* bundled_label = ui_text("Use OpenBIOS");
+    if (one_line) {   // PSX Settings: name, file, then what can be done about it
+        const bool offer = has_pick && launcher_model_bundled_bios_offered(m);
+        const float gap = px(th.spacing_sm);
+        const float extra = offer ? ImGui::CalcTextSize(bundled_label).x + px(28) + gap : 0.0f;
+        // Ends where the boxes of the other rows end.
+        const float row_w = settings_fit_w("BIOS file", th, 0, false);
+        row_label_right("BIOS file", th, browse_w);
+        const float row_y = ImGui::GetCursorPosY();
+        const float row_x = ImGui::GetCursorPosX();
+        const float room = row_w - browse_w - extra - gap;
+        const char* file = has_pick ? m->s.bios_path
+                         : launcher_model_bundled_bios_offered(m) ? "OpenBIOS" : "(none selected)";
+        const char* leaf = file;
+        for (const char* c = file; *c; ++c) if ((*c == '/' || *c == '\\') && c[1]) leaf = c + 1;
+        char shown[192]; elide_left(leaf, std::max(room, px(50)), shown, sizeof shown);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(shown);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", file);
+        ImGui::SameLine();
+        ImGui::SetCursorPos(ImVec2(row_x + row_w - browse_w - extra, row_y));
+        ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
+        if (offer) {
+            if (ImGui::Button(bundled_label, ImVec2(extra - gap, btn_h))) launcher_model_request_bios_path(m, "");
+            ImGui::SameLine(0, gap);
+        }
+        if (ImGui::Button(ui_text("Browse"), ImVec2(browse_w, btn_h)))
+            request_bios_picker(m, "Select BIOS file", false);
+        ImGui::PopStyleVar();
+    } else {
     // Line 1: BIOS label + path + Browse
     row_label("BIOS", th);
     float avail = ImGui::GetContentRegionAvail().x - browse_w - px(th.spacing_sm);
@@ -7268,6 +7455,7 @@ void draw_system_controls(LauncherModel* m, const LauncherTheme& th) {
                                       "included with this build.");
             }
         }
+    }
     }
 
     /* MotK codegen host: local PGO train under SYSTEM (no separate VIDEO card). */
@@ -7583,14 +7771,12 @@ void panel_hotkeys_draw(LauncherModel* m, const LauncherTheme* th) {
 // AUDIO in the same right column in composition order; WIDE panels (HOTKEYS)
 // still stack full-width below that — driven by the composition array + the
 // registry's available() gate.
-static void draw_psx_settings_sidebar(LauncherModel* m, const LauncherTheme& th);
-static bool psx_has_pgxp_page(LauncherModel* m);
+static void draw_psx_settings_page(LauncherModel* m, const LauncherTheme& th);
 void draw_settings(LauncherModel* m, const LauncherTheme& th) {
     const auto* settings_profile = (const SystemProfile*)m->profile;
     if (settings_profile && settings_profile->id && !std::strcmp(settings_profile->id, "psx")) {
-        // A list of sections on the left and one column of rows on the right
-        // (launcher_psx_settings.inc).
-        draw_psx_settings_sidebar(m,th);
+        // Tabs across the top and one column of rows (launcher_psx_settings.inc).
+        draw_psx_settings_page(m,th);
         return;
     }
     if (m->settings_saved_on_exit) {
@@ -14835,6 +15021,7 @@ static bool draw_mod_text_option(LauncherModel* m, const char* package_id,
 /* Option descriptions run to several sentences; SetTooltip never wraps, so a
  * long one ran off the screen. */
 static void mod_option_tooltip(const RecompLauncherCModOption& option) {
+    if (g_psx_card_shown) return;
     if (!option.description[0]) return;
     ImGui::BeginTooltip();
     ImGui::PushTextWrapPos(px(420));
@@ -15395,6 +15582,14 @@ static bool mod_feature_less(const ModFeatureListItem& lhs,
     return std::strcmp(lhs.feature.id, rhs.feature.id) < 0;
 }
 
+/* What a choice reads as. A host that has no words for one gives its stored
+ * value ("nearest"); a PSX row shows that as a word, not as a file would. */
+static std::string mod_choice_text(const RecompLauncherCModChoice& choice) {
+    std::string text = choice.label[0] ? choice.label : choice.value;
+    if (g_psx_compact_settings && text == choice.value && !text.empty())
+        text[0] = (char)std::toupper((unsigned char)text[0]);
+    return text;
+}
 static void draw_mod_feature_option(LauncherModel* m,
                                     const RecompLauncherCModFeature& feature,
                                     const RecompLauncherCModOption& option) {
@@ -15430,8 +15625,7 @@ static void draw_mod_feature_option(LauncherModel* m,
                                           feature.id, option.id,
                                           choice_index, &choice) &&
                 std::strcmp(choice.value, option.value) == 0) {
-                std::snprintf(preview, sizeof(preview), "%s",
-                              choice.label[0] ? choice.label : choice.value);
+                std::snprintf(preview, sizeof(preview), "%s", mod_choice_text(choice).c_str());
                 break;
             }
         }
@@ -15447,10 +15641,11 @@ static void draw_mod_feature_option(LauncherModel* m,
                 }
                 const bool selected =
                     std::strcmp(choice.value, option.value) == 0;
-                if (ImGui::Selectable(choice.label, selected)) {
+                if (ImGui::Selectable(mod_choice_text(choice).c_str(), selected)) {
                     std::snprintf(next, sizeof(next), "%s", choice.value);
                     changed = true;
                 }
+                if (ImGui::IsItemHovered()) g_psx_peek = choice.value;
                 if (selected) ImGui::SetItemDefaultFocus();
             }
             ImGui::EndCombo();
@@ -15664,6 +15859,138 @@ static void draw_mod_catalog_diagnostics(LauncherModel* m,
     }
     ImGui::Separator();
     ImGui::Spacing();
+}
+
+/* The files a feature needs from the player, with their pickers and verdicts. */
+static void draw_mod_feature_files(LauncherModel* m, const LauncherTheme& th,
+                                   const RecompLauncherCModFeature& feature) {
+    const auto* mods = m->mods;
+    if (mods->feature_resource_count &&
+        mods->feature_resource_get &&
+        (mods->feature_resource_set_path || mods->feature_resource_import)) {
+        const int resource_count = mods->feature_resource_count(
+            mods->ctx, feature.package_id, feature.id);
+        if (resource_count > 0) {
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+            ImGui::TextColored(col(th.accent), "%s", ui_text("Files"));
+            for (int resource_index = 0;
+                 resource_index < resource_count; ++resource_index) {
+                RecompLauncherCModResource resource{};
+                if (!mods->feature_resource_get(
+                        mods->ctx, feature.package_id, feature.id,
+                        resource_index, &resource))
+                    continue;
+                if (recomp_mod_resource_is_managed(&resource)) continue;
+                if (!mods->feature_resource_set_path &&
+                    !(resource.import_on_select && mods->feature_resource_import))
+                    continue;
+                ImGui::PushID(resource.id);
+                if (resource.required) {
+                    ImGui::TextUnformatted(resource.label);
+                } else {
+                    ImGui::Text("%s %s", resource.label,
+                                ui_text("(optional)"));
+                }
+                if (resource.description[0])
+                    ImGui::TextWrapped("%s", resource.description);
+                if (!mod_resource_is_directory(resource)) {
+                    std::vector<std::string> patterns;
+                    std::vector<const char*> filter_patterns;
+                    const std::string list = resource.file_patterns;
+                    size_t start = 0;
+                    while (start < list.size()) {
+                        const size_t end = list.find(',', start);
+                        patterns.push_back(list.substr(start, end == std::string::npos ? end : end - start));
+                        if (end == std::string::npos) break;
+                        start = end + 1;
+                    }
+                    for (const auto& pattern : patterns) filter_patterns.push_back(pattern.c_str());
+                    char types[512];
+                    launcher_file_types_text(filter_patterns.data(), (int)filter_patterns.size(), types, sizeof(types));
+                    ImGui::TextWrapped("File types: %s", types);
+                }
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextColored(
+                    resource.verified && std::strcmp(resource.file_description,"HD texture pack")==0 ? ImVec4(0.25f,0.80f,0.35f,1.0f) :
+                    resource.verified ? col(th.accent2) :
+                        (std::strncmp(resource.status,"Not installed",13)==0 || std::strncmp(resource.status,"No texture pack installed",25)==0) ? col(th.text_muted) :
+                        !resource.required && !resource.path[0] ? col(th.text_muted) : col(th.warn),
+                    "%s", resource.status[0]
+                              ? resource.status : ui_text("Not selected"));
+                ImGui::PopTextWrapPos();
+                if (resource.path[0]) {
+                    const char* basename = resource.path;
+                    for (const char* p = resource.path; *p; ++p)
+                        if (*p == '/' || *p == '\\') basename = p + 1;
+                    ImGui::TextColored(col(th.text_muted), "%s", basename);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", resource.path);
+                }
+                const bool directory_resource =
+                    mod_resource_is_directory(resource);
+                if (ImGui::Button(
+                        std::strcmp(resource.file_description,"HD texture pack")==0 ? "Select Texture Pack Folder" :
+                        resource.path[0]
+                            ? (directory_resource ? ui_text("Change folder")
+                                                  : ui_text("Change file"))
+                            : (directory_resource ? ui_text("Select folder")
+                                                  : ui_text("Select file")))) {
+                    pick_mod_feature_resource(m, feature.package_id,
+                                              feature.id, resource);
+                }
+                if (std::strcmp(resource.format, "file-or-directory") == 0) {
+                    ImGui::SameLine();
+                    if (ImGui::Button(ui_text("Select folder"))) {
+                        RecompLauncherCModResource folder = resource;
+                        std::snprintf(folder.format, sizeof(folder.format), "directory");
+                        pick_mod_feature_resource(m, feature.package_id,
+                                                  feature.id, folder);
+                    }
+                }
+                if (!resource.required && resource.path[0] &&
+                    mods->feature_resource_set_path) {
+                    ImGui::SameLine();
+                    if (ImGui::Button(ui_text("Clear selection"))) {
+                        if (!mods->feature_resource_set_path(
+                                mods->ctx, feature.package_id,
+                                feature.id, resource.id, "")) {
+                            mod_note_error(m);
+                        } else {
+                            std::snprintf(m->mod_status, sizeof(m->mod_status),
+                                "%s selection cleared. Changes apply on PLAY.", resource.label);
+                        }
+                    }
+                }
+                if (directory_resource && resource.path[0]) {
+                    ImGui::SameLine();
+                    if (ImGui::Button(ui_text("Open folder"))) {
+                        std::string url, error;
+                        if (launcher_directory_url(resource.path, url, error)) {
+#if defined(LNG_SDL3)
+                            const bool opened = SDL_OpenURL(url.c_str());
+#else
+                            const bool opened = SDL_OpenURL(url.c_str()) == 0;
+#endif
+                            if (!opened) {
+                                error = SDL_GetError();
+                                if (error.empty()) error = "The system folder opener failed.";
+                            } else {
+                                std::snprintf(m->mod_status, sizeof(m->mod_status),
+                                              "%s opened.", resource.label);
+                            }
+                        }
+                        if (!error.empty())
+                            std::snprintf(m->mod_status, sizeof(m->mod_status),
+                                          "Could not open folder: %s", error.c_str());
+                    }
+                }
+                ImGui::PopID();
+                ImGui::Spacing();
+            }
+        }
+    }
 }
 
 static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
@@ -15935,132 +16262,7 @@ static void draw_mod_features(LauncherModel* m, const LauncherTheme& th) {
                 }
                 draw_mod_feature_option(m, feature, option);
             }
-            if (mods->feature_resource_count &&
-                mods->feature_resource_get &&
-                (mods->feature_resource_set_path || mods->feature_resource_import)) {
-                const int resource_count = mods->feature_resource_count(
-                    mods->ctx, feature.package_id, feature.id);
-                if (resource_count > 0) {
-                    ImGui::Spacing();
-                    ImGui::Separator();
-                    ImGui::Spacing();
-                    ImGui::TextColored(col(th.accent), "%s", ui_text("Files"));
-                    for (int resource_index = 0;
-                         resource_index < resource_count; ++resource_index) {
-                        RecompLauncherCModResource resource{};
-                        if (!mods->feature_resource_get(
-                                mods->ctx, feature.package_id, feature.id,
-                                resource_index, &resource))
-                            continue;
-                        if (recomp_mod_resource_is_managed(&resource)) continue;
-                        if (!mods->feature_resource_set_path &&
-                            !(resource.import_on_select && mods->feature_resource_import))
-                            continue;
-                        ImGui::PushID(resource.id);
-                        if (resource.required) {
-                            ImGui::TextUnformatted(resource.label);
-                        } else {
-                            ImGui::Text("%s %s", resource.label,
-                                        ui_text("(optional)"));
-                        }
-                        if (resource.description[0])
-                            ImGui::TextWrapped("%s", resource.description);
-                        if (!mod_resource_is_directory(resource)) {
-                            std::vector<std::string> patterns;
-                            std::vector<const char*> filter_patterns;
-                            const std::string list = resource.file_patterns;
-                            size_t start = 0;
-                            while (start < list.size()) {
-                                const size_t end = list.find(',', start);
-                                patterns.push_back(list.substr(start, end == std::string::npos ? end : end - start));
-                                if (end == std::string::npos) break;
-                                start = end + 1;
-                            }
-                            for (const auto& pattern : patterns) filter_patterns.push_back(pattern.c_str());
-                            char types[512];
-                            launcher_file_types_text(filter_patterns.data(), (int)filter_patterns.size(), types, sizeof(types));
-                            ImGui::TextWrapped("File types: %s", types);
-                        }
-                        ImGui::PushTextWrapPos(0.0f);
-                        ImGui::TextColored(
-                            resource.verified && std::strcmp(resource.file_description,"HD texture pack")==0 ? ImVec4(0.25f,0.80f,0.35f,1.0f) :
-                            resource.verified ? col(th.accent2) :
-                                (std::strncmp(resource.status,"Not installed",13)==0 || std::strncmp(resource.status,"No texture pack installed",25)==0) ? col(th.text_muted) :
-                                !resource.required && !resource.path[0] ? col(th.text_muted) : col(th.warn),
-                            "%s", resource.status[0]
-                                      ? resource.status : ui_text("Not selected"));
-                        ImGui::PopTextWrapPos();
-                        if (resource.path[0]) {
-                            const char* basename = resource.path;
-                            for (const char* p = resource.path; *p; ++p)
-                                if (*p == '/' || *p == '\\') basename = p + 1;
-                            ImGui::TextColored(col(th.text_muted), "%s", basename);
-                            if (ImGui::IsItemHovered())
-                                ImGui::SetTooltip("%s", resource.path);
-                        }
-                        const bool directory_resource =
-                            mod_resource_is_directory(resource);
-                        if (ImGui::Button(
-                                std::strcmp(resource.file_description,"HD texture pack")==0 ? "Select Texture Pack Folder" :
-                                resource.path[0]
-                                    ? (directory_resource ? ui_text("Change folder")
-                                                          : ui_text("Change file"))
-                                    : (directory_resource ? ui_text("Select folder")
-                                                          : ui_text("Select file")))) {
-                            pick_mod_feature_resource(m, feature.package_id,
-                                                      feature.id, resource);
-                        }
-                        if (std::strcmp(resource.format, "file-or-directory") == 0) {
-                            ImGui::SameLine();
-                            if (ImGui::Button(ui_text("Select folder"))) {
-                                RecompLauncherCModResource folder = resource;
-                                std::snprintf(folder.format, sizeof(folder.format), "directory");
-                                pick_mod_feature_resource(m, feature.package_id,
-                                                          feature.id, folder);
-                            }
-                        }
-                        if (!resource.required && resource.path[0] &&
-                            mods->feature_resource_set_path) {
-                            ImGui::SameLine();
-                            if (ImGui::Button(ui_text("Clear selection"))) {
-                                if (!mods->feature_resource_set_path(
-                                        mods->ctx, feature.package_id,
-                                        feature.id, resource.id, "")) {
-                                    mod_note_error(m);
-                                } else {
-                                    std::snprintf(m->mod_status, sizeof(m->mod_status),
-                                        "%s selection cleared. Changes apply on PLAY.", resource.label);
-                                }
-                            }
-                        }
-                        if (directory_resource && resource.path[0]) {
-                            ImGui::SameLine();
-                            if (ImGui::Button(ui_text("Open folder"))) {
-                                std::string url, error;
-                                if (launcher_directory_url(resource.path, url, error)) {
-#if defined(LNG_SDL3)
-                                    const bool opened = SDL_OpenURL(url.c_str());
-#else
-                                    const bool opened = SDL_OpenURL(url.c_str()) == 0;
-#endif
-                                    if (!opened) {
-                                        error = SDL_GetError();
-                                        if (error.empty()) error = "The system folder opener failed.";
-                                    } else {
-                                        std::snprintf(m->mod_status, sizeof(m->mod_status),
-                                                      "%s opened.", resource.label);
-                                    }
-                                }
-                                if (!error.empty())
-                                    std::snprintf(m->mod_status, sizeof(m->mod_status),
-                                                  "Could not open folder: %s", error.c_str());
-                            }
-                        }
-                        ImGui::PopID();
-                        ImGui::Spacing();
-                    }
-                }
-            }
+            draw_mod_feature_files(m, th, feature);
             draw_mod_feature_diagnostics(m, th, feature);
 
         } else {
@@ -16173,6 +16375,8 @@ static void draw_mod_presets(LauncherModel* m, const LauncherTheme& th) {
     ImGui::Spacing();
 }
 
+#include "launcher_psx_mods.inc"
+
 void draw_mods(LauncherModel* m, const LauncherTheme& th) {
     const auto* mods = m ? m->mods : nullptr;
     if (!m || (!mods && !m->rom_patch_supported)) return;
@@ -16190,6 +16394,10 @@ void draw_mods(LauncherModel* m, const LauncherTheme& th) {
     const bool feature_provider =
         mods->feature_count && mods->feature_get && mods->feature_enable;
     if (!feature_provider) m->mod_show_packages = true;
+    if (psx_mods_page(m)) {   // laid out as PSX Settings is
+        draw_psx_mods_tabs(m, th);
+        return;
+    }
 
     if (feature_provider && is_ps2_host(m)) m->mod_show_packages=false;
     if (feature_provider && !is_ps2_host(m)) {
@@ -16734,7 +16942,7 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h, floa
 
     const ImVec2 win = ImGui::GetWindowPos();
     if (m->view == LNG_VIEW_DASHBOARD && !is_ps2_host(m)) {
-        if (!s_host_controls || !s_host_controls->hide_skip_launcher) {
+        if ((!s_host_controls || !s_host_controls->hide_skip_launcher) && !psx_owns_skip_launcher(m)) {
         bool skip = m->s.skip_launcher != 0;
         ImGui::SetCursorScreenPos(ImVec2(origin.x, cta_y + (play_h - ImGui::GetFrameHeight()) * 0.5f));
         if (ImGui::Checkbox(ui_text("Skip launcher on boot"), &skip))
@@ -18125,7 +18333,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     ImGui::SetNextWindowSize(vp->Size);
     // CRT ground + scanlines behind everything.
     draw_crt_background(vp->Pos, vp->Size);
-    if (shell_on()) shell_draw_scene(th, vp->Pos, vp->Size);
+    if (shell_on()) shell_draw_scene(m, th, vp->Pos, vp->Size);
     shell_finds_tick();
     {   // Sound: the title's palette (theme_game.ini [sound]), opened once.
         static bool sound_ready = false;
@@ -18847,6 +19055,33 @@ std::string asset(const char* rel) {
 }
 
 } // namespace
+
+#undef Checkbox
+namespace ImGui {
+static bool RuiCheckbox(const char* label, bool* on) {
+    if (!shell_on()) return Checkbox(label, on);
+    const LauncherTheme& th = *g_th;
+    const float frame = GetFrameHeight(), h = std::floor(frame * 0.72f), w = ui_switch::width(h);
+    // In a settings row the name is on the left, so the switch says On or Off.
+    const char* words = label[0] == '#' && label[1] == '#' ? (g_psx_compact_settings ? ui_text(*on ? "On" : "Off") : "") : label;
+    const char* end = FindRenderedTextEnd(words);
+    const float gap = end > words ? px(12.0f) : 0.0f;
+    const ImVec2 p = GetCursorScreenPos(), text = CalcTextSize(words, end);
+    const bool pressed = InvisibleButton(label, ImVec2(w + gap + text.x, frame), ImGuiButtonFlags_EnableNav);
+    if (pressed) {
+        *on = !*on;
+        MarkItemEdited(GetItemID());
+    }
+    const ImGuiID id = GetItemID();
+    const float slid = ui_motion::fade(id, *on), lit = ui_motion::fade(id + 1, IsItemHovered() || IsItemFocused());
+    ImDrawList* dl = GetWindowDrawList();
+    ui_switch::draw(dl, ImVec2(p.x, p.y + std::floor((frame - h) * 0.5f)), h, slid, lit, th);
+    if (end > words)
+        dl->AddText(ImVec2(p.x + w + gap, p.y + (frame - text.y) * 0.5f),
+                    GetColorU32(col(*on ? th.text : th.text_muted)), words, end);
+    return pressed;
+}
+}  // namespace ImGui
 
 // ---- launcher_panels.h contract implementation -------------------------------
 // The panel registry is defined above (kPanelRegistry, anonymous namespace) —

@@ -92,6 +92,14 @@ typedef struct RecompUiPsxTitleRows {
 #define RECOMP_UI_PSX_MENU_HAS_TITLE_HUD 1
 void recomp_ui_psx_menu_set_title_rows(const RecompUiPsxTitleRows *rows);
 
+/* "Pause in menu" as a setting the player keeps: `on` is where it starts, and
+ * `changed` (may be NULL) is called from the menu's thread when the player
+ * flips the row, for the title to save. Without this call it starts on every
+ * time. Call again whenever the title's own copy changes, for example from its
+ * launcher row (recomp_ui_psx_launcher_rows.h). */
+#define RECOMP_UI_PSX_MENU_HAS_PAUSE_CHOICE 1
+void recomp_ui_psx_menu_pause_in_menu(int on, void (*changed)(int on));
+
 #ifdef __cplusplus
 }
 #endif

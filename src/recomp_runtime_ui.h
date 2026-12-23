@@ -220,10 +220,13 @@ enum {
 
 /* Where a row goes in the finished menu (RecompRuntimeUiStandardConfig.layout).
  * `key` names one row, or every row starting with it when it ends in '*'.
- * `section` files the row there; NULL leaves it in its own section. */
+ * `section` files the row there; NULL leaves it in its own section. `label`
+ * renames it, so the menu can use the launcher's names; NULL keeps its own. */
+#define RECOMP_RUNTIME_UI_PLACE_HAS_LABEL 1
 typedef struct RecompRuntimeUiPlace {
     const char *key;
     const char *section;
+    const char *label;
 } RecompRuntimeUiPlace;
 
 typedef struct RecompRuntimeUiStandardConfig {
@@ -294,6 +297,14 @@ int recomp_runtime_ui_wants_text_input(const RecompRuntimeUi *ui);
  * RECOMP_RUNTIME_UI_DEFAULT_DIM. */
 #define RECOMP_RUNTIME_UI_DEFAULT_DIM_PERCENT 60
 void recomp_runtime_ui_set_backdrop(RecompRuntimeUi *ui, float dim, float opacity);
+
+/*
+ * The player's own size for the menu, on top of how it already grows with the
+ * window: 1 (the default) to 2. Held back where the window is too small for
+ * it. ImGui presentation only; the touch layout has its own size.
+ */
+#define RECOMP_RUNTIME_UI_HAS_SCALE 1
+void recomp_runtime_ui_set_scale(RecompRuntimeUi *ui, float scale);
 
 /*
  * Shows `text` in the footer's status slot for about three seconds, as the

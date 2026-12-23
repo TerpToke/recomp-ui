@@ -662,6 +662,7 @@ typedef struct {
     bool     has_rewind_depth;
     bool     has_vsync;
     bool     has_vsync_vrr;
+    const RecompLauncherCSettings* psx_default_settings;   // borrowed; what Settings' reset goes back to
     bool     has_skip_fmv;
     bool     has_turbo_loads;
     // (GameInfo.has_geometry_precision is not read: psxrecomp's PGXP

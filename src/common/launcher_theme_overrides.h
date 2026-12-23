@@ -90,6 +90,10 @@ const LauncherSound* launcher_theme_game_sound(void);
 //   brand        = Smashing!                 ; name in the header (default: game name)
 //   kicker       = Animal Adventures · Recompiled   ; line under the brand
 //   headline     = The Wild Thornberrys | Animal Adventures   ; | breaks a line
+//   menu_title   = Game menu                 ; the in-game menu's title, drawn like
+//   menu_kicker  = Catch your breath         ; the pages' here, and the handwritten
+//                                            ; line over it. The menu also takes the
+//                                            ; logo, scene and fonts named above
 //   best_resolution = display, 4k            ; PSX: the internal resolution the Best
 //                                            ; picture preset sets (default 4x); any
 //                                            ; others listed also count as Best
@@ -104,24 +108,27 @@ const LauncherSound* launcher_theme_game_sound(void);
 //                                            ; keeping the shape, to this percent of
 //                                            ; the work area (default: don't grow)
 //   display_mods = pkg.id, other.id          ; PSX: mod packages whose switches sit
-//                                            ; at the top of Settings > Display
+//                                            ; in Settings > Display
 //                                            ; instead of on the Mods page
 //   general_mods = pkg.id                    ; PSX: mod packages whose options
-//                                            ; also sit at the top of Settings >
-//                                            ; General; the mod stays on the Mods
-//                                            ; page, with its own switch
+//                                            ; sit in Settings > System; the mod
+//                                            ; keeps its switch on the Mods page
 //   best_mods    = pkg.id                    ; PSX: mod packages the Best picture
 //                                            ; preset turns on and Faithful off
+//   hide_settings = section.key, ...         ; PSX: host settings this game has no
+//                                            ; use for, left out of Settings
 typedef struct {
     char style[16];
     char scene[96], logo[96], icon[96], display_font[96], kicker_font[96];
     char brand[48], kicker[96], headline[128];
+    char menu_title[32], menu_kicker[64];
     char best_resolution[64];
     char frame[16];
     char window[24], window_min[24], window_fill[8];
     char display_mods[192];
     char general_mods[192];
     char best_mods[192];
+    char hide_settings[256];
 } LauncherShell;
 
 int launcher_shell_parse(const char* text, LauncherShell* out);
@@ -132,6 +139,8 @@ int launcher_theme_game_display_mod(const char* package);
 int launcher_theme_game_general_mod(const char* package);
 /* Whether the title's [shell] best_mods lists this mod package. */
 int launcher_theme_game_best_mod(const char* package);
+/* Whether the title's [shell] hide_settings lists this host setting. */
+int launcher_theme_game_hides_setting(const char* id);
 /* [shell] style set and frame = borderless: the launcher draws its own title
  * strip, so its window is created without the system frame. */
 int launcher_theme_game_wants_frameless(void);
@@ -243,7 +252,9 @@ const LauncherMap* launcher_theme_game_map(void);
 //   tune   = Title Tune, GAME.BAF, 0x100, 0x2000, 0x1000, What it is.
 //            ; a .SEQ and the bank it is played on: name, file, where the
 //            ; tune, the bank's header and its sounds start (consoles/psx/
-//            ; psx_vab.h). Listed with the sounds.
+//            ; psx_vab.h). Listed with the sounds. "0x100 only 16 at 137"
+//            ; plays just the tune's channel 16 (they count from 1), at 137
+//            ; beats a minute: for a part the game would have brought in
 //   kit    = Bongo Sounds, GAME.BAF, 0x2000, 0x1000, What it is.
 //            ; a bank on its own: header, sounds. One entry, a pad each.
 //            ; "0x1000 only 4 5 13" leaves out the rest of the bank, counted
@@ -282,7 +293,8 @@ typedef struct {
     char name[32], file[64], about[200];
     int kind, channel;        // `channel` for a `sound` line
     unsigned seq, vh, vb;     // where a `tune` or a `kit` is
-    uint64_t only;            // a kit's sounds, a bit each; 0 = all
+    uint64_t only;            // a kit's sounds or a tune's channels, a bit each; 0 = all
+    int tempo;                // a tune's beats a minute; 0 = its own
 } LauncherFindSound;
 #define LAUNCHER_FIND_PICTURES 16
 typedef struct {
@@ -304,6 +316,44 @@ typedef struct {
     LauncherFindSound sound[LAUNCHER_FIND_SOUNDS];
     LauncherFindNote note[LAUNCHER_FIND_NOTES];
 } LauncherFinds;
+
+// [news]: a few short lines on the Play page about this version, and a link to
+// the rest. Shipped with the title, so nothing is fetched to show them.
+//
+//   [news]
+//   version = 0.7.0                 ; "New in 0.7.0"; without it, "New in this version"
+//   line    = Forest crossroads: play through the room the developers left behind.
+//            ; up to four; what comes before a colon is shown bold
+//   more    = https://github.com/owner/name/releases   ; "All changes" (https only)
+#define LAUNCHER_NEWS_LINES 4
+typedef struct {
+    char version[24], more[192];
+    int count;
+    char line[LAUNCHER_NEWS_LINES][160];
+} LauncherNews;
+int launcher_news_parse(const char* text, LauncherNews* out);
+const LauncherNews* launcher_theme_game_news(void);
+
+// [mods]: pictures beside a mod on the Mods page. More than one for the same
+// package take turns.
+//
+//   [mods]
+//   picture = pkg.id, GAME.BAF, 0x3000, 27680, 512x240   ; from the player's
+//            ; disc: file, offset, size, pixels (an MDEC still), shown 4:3
+//   picture = pkg.id, img/map.jpg                        ; or shipped art
+#define LAUNCHER_MOD_PICTURES 16
+typedef struct {
+    char package[96], file[96];
+    int disc;                 // `file` is on the disc; else inside assets/
+    unsigned offset, size;
+    int w, h;
+} LauncherModPicture;
+typedef struct {
+    int count;
+    LauncherModPicture picture[LAUNCHER_MOD_PICTURES];
+} LauncherModPictures;
+int launcher_mod_pictures_parse(const char* text, LauncherModPictures* out);
+const LauncherModPictures* launcher_theme_game_mod_pictures(void);
 
 int launcher_finds_parse(const char* text, LauncherFinds* out);
 const LauncherFinds* launcher_theme_game_finds(void);

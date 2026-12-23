@@ -136,7 +136,7 @@ static int test_shell_display_mods(void) {
     int ok = expect(!launcher_theme_game_display_mod("a.title.fps"), "[shell] display_mods unset");
     FILE* f = fopen(path, "wb");
     if (!expect(f != NULL, "display_mods test file")) return 0;
-    fputs("[shell]\nstyle = expedition\ndisplay_mods = a.title.fps , b.title.crop ; two\ngeneral_mods = c.title.home\nbest_mods = a.title.fps\n", f);
+    fputs("[shell]\nstyle = expedition\ndisplay_mods = a.title.fps , b.title.crop ; two\ngeneral_mods = c.title.home\nbest_mods = a.title.fps\nhide_settings = controller.mouse, video.bloom\n", f);
     fclose(f);
     launcher_theme_load_game_overrides(path);
     remove(path);
@@ -148,6 +148,8 @@ static int test_shell_display_mods(void) {
     ok &= expect(!launcher_theme_game_display_mod("c.title.home"), "[shell] general_mods stays off Display");
     ok &= expect(launcher_theme_game_best_mod("a.title.fps"), "[shell] best_mods listed");
     ok &= expect(!launcher_theme_game_best_mod("b.title.crop"), "[shell] best_mods is its own list");
+    ok &= expect(launcher_theme_game_hides_setting("video.bloom"), "[shell] hide_settings listed");
+    ok &= expect(!launcher_theme_game_hides_setting("video.bloom_x"), "[shell] hide_settings whole names only");
     ok &= expect(!launcher_theme_game_display_mod(""), "[shell] display_mods empty name");
     launcher_theme_load_game_overrides(NULL);
     return ok;
@@ -191,6 +193,10 @@ static int test_finds_section(void) {
                  strcmp(f.moves_about, "Unseen.") == 0, "[finds] a move");
     ok &= expect(!f.model[1].move && f.model[1].first == 0 && f.model[1].last == 0 && f.model[1].texture_first == 0 && f.model[1].texture_last == 6, "[finds] a sign's textures");
     ok &= expect(f.sounds == 1 && f.sound[0].vb == 0x40 && f.sound[0].only == (5ull | 1ull << 63), "[finds] part of a kit");
+    launcher_finds_parse("[finds]\ntune = Calm, A.BIN, 0x10 only 16, 32, 48\ntune = Fast, A.BIN, 16 only 1 15 at 137, 32, 48, Off.\n"
+                         "tune = Speed, A.BIN, 16 at 90, 32, 48\ntune = Odd, A.BIN, 16 only 17, 32, 48\ntune = Odd, A.BIN, 16 at 0, 32, 48\n", &f);
+    ok &= expect(f.sounds == 3 && f.sound[0].seq == 16 && f.sound[0].only == 0x8000 && !f.sound[0].tempo && f.sound[1].seq == 16 &&
+                 f.sound[1].only == 0x4001 && f.sound[1].tempo == 137 && !f.sound[2].only && f.sound[2].tempo == 90, "[finds] part of a tune, and its speed");
     launcher_finds_parse("[finds]\nframe = img/frame.png, 160, 64, 20\nframe = img/odd.png, 40, 64, 20\n", &f);
     ok &= expect(strcmp(f.frame, "img/frame.png") == 0 && f.frame_corner == 160 && f.frame_side == 64 && f.frame_shown == 20, "[finds] a frame");
     launcher_finds_parse(NULL, &f);
@@ -198,8 +204,28 @@ static int test_finds_section(void) {
     return ok;
 }
 
+// What's new, and pictures beside mods: bad lines are left out, not half read.
+static int test_news_and_mod_pictures(void) {
+    int ok = 1;
+    LauncherNews n;
+    launcher_news_parse("[news]\nversion = 1.2\nline = Sound: louder.\nline = Calmer.\nmore = https://example.org/c\n", &n);
+    ok &= expect(n.count == 2 && strcmp(n.version, "1.2") == 0 && strcmp(n.line[0], "Sound: louder.") == 0 &&
+                 strcmp(n.more, "https://example.org/c") == 0, "[news]");
+    launcher_news_parse("[news]\nline = A.\nmore = file:///etc/passwd\n", &n);
+    ok &= expect(n.count == 1 && !n.more[0], "[news] links are https only");
+    launcher_news_parse(NULL, &n);
+    ok &= expect(!n.count, "[news] absent");
+    LauncherModPictures p;
+    launcher_mod_pictures_parse("[mods]\npicture = a.b, GAME.BAF, 0x3000, 27680, 512x240\npicture = a.b, img/map.jpg\n"
+                                "picture = a.b, GAME.BAF, 0x3000\n", &p);
+    ok &= expect(p.count == 2 && p.picture[0].disc && p.picture[0].offset == 0x3000 && p.picture[0].w == 512 &&
+                 !p.picture[1].disc && strcmp(p.picture[1].file, "img/map.jpg") == 0, "[mods] pictures");
+    return ok;
+}
+
 int main(void) {
     int ok = 1;
+    ok &= test_news_and_mod_pictures();
     ok &= test_finds_section();
     ok &= test_shell_display_mods();
     ok &= test_update_section();
