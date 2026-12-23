@@ -28,6 +28,9 @@ PsxModel* psx_model_parse(const uint8_t* data, size_t len);
 // Its upper 16 bits can name one animation, by the file's own number. A second
 // file the first one needs goes right after it in `data`.
 PsxModel* psx_model_parse_item(const uint8_t* data, size_t len, int item);
+// The same with only parts first..last of it, counted from 1, and those too that the file
+// keeps hidden. `in_row` stands them side by side, for parts it never places.
+PsxModel* psx_model_parse_parts(const uint8_t* data, size_t len, int item, int first, int last, int in_row);
 void psx_model_free(PsxModel* a);
 
 int psx_model_triangles(const PsxModel* a);
@@ -50,7 +53,7 @@ typedef struct {
 
 // Width over height of the space the model needs over poses first..last,
 // whichever way it is turned.
-float psx_model_aspect(PsxModel* a, int first, int last);
+float psx_model_aspect(PsxModel* a, int first, int last, int in_place);
 
 // The ground under the model's feet, as an ellipse in a w x h picture of `view`:
 // centre x, centre y, half its width, half its height.

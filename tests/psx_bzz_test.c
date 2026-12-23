@@ -108,7 +108,9 @@ static size_t build(uint8_t* file) {
     }
     w32(s, 0x30); w32(s, 0x07);
     for (unsigned i = 0; i < 4; ++i) { w32(s, 0x0F); w32(s, i + 7); }
-    w32(s, 0x31); w32(s, 0x32);
+    w32(s, 0x31);
+    w32(s, 0x30); w32(s, 0x20); w32(s, 0x24); w32(s, 0); w32(s, (unsigned)skeleton); w32(s, 0x21); w32(s, 5); w32(s, 0x31);
+    w32(s, 0x32);
 
     const Buf* member[3] = {s, &pictures, m};
     memset(file, 0, ALIGN * 4);
@@ -154,6 +156,20 @@ int main(void) {
         for (int x = 0; x < W * H; ++x) shown[i] += rgba[4 * x + 3] != 0;
     }
     expect(shown[0] > 100 && shown[1] == 0, "a part the animation hides");
+    psx_model_free(a);
+    a = psx_model_parse_parts(file, len, 7 | 10 << 16, 1, 1, 0);
+    v.from = v.to = 1;
+    shown[1] = 0;
+    expect(a && psx_model_render(a, &v, rgba, W, H), "draws the part that is asked for");
+    for (int x = 0; x < W * H; ++x) shown[1] += rgba[4 * x + 3] != 0;
+    expect(shown[1] == shown[0], "even where the animation hides it");
+    psx_model_free(a);
+    a = psx_model_parse_parts(file, len, 7, 1, 1, 1);
+    expect(a && psx_model_frames(a) == 4 && psx_model_render(a, &v, rgba, W, H) && at(rgba, W / 2, H / 2)[3] == 255, "parts in a row");
+    psx_model_free(a);
+    expect(!psx_model_parse_parts(file, len, 7, 2, 3, 0), "parts that aren't there");
+    a = psx_model_parse_item(file, len, 5);
+    expect(a && psx_model_triangles(a) == 2 && psx_model_frames(a) == 1, "scenery");
     psx_model_free(a);
     expect(!psx_model_parse_item(file, len, 7 | 8 << 16), "a skeleton is not an animation");
     expect(!psx_model_parse_item(file, len, 7 | 11 << 16), "an animation that isn't there");

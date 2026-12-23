@@ -31,7 +31,8 @@
 enum {
     MAX_PARTS = 256, MAX_POSES = 1024, MAX_TEXTURES = 256, MAX_USED = 128, PAGE = 256,
     EYES = 46,   // which of STATUS.BZZ's pictures
-    RESOURCE = 0x22, RESOURCE_MODEL = 0x24, RESOURCE_MOTION = 0x25, RESOURCE_NUMBER = 0x2A, USES = 0x0F
+    RESOURCE = 0x22, RESOURCE_MODEL = 0x24, RESOURCE_MOTION = 0x25, RESOURCE_NUMBER = 0x2A, USES = 0x0F,
+    SCENERY = 0x20, SCENERY_NUMBER = 0x21
 };
 
 typedef struct {
@@ -76,6 +77,23 @@ static int find_resource(const File* a, unsigned number, unsigned tag, uint32_t*
         if (e.block != RESOURCE) continue;
         if (e.tag == tag) { block = e.index; here = word(e.data); }
         if (e.tag == RESOURCE_NUMBER && word(e.data) >> 16 == number && block == e.index) {
+            *at = here;
+            return here < a->len;
+        }
+    }
+    return 0;
+}
+
+// Scenery `number`'s model, which is in no list: it says itself where it is.
+static int find_scenery(const File* a, unsigned number, uint32_t* at) {
+    PsxBzzCursor c = {0};
+    PsxBzzEntry e;
+    int block = -1;
+    uint32_t here = 0;
+    while (psx_bzz_next(&a->z, &c, &e)) {
+        if (e.block != SCENERY) continue;
+        if (e.tag == RESOURCE_MODEL) { block = e.index; here = word(e.data); }
+        if (e.tag == SCENERY_NUMBER && word(e.data) == number && block == e.index) {
             *at = here;
             return here < a->len;
         }
@@ -232,8 +250,39 @@ static void read_motion(PsxModel* m, File* a, uint32_t at, int first, int count)
                 under(&up, &own, &all);
             }
             pose[i] = all;
-            if (hidden[i]) memset(pose[i].r, 0, sizeof pose[i].r);   // shrunk to its joint
+            if (hidden[i] && !m->part_first) memset(pose[i].r, 0, sizeof pose[i].r);   // shrunk to its joint
         }
+    }
+}
+
+// Its parts side by side in the order the file has them, in every pose. It is for
+// letters, which face the other way from characters: half a turn, first one left.
+static void stand_in_row(PsxModel* m, File* a) {
+    float lo[MAX_PARTS] = {0}, hi[MAX_PARTS] = {0}, widest = 0.0f, x = 0.0f;
+    int order[MAX_PARTS], n = 0;
+    for (int i = 0; i < m->part_count; ++i) {
+        const Part* p = &a->parts[i];
+        if (!p->verts) continue;
+        for (int v = 0; v < p->verts; ++v) {
+            const float at = rds16(a, (uint64_t)p->vert_at + 8ull * (unsigned)v);
+            if (v == 0 || at < lo[i]) lo[i] = at;
+            if (v == 0 || at > hi[i]) hi[i] = at;
+        }
+        if (hi[i] - lo[i] > widest) widest = hi[i] - lo[i];
+        int k = n++;
+        for (; k > 0 && a->parts[order[k - 1]].object > p->object; --k) order[k] = order[k - 1];
+        order[k] = i;
+    }
+    for (int k = 0; k < n; ++k) {
+        const int i = order[k];
+        for (int f = 0; f < m->poses; ++f) {
+            PsxModelMat* to = a->mats + (size_t)f * (size_t)m->part_count + i;
+            memset(to, 0, sizeof *to);
+            to->r[0] = to->r[8] = -1.0f;
+            to->r[4] = 1.0f;
+            to->t[0] = lo[i] - x;
+        }
+        x += hi[i] - lo[i] + widest * 0.1f;
     }
 }
 
@@ -393,7 +442,7 @@ static int open_file(PsxModel* m, const uint8_t* data, size_t len) {
     a->len = a->z.size[a->z.count - 1];
     a->parts = (Part*)calloc(MAX_PARTS, sizeof *a->parts);
     const unsigned model = (unsigned)m->item & 0xFFFF, only = (unsigned)m->item >> 16;
-    if (!a->parts || !model || !find_resource(a, model, RESOURCE_MODEL, &a->tmd) ||
+    if (!a->parts || !model || (!find_resource(a, model, RESOURCE_MODEL, &a->tmd) && !find_scenery(a, model, &a->tmd)) ||
         rd32(a, a->tmd) != 0x41) return 0;
     a->objects = rd32(a, (uint64_t)a->tmd + 8);
     if (!a->objects || a->tmd + 12 + 28ull * a->objects > a->len) return 0;
@@ -417,6 +466,7 @@ static int open_file(PsxModel* m, const uint8_t* data, size_t len) {
         Part* p = &a->parts[i];
         if (p->parent >= m->part_count) p->parent = -1;
         if (p->object < 0 || (uint32_t)p->object >= a->objects) continue;
+        if (m->part_first && (p->object + 1 < m->part_first || p->object + 1 > m->part_last)) continue;
         const uint64_t object = (uint64_t)a->tmd + 12 + 28ull * (unsigned)p->object;
         const uint64_t verts = (uint64_t)a->tmd + 12 + rd32(a, object);
         const uint32_t count = rd32(a, object + 4);
@@ -438,6 +488,7 @@ static int open_file(PsxModel* m, const uint8_t* data, size_t len) {
         read_motion(m, a, motion[i], first, count < room ? count : room);
         first += count;
     }
+    if (m->in_row) stand_in_row(m, a);
 
     const int most = read_polygons(m, a, NULL);
     if (!m->vert_count || !most) return 0;

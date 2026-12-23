@@ -38,6 +38,9 @@ struct PsxModel {
     const PsxModelFormat* format;
     void* file;           // the format's own
     int item;             // which model, for a file that holds many (set before `open`)
+    int part_first, part_last;   // draw only these, counted from 1, hidden or not; 0 = all, as
+                                 // the file shows them (set before `open`)
+    int in_row;           // stand them side by side, for parts the file never places (the same)
     float rate;           // poses a second, 0 when the file doesn't say
     int part_count, poses, vert_count;
     PsxModelTexture* textures;
@@ -49,7 +52,7 @@ struct PsxModel {
     PsxModelMat* mats[2]; // and their part matrices
     int fit_first, fit_last, fit_still;  // the poses `fit` was measured over, and how
     float stride[2];                     // x, z taken off per pose after fit_first
-    float fit_radius, fit_lo, fit_hi, fit_x, fit_z;
+    float fit_radius, fit_deep, fit_lo, fit_hi, fit_x, fit_z;
     float* depth;         // drawing scratch, grown as needed
     uint8_t* color;
     size_t scratch;

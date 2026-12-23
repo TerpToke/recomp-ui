@@ -83,6 +83,7 @@ int main(void) {
     v.in_place = 0;
     psx_model_render(a, &v, rgba, W, H);
     expect(at(rgba, 25, 32)[3] == 0, "and moves again without it");
+    expect(psx_model_aspect(a, 0, 1, 1) < psx_model_aspect(a, 0, 1, 0), "in place, it needs less room");
     v.first = v.last = v.from = v.to = 0;
     v.texture = 2;
     psx_model_render(a, &v, rgba, W, H);

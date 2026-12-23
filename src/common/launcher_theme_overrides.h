@@ -226,6 +226,9 @@ const LauncherMap* launcher_theme_game_map(void);
 //            ; "4-21 in place" keeps a run that covers ground on the spot.
 //            ; "0 textures 0-6" shows its textures 0 to 6 in turn, for a
 //            ; sign the game would have changed the words on
+//            ; "0-30 parts 5" draws only its part 5 (or "parts 9-13"), counted
+//            ; from 1, even where the game keeps it hidden. "parts 9-13 in a
+//            ; row" stands them side by side, for ones the game never placed
 //   model  = Knarf, LEVEL0/KNARF04.BZZ#8, 0, 0, 0-131, What it is.
 //            ; a file that holds many models: # and which one, and size 0 for
 //            ; the whole file (PS1: consoles/psx/psx_model_bzz.c).
@@ -281,6 +284,7 @@ typedef struct {
     int item;                // which model in it, 0 for a file of one; upper 16 bits: one animation, 0 for all
     int first, last, in_place;
     int texture_first, texture_last;   // -1: each its own
+    int part_first, part_last, in_row; // 0: all its parts, as the file shows them
     int small;   // a `more` line
     int move;    // a `move` line
 } LauncherFind;

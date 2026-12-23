@@ -672,7 +672,7 @@ static int find_fields(const char* b, const char* e, int n, const char** fb, con
     return 1;
 }
 
-// "name, file, offset, size, first-last[ in place][ textures first-last][, about]"
+// "name, file, offset, size, first-last[ in place][ parts first-last[ in a row]][ textures first-last][, about]"
 static int find_range(const char* b, const char* e, unsigned long most, int* first, int* last) {
     const char* dash = memchr(b, '-', (size_t)(e - b));
     unsigned long from = 0, to = 0;
@@ -690,6 +690,14 @@ static const char* find_word(const char* b, const char* e, const char* word) {
     for (; (size_t)(e - b) >= len; ++b)
         if (memcmp(b, word, len) == 0) return b;
     return NULL;
+}
+
+// Takes `word` off the end of [b, *e). 1 when it was there.
+static int drop_end(const char* b, const char** e, const char* word) {
+    const size_t len = strlen(word);
+    if ((size_t)(*e - b) <= len || memcmp(*e - len, word, len) != 0) return 0;
+    *e -= len;
+    return 1;
 }
 
 static int find_model(const char* b, const char* e, LauncherFind* f) {
@@ -719,12 +727,15 @@ static int find_model(const char* b, const char* e, LauncherFind* f) {
         fe[4] = textures;
         trim(&fb[4], &fe[4]);
     }
-    static const char stay[] = " in place";
-    const size_t stay_len = sizeof stay - 1;
-    if ((size_t)(fe[4] - fb[4]) > stay_len && memcmp(fe[4] - stay_len, stay, stay_len) == 0) {
-        fe[4] -= stay_len;
-        f->in_place = 1;
+    static const char some[] = " parts ";
+    const char* parts = find_word(fb[4], fe[4], some);
+    if (parts) {
+        f->in_row = drop_end(parts, &fe[4], " in a row");
+        if (!find_range(parts + sizeof some - 1, fe[4], 255, &f->part_first, &f->part_last) || !f->part_first) return 0;
+        fe[4] = parts;
+        trim(&fb[4], &fe[4]);
     }
+    f->in_place = drop_end(fb[4], &fe[4], " in place");
     if (!find_range(fb[4], fe[4], 1023, &f->first, &f->last)) return 0;
     f->offset = (unsigned)offset;
     f->size = (unsigned)size;
