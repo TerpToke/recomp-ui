@@ -12430,6 +12430,17 @@ static float inline NavScoreItemDistInterval(float cand_min, float cand_max, flo
     return 0.0f;
 }
 
+// recomp-ui: how many windows hold both this one and the focused one.
+static int RecompNavSharedParents(ImGuiWindow* window)
+{
+    ImGuiContext& g = *GImGui;
+    int shared = 0;
+    for (; window != NULL; window = window->ParentWindow)
+        if (ImGui::IsWindowChildOf(g.NavWindow, window, false))
+            shared++;
+    return shared;
+}
+
 // Scoring function for keyboard/gamepad directional navigation. Based on https://gist.github.com/rygorous/6981057
 static bool ImGui::NavScoreItem(ImGuiNavItemData* result)
 {
@@ -12444,12 +12455,14 @@ static bool ImGui::NavScoreItem(ImGuiNavItemData* result)
     g.NavScoringDebugCount++;
 
     // When entering through a NavFlattened border, we consider child window items as fully clipped for scoring
-    if (window->ParentWindow == g.NavWindow)
+    // recomp-ui: through every such border on the way, not only the direct parent's. A page's list can sit in a child's child, or
+    // beside the child being left, and rows scrolled out of its view would lie "over" what stands above it and catch every move
+    // made there. Windows that hold both ends don't clip: they can scroll to the item.
+    for (ImGuiWindow* border = window; border != NULL && g.NavWindow != NULL && !IsWindowChildOf(g.NavWindow, border, false); border = border->ParentWindow)
     {
-        IM_ASSERT((window->ChildFlags | g.NavWindow->ChildFlags) & ImGuiChildFlags_NavFlattened);
-        if (!window->ClipRect.Overlaps(cand))
+        if (!border->InnerRect.Overlaps(cand)) // not InnerClipRect, which the parents have already cut
             return false;
-        cand.ClipWithFull(window->ClipRect); // This allows the scored item to not overlap other candidates in the parent window
+        cand.ClipWithFull(border->InnerRect); // This allows the scored item to not overlap other candidates in the parent window
     }
 
     // Compute distance between boxes
@@ -12530,6 +12543,21 @@ static bool ImGui::NavScoreItem(ImGuiNavItemData* result)
     bool new_best = false;
     if (quadrant == move_dir)
     {
+        // recomp-ui: between two windows, the one that shares more of its parents with the focused window comes first, however far.
+        // Else a move down a scrolling page would leave for a nearer button under the page before reaching what is still below the fold.
+        if (result == &g.NavMoveResultOther && result->ID != 0 && result->Window != window)
+        {
+            const int cand_shared = RecompNavSharedParents(window), best_shared = RecompNavSharedParents(result->Window);
+            if (cand_shared < best_shared)
+                return false;
+            if (cand_shared > best_shared)
+            {
+                result->DistBox = dist_box;
+                result->DistCenter = dist_center;
+                return true;
+            }
+        }
+
         // Does it beat the current best candidate?
         if (dist_box < result->DistBox)
         {
@@ -13391,7 +13419,7 @@ void ImGui::NavMoveRequestApplyResult()
             result = &g.NavMoveResultLocalVisible;
 
     // Maybe entering a flattened child from the outside? In this case solve the tie using the regular scoring rules.
-    if (result != &g.NavMoveResultOther && g.NavMoveResultOther.ID != 0 && g.NavMoveResultOther.Window->ParentWindow == g.NavWindow)
+    if (result != &g.NavMoveResultOther && g.NavMoveResultOther.ID != 0 && IsWindowChildOf(g.NavMoveResultOther.Window, g.NavWindow, false)) // recomp-ui: at any depth (was: a direct child)
         if ((g.NavMoveResultOther.DistBox < result->DistBox) || (g.NavMoveResultOther.DistBox == result->DistBox && g.NavMoveResultOther.DistCenter < result->DistCenter))
             result = &g.NavMoveResultOther;
     IM_ASSERT(g.NavWindow && result->Window);

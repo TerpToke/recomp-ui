@@ -407,6 +407,175 @@ static void chosen_row(const LauncherTheme& theme){
     click(2);assert(!g_psx_card_chosen);
     io.AddMousePosEvent(-1,-1);draw();
 }
+// ---- Every option by controller ----------------------------------------------
+/* Walks the whole launcher with a virtual pad: from the open tab, each of the
+ * four directions from every item it lands on. Whatever a mouse can press and
+ * the pad never lands on fails, by name and page. The focus ring drawn around
+ * each item must also lie inside the window, whole. */
+struct PadItem { std::string label; ImRect box; bool off=false; };
+static std::map<ImGuiID,PadItem> pad_items;
+static int pad_cut=0;
+void ImGuiTestEngineHook_ItemAdd(ImGuiContext* ctx,ImGuiID id,const ImRect& bb,const ImGuiLastItemData* data) {
+    if(!id || !data || !std::strncmp(ctx->CurrentWindow->Name,"Debug##",7))return;
+    for(auto* w:ctx->Windows)if(w->ChildId==id || w->MoveId==id || (!w->IDStack.empty() && ImGui::GetWindowScrollbarID(w,ImGuiAxis_Y)==id))return;   // a child window, not something to press
+    PadItem& item=pad_items[id];item.box=bb;
+    if(item.label.empty())item.label=std::string(ctx->CurrentWindow->Name)+" (no label) "+std::to_string(data->ItemFlags);
+    item.off=(data->ItemFlags&ImGuiItemFlags_Disabled)!=0 || (ctx->CurrentWindow->Flags&ImGuiWindowFlags_NoInputs);
+}
+void ImGuiTestEngineHook_ItemInfo(ImGuiContext* ctx,ImGuiID id,const char* label,ImGuiItemStatusFlags) {
+    const auto found=pad_items.find(id);
+    if(found!=pad_items.end())found->second.label=std::string(ctx->CurrentWindow->Name)+" "+(label?label:"");
+}
+void ImGuiTestEngineHook_Log(ImGuiContext*,const char*,...){}
+const char* ImGuiTestEngine_FindItemDebugLabel(ImGuiContext*,ImGuiID){return nullptr;}
+
+static void pad_frame(LauncherModel& model,const LauncherTheme& theme) {
+    ImGui::NewFrame();ui_motion::begin_frame();
+    draw_ui(&model,theme,(int)probe_width,(int)probe_height);
+    ImGui::Render();
+}
+static void pad_press(LauncherModel& model,const LauncherTheme& theme,ImGuiKey key) {
+    auto& io=ImGui::GetIO();
+    io.AddKeyEvent(key,true);pad_frame(model,theme);
+    io.AddKeyEvent(key,false);pad_frame(model,theme);pad_frame(model,theme);
+}
+struct PadSpot { ImGuiWindow* window; ImRect rel; ImGuiID id,scope; ImGuiNavLayer layer; };
+static PadSpot pad_spot() {
+    const auto& g=*ImGui::GetCurrentContext();
+    return {g.NavWindow,g.NavWindow ? g.NavWindow->NavRectRel[g.NavLayer] : ImRect(),g.NavId,g.NavFocusScopeId,g.NavLayer};
+}
+/* The ring lies inside the launcher, whole, and around something. */
+static void pad_ring(const char* page) {
+    ImVec2 a,b,mn,mx,cmn,cmx;
+    if(!ImGui::RecompNavRect(&mn,&mx,&cmn,&cmx))return;
+    const bool drawn=focus_ring_box(&a,&b);const float halo=px(4.0f);
+    if(drawn && a.x>=halo && a.y>=halo && b.x<=probe_width-halo && b.y<=probe_height-halo && b.x-a.x>px(8) && b.y-a.y>px(8))return;
+    std::fprintf(stderr,"  %s: focus ring off (%d) %.0f,%.0f to %.0f,%.0f, item %.0f,%.0f to %.0f,%.0f\n",page,drawn,a.x,a.y,b.x,b.y,mn.x,mn.y,mx.x,mx.y);
+    ++pad_cut;
+}
+static int pad_walk(LauncherModel& model,const LauncherTheme& theme,const char* page) {
+    auto& g=*ImGui::GetCurrentContext();
+    for(int i=0;i<40;++i)pad_frame(model,theme);
+    pad_items.clear();
+    pad_press(model,theme,ImGuiKey_GamepadDpadDown);
+    std::map<ImGuiID,PadSpot> seen;std::vector<ImGuiID> open;std::set<std::string> cut;
+    const auto land=[&]{
+        const PadSpot at=pad_spot();
+        if(!at.id || seen.count(at.id))return;
+        seen[at.id]=at;open.push_back(at.id);
+    };
+    land();
+    while(!open.empty()) {
+        const PadSpot from=seen[open.back()];open.pop_back();
+        for(ImGuiKey key:{ImGuiKey_GamepadDpadUp,ImGuiKey_GamepadDpadDown,ImGuiKey_GamepadDpadLeft,ImGuiKey_GamepadDpadRight}) {
+            ImGui::FocusWindow(from.window);
+            ImGui::SetNavID(from.id,from.layer,from.scope,from.rel);
+            ImGui::SetNavCursorVisible(true);
+            ImGui::ScrollToRectEx(from.window,ImGui::WindowRectRelToAbs(from.window,from.rel));   // back in view, as it was
+            pad_frame(model,theme);pad_frame(model,theme);
+            pad_press(model,theme,key);
+            land();pad_ring(page);
+        }
+    }
+    int missed=0;
+    for(const auto& entry:pad_items) {
+        const PadItem& item=entry.second;
+        if(item.off || seen.count(entry.first))continue;
+        if(has(item.label,"##shell_find_shape"))continue;   // plays from where the mouse presses; Play is beside it
+        std::fprintf(stderr,"  %s: the pad never reaches \"%s\" at %.0f,%.0f\n",page,item.label.c_str(),item.box.Min.x,item.box.Min.y);
+        ++missed;
+    }
+    return missed;
+}
+static void pad_reach(LauncherModel& model,const LauncherTheme& theme,RecompLauncherCGameInfo& game) {
+    const char* ini="psx_settings_draw_test.ini";
+    {std::ofstream out(ini);out<<"[shell]\nstyle = expedition\ndisplay_mods = a.title.mod2\n[finds]\ntitle = Hidden Finds\n"
+        "model = One, A.BZZ#1, 0, 0, 0, About.\nscreen = Two, A.BZZ, 1@0:0, 8x8, About.\nsample = Three, A.BZZ, 0, About.\n"
+        "note = Four, About.\nnote = Five, About.\n";}
+    launcher_theme_load_game_overrides(ini);std::remove(ini);
+    RecompLauncherCModProvider provider{};
+    provider.feature_count=mods_features;provider.feature_get=mods_feature;provider.feature_option_get=mods_option;
+    provider.feature_choice_get=general_choice;provider.feature_enable=mods_enable;provider.feature_set_option=set;
+    provider.package_count=mods_packages;provider.package_get=mods_package;
+    const auto* saved=model.mods;model.mods=&provider;game.mods=&provider;
+    auto& io=ImGui::GetIO();
+    io.BackendFlags|=ImGuiBackendFlags_HasGamepad;io.ConfigFlags|=ImGuiConfigFlags_NavEnableGamepad|ImGuiConfigFlags_NavEnableKeyboard;
+    ImGui::GetCurrentContext()->TestEngineHookItems=true;
+    probe_width=1440;probe_height=900;io.DisplaySize=ImVec2(probe_width,probe_height);
+    io.AddMousePosEvent(-FLT_MAX,-FLT_MAX);
+    int missed=0;
+    const auto open=[&](int tab){shell_open_tab(&model,tab);for(int i=0;i<3;++i)pad_frame(model,theme);};
+    // Moves the focus to the item with this label and presses Accept.
+    const auto accept=[&](ImGuiID id){
+        ImGuiWindow* window=nullptr;auto& g=*ImGui::GetCurrentContext();
+        for(auto* w:g.Windows)if(w->Active && pad_items[id].label.compare(0,std::strlen(w->Name)+1,std::string(w->Name)+" ")==0)window=w;
+        assert(window);
+        ImGui::FocusWindow(window);
+        ImGui::SetNavID(id,ImGuiNavLayer_Main,g.NavFocusScopeId,ImGui::WindowRectAbsToRel(window,pad_items[id].box));
+        ImGui::SetNavCursorVisible(true);pad_frame(model,theme);
+        pad_press(model,theme,ImGuiKey_GamepadFaceDown);
+    };
+    const auto labelled=[&](const char* text){
+        std::vector<ImGuiID> found;
+        for(const auto& entry:pad_items)if(has(entry.second.label,text))found.push_back(entry.first);
+        std::sort(found.begin(),found.end(),[&](ImGuiID a,ImGuiID b){return pad_items[a].box.Min.x<pad_items[b].box.Min.x;});
+        return found;
+    };
+    // The disc still to choose, then ready to play; a window as small as it gets, then a wide one.
+    for(const ImVec2 size:{ImVec2(1100,700),ImVec2(1440,900),ImVec2(1920,1080)}) {
+        probe_width=size.x;probe_height=size.y;io.DisplaySize=size;
+        for(int ready=0;ready<2;++ready) {
+            model.setup_bios_ok=true;std::snprintf(model.rom_size,sizeof model.rom_size,"650 MB");
+            model.rom_present=ready!=0;model.verify.verdict=ready;
+            std::snprintf(model.rom_full,sizeof model.rom_full,"%s",ready ? "no-such-disc.cue" : "");
+            open(SHELL_TAB_PLAY);missed+=pad_walk(model,theme,ready ? "Play" : "Play, no disc");
+            if(ready){const auto play=labelled("##play");assert(play.size()==1 && !pad_items[play[0]].off);}
+        }
+        open(SHELL_TAB_CARDS);missed+=pad_walk(model,theme,"Memory Cards");
+        open(SHELL_TAB_CONTROLS);missed+=pad_walk(model,theme,"Controls");
+        for(int source=0;source<3;++source) {
+            model.s.player_src[0]=source;launcher_model_set_view(&model,LNG_VIEW_CONTROLLER);
+            for(int i=0;i<3;++i)pad_frame(model,theme);
+            missed+=pad_walk(model,theme,"Configure");
+        }
+        for(int tab:{SHELL_TAB_SETTINGS,SHELL_TAB_MODS}) {   // each of their own tabs, opened with Accept
+            const char* nav=tab==SHELL_TAB_SETTINGS ? "psx_settings_nav" : "psx_mods_nav";
+            open(tab);pad_walk(model,theme,"");
+            const auto tabs=labelled(nav);assert(tabs.size()==(tab==SHELL_TAB_SETTINGS ? 5u : 3u));
+            for(size_t i=0;i<tabs.size();++i) {
+                accept(tabs[i]);
+                char name[64];std::snprintf(name,sizeof name,"%s, tab %d",shell_tab_label(tab),(int)i+1);
+                missed+=pad_walk(model,theme,name);
+            }
+        }
+        open(SHELL_TAB_FINDS);
+        ShellFinds& f=g_shell_finds;f.loaded[0]=1;f.pictures=1;f.clips=1;   // as if a disc had been read
+        f.clip[0].samples=std::make_shared<std::vector<int16_t>>((size_t)100,(int16_t)500);f.clip[0].shape.assign(kShellFindBars,0.5f);f.clip[0].tried=true;f.clip[0].seconds=1;
+        for(int list:{(int)SHELL_FINDS_MODELS,(int)SHELL_FINDS_PICTURES,(int)SHELL_FINDS_SOUNDS,(int)SHELL_FINDS_NOTES}) {
+            f.list=list;missed+=pad_walk(model,theme,"Hidden Finds");
+        }
+    }
+    assert(!missed && !pad_cut);
+    // A title's own switch on Display, as 60 FPS is, turns on and off with Accept.
+    open(SHELL_TAB_SETTINGS);pad_walk(model,theme,"");accept(labelled("psx_settings_nav")[0]);pad_walk(model,theme,"Settings");
+    const bool was=mods_on[2];int own=0;
+    for(ImGuiID id:labelled("##switch")) {
+        accept(id);const bool turned=(bool)mods_on[2]!=was;
+        accept(id);assert((bool)mods_on[2]==was);
+        own+=turned;
+    }
+    assert(own==1);
+    // Back closes an open list and stays on it, instead of jumping to PLAY.
+    launcher_model_set_view(&model,LNG_VIEW_CONTROLLER);pad_walk(model,theme,"Configure");
+    auto lists=labelled("/cfg_src_");   // "Player 1 plays with" is the first list on the page
+    lists.erase(std::remove_if(lists.begin(),lists.end(),[&](ImGuiID id){return !has(pad_items[id].label,"(no label)");}),lists.end());
+    assert(!lists.empty());
+    const auto popup=[]{return ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel);};
+    accept(lists[0]);assert(popup());
+    pad_press(model,theme,ImGuiKey_GamepadFaceRight);
+    assert(!popup() && ImGui::GetCurrentContext()->NavId==lists[0]);
+    model.mods=saved;game.mods=saved;
+}
 int main() {
     RecompLauncherCModProvider provider{};
     provider.feature_count=features;provider.feature_get=feature;provider.feature_option_get=option;
@@ -498,8 +667,9 @@ int main() {
     preset_mods(model,game);
     mods_page(model,theme,game);
     chosen_row(theme);
+    pad_reach(model,theme,game);
     if (const char* folder=std::getenv("RUI_LAYOUT_CAPTURE_DIR")) render_sections(model,theme,folder);
     ImGui::DestroyContext();
-    puts("PASS: production Settings drawer Display default/reentry,rows in their own sections,search,hidden settings,every provider control+6 real widgets,preserved values,built-in grouping,plugin boundary;CPU-only");
+    puts("PASS: production Settings drawer Display default/reentry,rows in their own sections,search,hidden settings,every provider control+6 real widgets,preserved values,built-in grouping,plugin boundary,every option by controller;CPU-only");
     return 0;
 }
