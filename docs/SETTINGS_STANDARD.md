@@ -119,7 +119,9 @@ A title's own settings (values it saves itself) join these pages through
 default. Hand both menus the same items and callbacks.
 
 With the shell on, a card beside the rows explains the row under the pointer or
-the keyboard (`psx_side_card`), and the name's tooltip steps aside for it.
+the keyboard (`psx_side_card`), and the name's tooltip steps aside for it. A
+click anywhere on a row chooses it, and the card stays on that row until another
+is clicked or the tab changes.
 Graphics rows show a before and after (`launcher_psx_preview.inc`): the first
 `[finds]` model over the first `[finds]` picture, read from the player's disc
 and finished as each choice would. It is drawn by the launcher, so only add a

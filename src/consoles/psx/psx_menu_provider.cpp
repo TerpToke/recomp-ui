@@ -497,6 +497,12 @@ void input(int in) {
 }  // namespace rui_psx
 
 extern "C" const PsxMenuProvider *recomp_ui_psx_menu_provider(void) { return &rui_psx::g_provider; }
+bool rui_psx::host_fullscreen() {
+    if (!rui_psx::g_host || !rui_psx::g_host->video_get) return false;
+    PsxHostVideoSettings now{};
+    rui_psx::g_host->video_get(&now);
+    return now.fullscreen != 0;
+}
 const RecompUiPsxTitleRows *rui_psx::title_rows_locked() {
     return rui_psx::g_has_title ? &rui_psx::g_title : nullptr;
 }

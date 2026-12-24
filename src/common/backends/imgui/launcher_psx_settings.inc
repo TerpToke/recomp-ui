@@ -973,9 +973,12 @@ static void draw_psx_tabs(PsxTabs& page,const LauncherTheme& th,const std::vecto
         if (page.shown_section>=0) ImGui::SetScrollY(0.0f);
         page.shown_section=section;
         g_psx_card_now={};
+        g_psx_card_chosen=false;
     }
     g_psx_card_first={};
     g_psx_card_shown=side_w>0.0f && look.side_explains;
+    g_psx_card_beside=side_w>0.0f;
+    if (!g_psx_card_beside) g_psx_card_chosen=false;
     // The new tab's rows fade up into place.
     const float section_in=ui_motion::ease_out(ui_motion::intro(ImGui::GetID("##psx-section-intro"),(ImGuiID)section));
     if (section_in<1.0f) ImGui::SetCursorPosY(ImGui::GetCursorPosY()+(1.0f-section_in)*px(8.0f));
@@ -999,7 +1002,7 @@ static void draw_psx_tabs(PsxTabs& page,const LauncherTheme& th,const std::vecto
     ImGui::PopID();
     ImGui::PopStyleVar();
     ImGui::EndChild();
-    g_psx_card_shown=false;
+    g_psx_card_shown=g_psx_card_beside=false;
     if (side_w>0.0f) {
         ImGui::SetCursorPos(ImVec2(top.x+rows_w+px(32.0f),top.y+px(6.0f)));
         ImGui::SetNextWindowSizeConstraints(ImVec2(0,0),ImVec2(FLT_MAX,std::max(px(80.0f),ImGui::GetContentRegionAvail().y)));
@@ -1189,6 +1192,7 @@ static void psx_side_card(LauncherModel* m) {
     if (!row.tip.empty()) ImGui::TextWrapped("%s",row.tip.c_str());
     if (!row.fresh.empty() && psx_row_spec(row.id.c_str()) && row.id!=kPsxPgxp && row.id!="memcard.dir")
         ImGui::TextColored(col(th.text_muted),"%s %s",ui_text("Starts as:"),psx_value_text(m,row.id,row.fresh).c_str());
+    if (!g_psx_card_chosen) ImGui::TextColored(col(th.text_muted),"%s",ui_text("Click a setting to keep it here."));
 }
 static void draw_psx_settings_page(LauncherModel* m,const LauncherTheme& th) {
     static PsxTabs page{"psx_settings"};

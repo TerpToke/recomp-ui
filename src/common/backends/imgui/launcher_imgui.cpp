@@ -2065,12 +2065,16 @@ struct PsxFoundRow { std::string label, tip, group; int section; };
 static std::vector<PsxFoundRow>* g_psx_rows_found = nullptr;
 static int g_psx_found_section = 0;
 static std::string g_psx_group;          // the heading the next rows are under
-/* The card beside the rows (psx_side_card) follows the pointer or the keyboard
- * from row to row and keeps the last one. `id` is the setting's own id, or
- * "mod:<package>" for a mod and its options; the row's owner sets it. */
+/* The card beside the rows (psx_side_card) follows the pointer from row to row
+ * until a row is chosen by a click, and then stays on that one, so the pointer
+ * can cross other rows to reach the card. The keyboard moves it either way.
+ * `id` is the setting's own id, or "mod:<package>" for a mod and its options;
+ * the row's owner sets it. */
 struct PsxCardRow { std::string id, label, tip, group, fresh; };
 static PsxCardRow g_psx_card_now, g_psx_card_first;
 static bool g_psx_card_shown = false;    // it says what a tooltip would
+static bool g_psx_card_beside = false;   // there is a card, so a row can be chosen for it
+static bool g_psx_card_chosen = false;   // g_psx_card_now was clicked, not only pointed at
 static std::string g_psx_peek;           // the choice pointed at in an open list
 static std::string g_psx_row_id, g_psx_row_owner, g_psx_row_fresh;
 // The row a search result leads to: scrolled to and lit for a moment.
@@ -2427,30 +2431,50 @@ void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
                                   my < span->second.y1 + gap * 0.5f &&
                                   mx >= 0.0f && mx < ImGui::GetWindowWidth();
                 lit = ui_motion::fade(rid, over);
+                bool chosen = false;
                 if (!g_psx_rows_found) {
                     const PsxCardRow row{row_id, ui_text(text), tip, g_psx_group, fresh};
                     if (g_psx_card_first.label.empty()) g_psx_card_first = row;
                     const bool same = g_psx_card_now.label == row.label && g_psx_card_now.id == row.id;
-                    if (over || same || psx_row_focused(wp.y + span->second.y0 - ImGui::GetScrollY(),
-                                                        wp.y + span->second.y1 - ImGui::GetScrollY()))
-                        g_psx_card_now = row;
+                    const bool clicked = over && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+                    const bool focused = !ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+                        psx_row_focused(wp.y + span->second.y0 - ImGui::GetScrollY(),
+                                        wp.y + span->second.y1 - ImGui::GetScrollY());
+                    if (clicked && g_psx_card_beside) g_psx_card_chosen = true;
+                    if (same || clicked || focused || (over && !g_psx_card_chosen)) g_psx_card_now = row;
+                    chosen = g_psx_card_beside && g_psx_card_chosen &&
+                             g_psx_card_now.label == row.label && g_psx_card_now.id == row.id;
+                    if (g_psx_card_beside && over && !chosen && mx < x + label_w)
+                        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
                 }
+                const float held = ui_motion::fade(rid + 1, chosen);
                 // The help belongs to the name; the control keeps its own.
                 if (over && lit > 0.9f && mx < x + label_w && !tip.empty()) row_tooltip(tip.c_str());
-                if (lit > 0.0f) {
+                if (lit > 0.0f || held > 0.0f) {
                     const ImVec2 at = ImGui::GetCursorScreenPos();
                     const float top = at.y - gap * 0.5f + 1.0f;
                     const float bottom = at.y + (span->second.y1 - span->second.y0) + gap * 0.5f - 1.0f;
                     const float inset = px(th.spacing_sm);
-                    ImGui::GetWindowDrawList()->AddRectFilled(
-                        ImVec2(at.x - inset, top),
+                    ImDrawList* dl = ImGui::GetWindowDrawList();
+                    // The rows' window starts where the names do: let the lit row reach past it.
+                    const ImVec4 clip = dl->_ClipRectStack.back();
+                    dl->PushClipRect(ImVec2(clip.x - inset, clip.y), ImVec2(clip.z, clip.w), false);
+                    dl->AddRectFilled(ImVec2(at.x - inset, top),
                         ImVec2(at.x + ImGui::GetContentRegionAvail().x + inset, bottom),
-                        imcol(th.control_hovered, 0.45f * lit), px(th.radius_sm));
+                        imcol(th.control_hovered, 0.45f * std::max(lit, held)), px(th.radius_sm));
+                    if (held > 0.0f)
+                        dl->AddRectFilled(ImVec2(at.x - inset, top), ImVec2(at.x - inset + px(3.0f), bottom),
+                                          imcol(th.accent, held), px(1.5f));
+                    dl->PopClipRect();
                 }
             }
             if (!g_psx_rows_found && !g_psx_goto_row.empty() && g_psx_goto_row == ui_text(text)) {
                 const double left = g_psx_goto_until - ImGui::GetTime();
-                if (left > 1.95) ImGui::SetScrollHereY(0.35f);
+                if (left > 1.95) {
+                    ImGui::SetScrollHereY(0.35f);
+                    g_psx_card_now = {row_id, ui_text(text), tip, g_psx_group, fresh};
+                    g_psx_card_chosen = g_psx_card_beside;
+                }
                 if (left <= 0.0) g_psx_goto_row.clear();
                 else {
                     const ImVec2 at = ImGui::GetCursorScreenPos();
