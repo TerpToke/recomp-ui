@@ -489,7 +489,7 @@ static int pad_walk(LauncherModel& model,const LauncherTheme& theme,const char* 
 }
 static void pad_reach(LauncherModel& model,const LauncherTheme& theme,RecompLauncherCGameInfo& game) {
     const char* ini="psx_settings_draw_test.ini";
-    {std::ofstream out(ini);out<<"[shell]\nstyle = expedition\n[finds]\ntitle = Hidden Finds\n"
+    {std::ofstream out(ini);out<<"[shell]\nstyle = expedition\ndisplay_mods = a.title.mod2\n[finds]\ntitle = Hidden Finds\n"
         "model = One, A.BZZ#1, 0, 0, 0, About.\nscreen = Two, A.BZZ, 1@0:0, 8x8, About.\nsample = Three, A.BZZ, 0, About.\n"
         "note = Four, About.\nnote = Five, About.\n";}
     launcher_theme_load_game_overrides(ini);std::remove(ini);
@@ -556,6 +556,15 @@ static void pad_reach(LauncherModel& model,const LauncherTheme& theme,RecompLaun
         }
     }
     assert(!missed && !pad_cut);
+    // A title's own switch on Display, as 60 FPS is, turns on and off with Accept.
+    open(SHELL_TAB_SETTINGS);pad_walk(model,theme,"");accept(labelled("psx_settings_nav")[0]);pad_walk(model,theme,"Settings");
+    const bool was=mods_on[2];int own=0;
+    for(ImGuiID id:labelled("##switch")) {
+        accept(id);const bool turned=(bool)mods_on[2]!=was;
+        accept(id);assert((bool)mods_on[2]==was);
+        own+=turned;
+    }
+    assert(own==1);
     // Back closes an open list and stays on it, instead of jumping to PLAY.
     launcher_model_set_view(&model,LNG_VIEW_CONTROLLER);pad_walk(model,theme,"Configure");
     auto lists=labelled("/cfg_src_");   // "Player 1 plays with" is the first list on the page
