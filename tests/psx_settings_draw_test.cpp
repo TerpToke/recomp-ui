@@ -481,7 +481,7 @@ static int pad_walk(LauncherModel& model,const LauncherTheme& theme,const char* 
     for(const auto& entry:pad_items) {
         const PadItem& item=entry.second;
         if(item.off || seen.count(entry.first))continue;
-        if(has(item.label,"##shell_find_shape"))continue;   // plays from where the mouse presses; Play is beside it
+        if((has(item.label,"##shell_find_shape") || has(item.label,"##shell_stop")))continue;   // the mouse's own: Play and the chips do the same
         std::fprintf(stderr,"  %s: the pad never reaches \"%s\" at %.0f,%.0f\n",page,item.label.c_str(),item.box.Min.x,item.box.Min.y);
         ++missed;
     }
@@ -550,7 +550,7 @@ static void pad_reach(LauncherModel& model,const LauncherTheme& theme,RecompLaun
         }
         open(SHELL_TAB_FINDS);
         ShellFinds& f=g_shell_finds;f.loaded[0]=1;f.pictures=1;f.clips=1;   // as if a disc had been read
-        f.clip[0].samples=std::make_shared<std::vector<int16_t>>((size_t)100,(int16_t)500);f.clip[0].shape.assign(kShellFindBars,0.5f);f.clip[0].tried=true;f.clip[0].seconds=1;
+        f.clip[0].samples=std::make_shared<std::vector<int16_t>>((size_t)100,(int16_t)500);f.clip[0].shape.assign(kShellFindBars,0.5f);f.clip[0].seconds=1;
         for(int list:{(int)SHELL_FINDS_MODELS,(int)SHELL_FINDS_PICTURES,(int)SHELL_FINDS_SOUNDS,(int)SHELL_FINDS_NOTES}) {
             f.list=list;missed+=pad_walk(model,theme,"Hidden Finds");
         }
@@ -575,6 +575,106 @@ static void pad_reach(LauncherModel& model,const LauncherTheme& theme,RecompLaun
     pad_press(model,theme,ImGuiKey_GamepadFaceRight);
     assert(!popup() && ImGui::GetCurrentContext()->NavId==lists[0]);
     model.mods=saved;game.mods=saved;
+}
+// ---- The same few moves everywhere -------------------------------------------
+/* From every item on every page: Start reaches PLAY, Up into a row of tabs lands
+ * on the open one, and Down from the title strip lands on the page's main item. */
+static std::string pad_name(ImGuiID id) {
+    const auto at=pad_items.find(id);
+    if(at==pad_items.end()){const auto& g=*ImGui::GetCurrentContext();return "nothing "+std::to_string(id)+(g.NavWindow ? std::string(" in ")+g.NavWindow->Name : "");}
+    char where[48];std::snprintf(where,sizeof where," %.0f,%.0f",at->second.box.Min.x,at->second.box.Min.y);
+    std::string label=at->second.label;const size_t cut=label.rfind('/');
+    return (cut==std::string::npos ? label : label.substr(cut+1))+where;
+}
+static int pad_even(LauncherModel& model,const LauncherTheme& theme,const char* page) {
+    auto& g=*ImGui::GetCurrentContext();
+    const auto strip=[&](ImGuiID id){return has(pad_items[id].label,"##shell_tab") || has(pad_items[id].label,"##shell_win");};
+    const bool print=std::getenv("RUI_PAD_MAP")!=nullptr;
+    for(int i=0;i<40;++i)pad_frame(model,theme);
+    pad_items.clear();
+    ImGui::SetNavCursorVisible(true);
+    pad_press(model,theme,ImGuiKey_GamepadStart);
+    const ImGuiID play=g.NavId;int wrong=0;
+    const auto bad=[&](const char* what,ImGuiID from){++wrong;std::fprintf(stderr,"  %s: %s from %s gave %s\n",page,what,pad_name(from).c_str(),pad_name(g.NavId).c_str());};
+    if(!has(pad_items[play].label,"##play"))bad("Start",0);
+    std::map<ImGuiID,PadSpot> seen;std::map<ImGuiID,int> far;std::vector<ImGuiID> open{play};seen[play]=pad_spot();far[play]=0;
+    ImGuiID home=0,tab=0;
+    for(size_t n=0;n<open.size();++n) {
+        const PadSpot from=seen[open[n]];
+        if(print)std::fprintf(stderr,"%s [%d] %s:",page,far[from.id],pad_name(from.id).c_str());
+        for(ImGuiKey key:{ImGuiKey_GamepadDpadUp,ImGuiKey_GamepadDpadDown,ImGuiKey_GamepadDpadLeft,ImGuiKey_GamepadDpadRight,ImGuiKey_GamepadStart}) {
+            ImGui::FocusWindow(from.window);ImGui::SetNavID(from.id,from.layer,from.scope,from.rel);ImGui::SetNavCursorVisible(true);
+            ImGui::ScrollToRectEx(from.window,ImGui::WindowRectRelToAbs(from.window,from.rel));
+            pad_frame(model,theme);pad_frame(model,theme);
+            pad_press(model,theme,key);
+            const ImGuiID to=g.NavId;
+            if(print && key!=ImGuiKey_GamepadStart)std::fprintf(stderr," %s",to==from.id ? "-" : pad_name(to).c_str()),std::fprintf(stderr," |");
+            if(to && !seen.count(to)){seen[to]=pad_spot();far[to]=far[from.id]+1;open.push_back(to);}
+            if(key==ImGuiKey_GamepadStart && to!=play)bad("Start",from.id);
+            if(key==ImGuiKey_GamepadDpadDown && strip(from.id)){if(!home)home=to;if(to!=home || strip(to))bad("Down",from.id);}
+            if(key==ImGuiKey_GamepadDpadUp && strip(to) && !strip(from.id)){if(!tab)tab=to;if(to!=tab || !has(pad_items[to].label,"##shell_tab"))bad("Up",from.id);}
+        }
+        if(print)std::fputc('\n',stderr);
+    }
+    if(!home || !tab)bad("No way to or from the title strip,",0);
+    return wrong;
+}
+static void pad_moves(LauncherModel& model,const LauncherTheme& theme,RecompLauncherCGameInfo& game) {
+    const char* ini="psx_settings_draw_test.ini";
+    {std::ofstream out(ini);out<<"[shell]\nstyle = expedition\n[map]\nimage = none.jpg\nsave = X\noffset = 0x200\nunit = chapters\n"
+        "stop = One, 0.16, 0.32, 0.6=A, 1.6=B\nstop = Two, 0.86, 0.77, 0.5=A, 1.5=B\nstop = Three, 0.57, 0.57, 0.4=A, 1.4=B\n"
+        "stop = Four, 0.42, 0.21, 0.3=A, 1.3=B\nstop = Five, 0.55, 0.44, 0.2=A, 1.2=B\nstop = Six, 0.28, 0.54, 0.1=A, 1.1=B\nstop = Seven, 0.25, 0.49, 0.0=A, 1.0=B\n"
+        "[news]\nline = New: something.\nline = Newer: something else.\nmore = https://example.com\n"
+        "[finds]\ntitle = Hidden Finds\nmodel = One, A.BAF, 0x10, 0x10, 0, About.\nnote = Four, About.\nnote = Five, About.\nnote = Six, About.\n";}
+    launcher_theme_load_game_overrides(ini);std::remove(ini);
+    RecompLauncherCModProvider provider{};
+    provider.feature_count=mods_features;provider.feature_get=mods_feature;provider.feature_option_get=mods_option;
+    provider.feature_choice_get=general_choice;provider.feature_enable=mods_enable;provider.feature_set_option=set;
+    provider.package_count=mods_packages;provider.package_get=mods_package;
+    const auto* saved=model.mods;model.mods=&provider;game.mods=&provider;
+    auto& g=*ImGui::GetCurrentContext();
+    model.rom_present=true;model.verify.verdict=1;std::snprintf(model.rom_full,sizeof model.rom_full,"no-such-disc.cue");
+    g_shell_finds.list=SHELL_FINDS_NOTES;
+    int wrong=0;
+    for(const ImVec2 size:{ImVec2(1100,700),ImVec2(1440,900),ImVec2(1920,1080)}) {
+        probe_width=size.x;probe_height=size.y;ImGui::GetIO().DisplaySize=size;
+        shell_load_art();g_shell_art.map.id=1;g_shell_art.map.w=1000;g_shell_art.map.h=600;
+        shell_open_tab(&model,SHELL_TAB_PLAY);
+        for(int tab:{SHELL_TAB_PLAY,SHELL_TAB_CONTROLS,SHELL_TAB_CARDS,SHELL_TAB_MODS,SHELL_TAB_SETTINGS,SHELL_TAB_FINDS}) {
+            shell_open_tab(&model,tab);wrong+=pad_even(model,theme,shell_tab_label(tab));
+            if(const char* folder=std::getenv("RUI_PAD_SHOTS")) {
+                pad_press(model,theme,ImGuiKey_GamepadDpadUp);for(int i=0;i<30;++i)pad_frame(model,theme);
+                capture(std::filesystem::path(folder)/(std::string(shell_tab_label(tab))+"-"+std::to_string((int)size.x)+".png"),1);
+            }
+        }
+        // R1 walks every tab in order and lands on the main item; L1 walks back.
+        shell_open_tab(&model,SHELL_TAB_PLAY);for(int i=0;i<3;++i)pad_frame(model,theme);
+        for(ImGuiKey key:{ImGuiKey_GamepadR1,ImGuiKey_GamepadL1})for(int tab=0;tab<SHELL_TAB__COUNT+2;++tab) {
+            pad_press(model,theme,key);for(int i=0;i<3;++i)pad_frame(model,theme);
+            if(!g.NavId || has(pad_items[g.NavId].label,"##shell_tab")){++wrong;std::fprintf(stderr,"  %s opened with the focus on %s\n",shell_tab_label(shell_active_tab(&model)),pad_name(g.NavId).c_str());}
+        }
+        assert(shell_active_tab(&model)==SHELL_TAB_PLAY && has(pad_items[g.NavId].label,"##play"));
+        // On Controls R2 changes the player, and R1 still changes the page.
+        shell_open_tab(&model,SHELL_TAB_CONTROLS);for(int i=0;i<4;++i)pad_frame(model,theme);
+        const int player=launcher_model_player_tab(&model);
+        pad_press(model,theme,ImGuiKey_GamepadR2);assert(launcher_model_player_tab(&model)!=player);
+        pad_press(model,theme,ImGuiKey_GamepadL2);assert(launcher_model_player_tab(&model)==player);
+        pad_press(model,theme,ImGuiKey_GamepadR1);assert(launcher_model_player_tab(&model)==player && shell_active_tab(&model)==SHELL_TAB_CARDS);
+        // R2 does the same for Settings' own tabs; B leaves Configure for Controls.
+        shell_open_tab(&model,SHELL_TAB_SETTINGS);for(int i=0;i<4;++i)pad_frame(model,theme);
+        const ImGuiID first=g.NavId;pad_press(model,theme,ImGuiKey_GamepadR2);pad_frame(model,theme);
+        assert(g.NavId!=first && has(pad_items[g.NavId].label,"psx_settings_nav"));
+        pad_press(model,theme,ImGuiKey_GamepadL2);pad_frame(model,theme);assert(g.NavId==first);
+        launcher_model_set_view(&model,LNG_VIEW_CONTROLLER);for(int i=0;i<4;++i)pad_frame(model,theme);
+        pad_press(model,theme,ImGuiKey_GamepadFaceRight);assert(shell_active_tab(&model)==SHELL_TAB_CONTROLS && model.view==LNG_VIEW_DASHBOARD);
+    }
+    // With nothing shown yet, the first press shows where the focus is and stays there.
+    shell_open_tab(&model,SHELL_TAB_PLAY);pad_press(model,theme,ImGuiKey_GamepadStart);
+    const ImGuiID play=g.NavId;ImGui::SetNavCursorVisible(false);pad_frame(model,theme);pad_frame(model,theme);
+    pad_press(model,theme,ImGuiKey_GamepadDpadDown);assert(g.NavId==play && g.NavCursorVisible);
+    pad_press(model,theme,ImGuiKey_GamepadDpadDown);assert(g.NavId!=play);
+    assert(!wrong);
+    g_shell_art.map.id=0;model.mods=saved;game.mods=saved;
 }
 int main() {
     RecompLauncherCModProvider provider{};
@@ -668,6 +768,7 @@ int main() {
     mods_page(model,theme,game);
     chosen_row(theme);
     pad_reach(model,theme,game);
+    pad_moves(model,theme,game);
     if (const char* folder=std::getenv("RUI_LAYOUT_CAPTURE_DIR")) render_sections(model,theme,folder);
     ImGui::DestroyContext();
     puts("PASS: production Settings drawer Display default/reentry,rows in their own sections,search,hidden settings,every provider control+6 real widgets,preserved values,built-in grouping,plugin boundary,every option by controller;CPU-only");
