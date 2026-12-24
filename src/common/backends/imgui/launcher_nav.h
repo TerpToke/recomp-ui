@@ -26,9 +26,17 @@ static inline bool rui_nav_rehome_to_play(void) {
      * focus anyway. IsAnyItemActive() is already true by then. Both, so the
      * window is closed. */
     if (ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive()) return false;
+    /* Back closes a list or a dialog in NewFrame, so by now a popup it was
+     * meant for is gone and the same press would carry on to the page. A popup
+     * open on the last frame still owns it. */
+    static int popup_frame = -2;
+    const int frame = ImGui::GetFrameCount();
     if (ImGui::IsPopupOpen(NULL, ImGuiPopupFlags_AnyPopupId |
-                                 ImGuiPopupFlags_AnyPopupLevel))
+                                 ImGuiPopupFlags_AnyPopupLevel)) {
+        popup_frame = frame;
         return false;
+    }
+    if (popup_frame == frame - 1) return false;
     return ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
            ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false) ||
            ImGui::IsKeyPressed(ImGuiKey_Backspace, false);

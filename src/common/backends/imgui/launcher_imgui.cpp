@@ -111,6 +111,14 @@ extern "C" void recomp_launcher_set_host_frame_hook(RecompLauncherCHostFrame hoo
   #define ImGuiButtonFlags_EnableNav  0
   #endif
 #endif
+// The child flag came in 1.90.9; before that a window flag did the same.
+#if !defined(IMGUI_VERSION_NUM) || IMGUI_VERSION_NUM < 19090
+  #define RUI_CHILD_NAV_FLATTENED     0
+  #define RUI_WINDOW_NAV_FLATTENED    ImGuiWindowFlags_NavFlattened
+#else
+  #define RUI_CHILD_NAV_FLATTENED     ImGuiChildFlags_NavFlattened
+  #define RUI_WINDOW_NAV_FLATTENED    0
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -246,6 +254,29 @@ extern "C" void recomp_ui_psx_launcher_set_rows(const RecompUiPsxLauncherRows* r
 namespace ImGui { static bool RuiCheckbox(const char* label, bool* on); }
 #define Checkbox RuiCheckbox
 
+/* Every child window below lets the keyboard and the controller straight
+ * through to its items. Left alone, ImGui makes each child one stop that has to
+ * be entered with Accept and left with Back, and the launcher is children all
+ * the way down (the page, its panels, their columns), so a pad could not get
+ * past the header. A child with nothing in it but text to scroll stays a stop
+ * of its own, since that is the only way to scroll it. */
+namespace ImGui {
+static bool RuiBeginChild(const char* id, const ImVec2& size = ImVec2(0, 0), ImGuiChildFlags child_flags = 0,
+                          ImGuiWindowFlags flags = 0) {
+    const ImGuiWindow* parent = GetCurrentWindow();
+    char name[512];
+    std::snprintf(name, sizeof name, "%s/%s_%08X", parent->Name, id, GetID(id));   // as BeginChildEx names it
+    const ImGuiWindow* last = FindWindowByName(name);
+    const bool only_scrolls = last && last->DC.NavLayersActiveMask == 0 && last->DC.NavWindowHasScrollY;
+    if (!only_scrolls && !(flags & ImGuiWindowFlags_NoNavInputs)) {
+        child_flags |= RUI_CHILD_NAV_FLATTENED;
+        flags |= RUI_WINDOW_NAV_FLATTENED;
+    }
+    return BeginChild(id, size, child_flags, flags);
+}
+}
+#define BeginChild RuiBeginChild
+
 namespace {
 
 // ImGui coordinates are DPI-independent: the platform layer reports the window
@@ -380,7 +411,7 @@ bool download_icon_button(const char* id, float side, bool enabled,
     bool clicked = false;
 
     if (enabled) {
-        clicked = ImGui::InvisibleButton(id, ImVec2(side, side));
+        clicked = ImGui::InvisibleButton(id, ImVec2(side, side), ImGuiButtonFlags_EnableNav);
     } else {
         ImGui::Dummy(ImVec2(side, side));
     }
@@ -1946,6 +1977,10 @@ void draw_dot(bool on, const LngColor& good, const LngColor& off) {
 // game" does not -- an Automatch button that already carries ⚡ would show two
 // glyphs arguing about what it does.
 bool shell_on();   // launcher_shell.inc
+void shell_nav_note_sub(bool open);
+int shell_nav_take_step();
+bool shell_nav_hints();
+float shell_nav_key(ImDrawList* dl, const LngColor& ink, ImVec2 c, const char* name);
 bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = true,
               bool arrow = true) {
     const LauncherTheme& th = *g_th;
@@ -2036,6 +2071,8 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
         dl->AddTriangleFilled(ImVec2(cx, cy - tri*0.55f), ImVec2(cx, cy + tri*0.55f),
                               ImVec2(cx + tri, cy), fg);
     dl->AddText(ImVec2(cx + tri + gap, cy - th_h*0.5f), fg, label);
+    if (enabled && !foc && shell_on() && arrow && shell_nav_hints() && cx + total + px(58.0f) <= mx.x)
+        shell_nav_key(dl, th.accent_text, ImVec2(mx.x - px(30.0f), cy), "START");
     if (!enabled) ImGui::EndDisabled();
     return clk && enabled;
 }
@@ -2046,6 +2083,9 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
 // use when the title has the shell on.
 extern ImFont* g_shell_kicker_sm;
 extern ImFont* g_shell_bold;
+// Moving by controller (launcher_shell.inc). All do nothing off the shell.
+int shell_nav_sub_step(int open, int count, const std::function<bool(int)>& offered);
+bool shell_nav_took_back();
 bool shell_on();
 void shell_page_title(const LauncherTheme& th, const char* kicker, const char* title);
 
@@ -3062,12 +3102,12 @@ void draw_artwork_gallery(LauncherModel* m,float height,float width) {
             } // malformed/unsupported files are optional; bound total VRAM too
         }
     }
-    auto image=[&](const LauncherTexture& t,float maxw,float maxh,const char* id) {
+    auto image=[&](const LauncherTexture& t,float maxw,float maxh,const char* id,ImGuiButtonFlags flags=0) {
         const auto size=launcher_artwork::fit(float(t.w),float(t.h),maxw,maxh);
         ImGui::SetCursorPosX(ImGui::GetCursorPosX()+(maxw-size.w)*0.5f);
         const auto p=ImGui::GetCursorScreenPos();
         ImGui::GetWindowDrawList()->AddImage(tid(t),p,ImVec2(p.x+size.w,p.y+size.h));
-        return ImGui::InvisibleButton(id,ImVec2(size.w,size.h));
+        return ImGui::InvisibleButton(id,ImVec2(size.w,size.h),flags);
     };
     const bool custom=!g_artwork.textures.empty();
     const bool fallback=!custom && g_boxart.id;
@@ -3076,7 +3116,7 @@ void draw_artwork_gallery(LauncherModel* m,float height,float width) {
         const auto origin=ImGui::GetCursorScreenPos();
         const float gutter=g_artwork.textures.size()>1?ImGui::GetFrameHeight()+px(4):0;
         ImGui::SetCursorScreenPos(ImVec2(origin.x+gutter,origin.y));
-        if(image(t,std::max(1.0f,width-2*gutter),height,"##enlarge_cover")) {
+        if(image(t,std::max(1.0f,width-2*gutter),height,"##enlarge_cover",ImGuiButtonFlags_EnableNav)) {
             g_artwork.enlarged=true;ImGui::OpenPopup("Cover gallery");
         }
         if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",ui_text("Click to enlarge"));
@@ -5794,7 +5834,8 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
 
 // The player strip over the controller card, on every console: from two
 // players on, one tab per player (players 5 to 8 in a second row), opened by a
-// click, by activate on the focused tab, or by L1 / R1. A tab carries the
+// click, by activate on the focused tab, or by L1 / R1 (L2 / R2 in the shell,
+// where L1 / R1 change the page as they do everywhere else). A tab carries the
 // card's own "connected" dot, so nobody has to open every tab to see who has a
 // device. Returns the physical port of the open controller card.
 static int draw_player_strip(LauncherModel* m, const LauncherTheme& th) {
@@ -5809,8 +5850,14 @@ static int draw_player_strip(LauncherModel* m, const LauncherTheme& th) {
             (!m->controller_types || m->s.player_src[port] != 2 || m->player_pad_id[port]));
     }
     const int was = launcher_model_player_tab(m);
-    const int open = rui_player_tabs(n, was, assigned, ImGui::GetContentRegionAvail().x,
-                                     dash_tabs_look(th), ui_text("Player"), ports);
+    const bool shell = shell_on();
+    const int step = shell ? shell_nav_take_step() : 0;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float wide = ImGui::GetContentRegionAvail().x;
+    if (shell && shell_nav_hints())
+        shell_nav_key(ImGui::GetWindowDrawList(), th.text_muted, ImVec2(at.x + wide - px(20.0f), at.y - px(14.0f)), "L2 R2");
+    const int open = rui_player_tabs(n, was, assigned, wide, dash_tabs_look(th), ui_text("Player"), ports,
+                                     shell ? &step : nullptr, shell ? shell_nav_note_sub : nullptr);
     if (open != was) launcher_model_set_player_tab(m, open);
     return ports[open];
 }
@@ -11717,7 +11764,7 @@ static void draw_lobby_memcard_toggle(LauncherModel* m, const LauncherTheme& th,
     ImVec2 pos = ImGui::GetCursorScreenPos();
     pos.y += (ImGui::GetTextLineHeight() - gh) * 0.5f;
     ImGui::SetCursorScreenPos(pos);
-    ImGui::InvisibleButton("##p2_memcard", ImVec2(gw, gh));
+    const bool pressed = ImGui::InvisibleButton("##p2_memcard", ImVec2(gw, gh), can_click ? ImGuiButtonFlags_EnableNav : 0);
     const bool hovered = ImGui::IsItemHovered();
     if (can_click && hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 
@@ -11736,7 +11783,7 @@ static void draw_lobby_memcard_toggle(LauncherModel* m, const LauncherTheme& th,
     np_draw_memcard_glyph(ImGui::GetWindowDrawList(), ImGui::GetItemRectMin(),
                           ImGui::GetItemRectMax(), line, fill, active);
 
-    if (can_click && ImGui::IsItemClicked()) {
+    if (can_click && pressed) {
         if (self_row) {
             const int has_card = np_local_memcard_has_card(m);
             (void)np->memcard_offer_set(np->ctx, has_card > 0 ? 1 : 0,
@@ -14215,7 +14262,7 @@ static bool np_mode_card(const LauncherTheme& th, const char* id, const char* ti
     const float h = px(150);
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const bool pressed = ImGui::InvisibleButton("##card", ImVec2(w, h));
+    const bool pressed = ImGui::InvisibleButton("##card", ImVec2(w, h), ImGuiButtonFlags_EnableNav);
     const bool hot = ImGui::IsItemHovered() || ImGui::IsItemFocused();
     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h),
                       imcol(hot ? th.panel_hovered : th.panel), px(10));
@@ -14829,32 +14876,49 @@ static int s_play_cue_frame = -1;   // PLAY's swell replaces the usual select cu
 
 /* The keyboard/gamepad focus ring: one ring that glides from item to item,
  * as the settings pill does, and fades in when a pad or the arrow keys take
- * over (and out when the mouse does). A soft halo sits under the line. */
-static void draw_focus_ring(const LauncherTheme& th) {
+ * over (and out when the mouse does). A soft halo sits under the line.
+ *
+ * It is fitted to what can be seen, never cut: the ring closes around the part
+ * of the item its window shows, and an item at the edge of the launcher gets a
+ * ring that stops just inside that edge. */
+static bool focus_ring_box(ImVec2* a, ImVec2* b) {
 #if defined(IMGUI_HAS_RECOMP_NAV_RECT)
     ImVec2 mn, mx, cmn, cmx;
-    const bool visible = ImGui::RecompNavRect(&mn, &mx, &cmn, &cmx);
-    static ImVec2 last_mn(0, 0), last_mx(0, 0), last_cmn(0, 0), last_cmx(0, 0);
+    if (!ImGui::RecompNavRect(&mn, &mx, &cmn, &cmx)) return false;
+    ImRect box(mn, mx);
+    const ImRect seen(cmn, cmx);
+    if (!box.Overlaps(seen)) return false;   // not scrolled into view yet
+    box.ClipWith(seen);
+    box.Expand(px(3.0f));
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImRect inside(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y));
+    inside.Expand(-px(4.0f));   // the halo's outer edge
+    box.ClipWithFull(inside);
+    *a = box.Min;
+    *b = box.Max;
+    return true;
+#else
+    (void)a; (void)b;
+    return false;
+#endif
+}
+static void draw_focus_ring(const LauncherTheme& th) {
+#if defined(IMGUI_HAS_RECOMP_NAV_RECT)
+    static ImVec2 last_a(0, 0), last_b(0, 0);
+    const bool visible = focus_ring_box(&last_a, &last_b);
     const ImGuiID key = ImGui::GetID("##launcher-focus-ring");
     const float shown = ui_motion::fade(key, visible, ui_motion::kFast);
     if (!visible && shown <= 0.0f) return;
     // Jump (rather than glide) onto the first item after the ring was gone.
     const bool snap = shown < 0.05f;
-    if (visible) { last_mn = mn; last_mx = mx; last_cmn = cmn; last_cmx = cmx; }
     const float rate = ui_motion::kMed * 1.35f;
-    const ImVec2 a(ui_motion::glide(key + 1, last_mn.x, snap, rate), ui_motion::glide(key + 2, last_mn.y, snap, rate));
-    const ImVec2 b(ui_motion::glide(key + 3, last_mx.x, snap, rate), ui_motion::glide(key + 4, last_mx.y, snap, rate));
-    const float grow = px(3.0f);
-    const ImVec2 ra(a.x - grow, a.y - grow), rb(b.x + grow, b.y + grow);
-    const float rounding = ImGui::GetStyle().FrameRounding + grow;
+    const ImVec2 a(ui_motion::glide(key + 1, last_a.x, snap, rate), ui_motion::glide(key + 2, last_a.y, snap, rate));
+    const ImVec2 b(ui_motion::glide(key + 3, last_b.x, snap, rate), ui_motion::glide(key + 4, last_b.y, snap, rate));
+    const float rounding = ImGui::GetStyle().FrameRounding + px(3.0f);
     ImDrawList* fg = ImGui::GetForegroundDrawList();
-    // The ring may leave the window's box by its own thickness, no further.
-    fg->PushClipRect(ImVec2(last_cmn.x - px(6), last_cmn.y - px(6)),
-                     ImVec2(last_cmx.x + px(6), last_cmx.y + px(6)), false);
-    fg->AddRect(ImVec2(ra.x - px(2), ra.y - px(2)), ImVec2(rb.x + px(2), rb.y + px(2)),
+    fg->AddRect(ImVec2(a.x - px(2), a.y - px(2)), ImVec2(b.x + px(2), b.y + px(2)),
                 imcol(th.focus_ring, 0.22f * shown), rounding + px(2), 0, px(4.0f));
-    fg->AddRect(ra, rb, imcol(th.focus_ring, shown), rounding, 0, px(th.focus_ring_width));
-    fg->PopClipRect();
+    fg->AddRect(a, b, imcol(th.focus_ring, shown), rounding, 0, px(th.focus_ring_width));
 #else
     (void)th;
 #endif
@@ -17245,7 +17309,7 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h, floa
     // submitted item — PLAY's button.
     // Not while the player is typing, and not over an open modal --
     // rui_nav_rehome_to_play() carries the why.
-    if (rui_nav_rehome_to_play())
+    if (!shell_nav_took_back() && rui_nav_rehome_to_play())
         ImGui::SetKeyboardFocusHere();
     float play_x = origin.x + fullw - play_w;
     if (m->in_session) {
@@ -18449,7 +18513,9 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     }
 
     if (shell_on()) {
+        shell_nav_begin(m);
         shell_draw_header(m, th);
+        shell_nav_page();
     } else {   // the stock marquee header
     // ---- Marquee header: brand · GAME TITLE · subtitle .......... [nav] ----
     ImVec2 hp = ImGui::GetCursorScreenPos();
@@ -18688,6 +18754,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
         if (page_inset > 0.0f) ImGui::SetCursorPosX(page_x + page_inset);
         draw_footer(m, th, footer_h, page_inset > 0.0f ? page_w : 0.0f);
     }
+    if (shell_on()) shell_nav_end();
     launcher_sound_cues();
     draw_focus_ring(th);
     draw_launch_fx(m, th, vp->Pos, vp->Size);
@@ -18718,6 +18785,12 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     ImGui::End();
     (void)logical_h;
 }
+
+#if defined(LNG_SDL3)
+constexpr int RUI_PAD_BACK_BUTTON = (int)SDL_GAMEPAD_BUTTON_EAST;
+#else
+constexpr int RUI_PAD_BACK_BUTTON = (int)SDL_CONTROLLER_BUTTON_B;
+#endif
 
 bool is_modifier_scancode(SDL_Scancode sc) {
     return sc == SDL_SCANCODE_LCTRL || sc == SDL_SCANCODE_RCTRL ||
@@ -19031,6 +19104,13 @@ bool try_capture(LauncherModel* m, const SDL_Event& ev) {
             }
             return true;
         }
+    }
+    // Listening for a key: a pad has none to give, so its Back button leaves.
+    if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && !m->capture_pad &&
+        (int)LNG_EVGBTN(ev) == RUI_PAD_BACK_BUTTON) {
+        launcher_model_cancel_capture(m);
+        launcher_model_cancel_hk_capture(m);
+        return true;
     }
     if (ev.type != SDL_EVENT_KEY_DOWN) return true;   // swallow non-key input while capturing
     // A held key auto-repeats. Harmless for a single rebind (it commits the

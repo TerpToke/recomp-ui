@@ -419,7 +419,7 @@ static std::string psx_choice(const char* label,const char* choices,const char* 
         for (const auto& item:list) {
             const bool selected=item.first==current;
             if (ImGui::Selectable(item.second.c_str(),selected)) picked=item.first;
-            if (ImGui::IsItemHovered()) g_psx_peek=item.first;
+            if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) g_psx_peek=item.first;
             if (selected) ImGui::SetItemDefaultFocus();
         }
         ImGui::EndCombo();
@@ -884,7 +884,7 @@ static bool psx_tab(const char* label,bool selected,const LauncherTheme& th) {
     const ImVec2 p=ImGui::GetCursorScreenPos();
     const float h=px(38.0f);
     ImGui::PushID(label);
-    const bool clicked=ImGui::InvisibleButton("##tab",ImVec2(size.x,h));
+    const bool clicked=ImGui::InvisibleButton("##tab",ImVec2(size.x,h),ImGuiButtonFlags_EnableNav);
     const float lit=ui_motion::fade(ImGui::GetItemID(),selected||ImGui::IsItemHovered()||ImGui::IsItemFocused());
     if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     const ImVec4 a=col(th.text_muted),b=col(th.text);
@@ -918,6 +918,7 @@ static void draw_psx_tabs(PsxTabs& page,const LauncherTheme& th,const std::vecto
     if (appeared) section=first;
     page.last_frame=frame;
     if (section<0 || section>=(int)names.size() || !names[section]) section=first;
+    section=shell_nav_sub_step(section,(int)names.size(),[&](int i){return names[i]!=nullptr;});
 
     if (shell_on()) shell_page_title(th,ui_text(look.kicker),ui_text(look.title));
     ImGui::PushID(page.id);
@@ -948,6 +949,7 @@ static void draw_psx_tabs(PsxTabs& page,const LauncherTheme& th,const std::vecto
             ImGui::SetCursorPos(ImVec2(x,y));
             if (i==was) { sel_x=x; sel_y=y; sel_w=w; }
             if (psx_tab(names[i],i==was,th)) section=i;
+            shell_nav_note_sub(i==was);
             x+=w+gap;
         }
         const ImVec2 wp=ImGui::GetWindowPos();
@@ -957,6 +959,10 @@ static void draw_psx_tabs(PsxTabs& page,const LauncherTheme& th,const std::vecto
         ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(wp.x+lx,ly),ImVec2(wp.x+lx+lw,ly+px(3.0f)),imcol(th.accent),px(1.5f));
     }
     ImGui::EndChild();
+    if (shell_on() && shell_nav_hints() && lines==1 && need+px(28.0f)<room) {
+        const ImVec2 at=ImGui::GetItemRectMin();
+        shell_nav_key(ImGui::GetWindowDrawList(),th.text_muted,ImVec2(at.x+need+px(4.0f),at.y+px(17.0f)),"L2 R2");
+    }
     const float after=ImGui::GetCursorPosY();
     if (look.search) {
         ImGui::SetCursorPos(ImVec2(bar.x+full-search_w,bar.y+px(2.0f)));
