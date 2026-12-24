@@ -1681,11 +1681,12 @@ float shell_news_height(const LauncherNews* news, float w, int lines, bool draw,
 void rui_play_cta(LauncherModel* m, ImVec2 size, bool shaped);   // launcher_imgui.cpp
 
 // The cover in a bracketed frame: the right column of a title with no [map].
+constexpr float kShellCoverInset = 22.0f;
 void shell_draw_cover_frame(ImDrawList* dl, const LauncherTheme& th, ImVec2 fa, ImVec2 fb) {
     dl->AddRectFilled(fa, fb, imcol(th.background, 0.9f), px(12.0f));
     if (g_shell_art.scene.id) shell_image_cover(dl, g_shell_art.scene, fa, fb, IM_COL32(255, 255, 255, 90), px(12.0f));
     if (g_boxart.id) {
-        const float in = px(22.0f);
+        const float in = px(kShellCoverInset);
         ImVec2 cmn, cmx;
         shell_image_fit(dl, g_boxart, ImVec2(fa.x + in, fa.y + in), ImVec2(fb.x - in, fb.y - in), &cmn, &cmx);
         dl->AddRect(cmn, cmx, imcol(th.border), 0.0f, 0, px(1.0f));
@@ -1975,8 +1976,13 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
         if (ns.x <= note_w) dl->AddText(ImVec2(mb.x - ns.x, cy + px(6.0f)), imcol(th.text_muted), note);
         shell_draw_stop_chips(m, th, ImVec2(ma.x, cy + caption_h), mw);
     } else {
-        const float frame_h = std::min(right_w * 0.62f, right_bottom - right_top);
-        shell_draw_cover_frame(dl, th, ImVec2(right_x + px(6.0f), right_top), ImVec2(o.x + avail.x - px(6.0f), right_top + frame_h));
+        // The frame follows the cover's shape, so its margin is even, and sits
+        // level with the title and PLAY beside it at any window height.
+        const float fx0 = right_x + px(6.0f), fx1 = o.x + avail.x - px(6.0f), in = px(kShellCoverInset);
+        const float shape = g_boxart.id && g_boxart.w > 0 ? (float)g_boxart.h / (float)g_boxart.w : 0.62f;
+        const float frame_h = std::min((fx1 - fx0 - in * 2.0f) * shape + in * 2.0f, right_bottom - right_top);
+        const float fy0 = std::max(right_top, std::min(o.y + (room - frame_h) * 0.5f, right_bottom - frame_h));
+        shell_draw_cover_frame(dl, th, ImVec2(fx0, fy0), ImVec2(fx1, fy0 + frame_h));
     }
 
     // Along the bottom: the save, and the picture preset beside it.
