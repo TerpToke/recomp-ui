@@ -108,6 +108,77 @@ int psx_xa_read(PsxDisc* d, const char* name, int channel, PsxXaSound* out) {
     return 1;
 }
 
+static int is_sound(const uint8_t* raw, int channel) {
+    return raw[15] == 2 && raw[17] == channel && (raw[18] & 0x04);
+}
+
+static void fade_ends(PsxXaSound* s) {
+    const int in = s->rate * 15 / 1000, out = s->rate * 50 / 1000;
+    for (int i = 0; i < s->frames; ++i) {
+        const int left = s->frames - 1 - i;
+        for (int c = 0; c < s->channels; ++c) {
+            int v = s->samples[i * s->channels + c];
+            if (i < in) v = v * i / in;
+            if (left < out) v = v * left / out;
+            s->samples[i * s->channels + c] = (int16_t)v;
+        }
+    }
+}
+
+int psx_xa_read_part_with(PsxXaSectorFn read, void* ctx, uint32_t lba, uint32_t sectors, int channel,
+                          double from, double seconds, PsxXaSound* out) {
+    if (!out) return 0;
+    memset(out, 0, sizeof *out);
+    if (!read || channel < 0 || channel > 31 || !(from >= 0.0 && from < 36000.0) || !(seconds > 0.0 && seconds < 600.0)) return 0;
+    uint8_t raw[2352];
+    uint32_t at[2];   // the sound's first two sectors give its spacing
+    for (uint32_t i = 0, found = 0; found < 2; ++i) {
+        if (i >= sectors || i >= 256 || !read(ctx, lba + i, raw)) return 0;
+        if (is_sound(raw, channel)) at[found++] = i;
+    }
+    const unsigned coding = raw[19];
+    const int channels = (coding & 3) == 1 ? 2 : 1, rate = (coding >> 2 & 3) == 1 ? 18900 : 37800;
+    const int each = 18 * ((coding >> 4 & 3) == 1 ? 4 : 8) * 28 / channels;   // frames in a sector
+    const int64_t first = (int64_t)(from * rate + 0.5), frames = (int64_t)(seconds * rate + 0.5);
+    if (!frames) return 0;
+    int16_t* some = (int16_t*)malloc(PSX_XA_SECTOR_SAMPLES * sizeof *some);
+    out->samples = (int16_t*)malloc((size_t)frames * (size_t)channels * sizeof *out->samples);
+    out->channels = channels;
+    out->rate = rate;
+    // Samples build on those before them. Two sectors are plenty to settle.
+    int history[2][2] = {{0, 0}, {0, 0}};
+    int64_t sector = first / each - 2;
+    if (sector < 0) sector = 0;
+    int ok = some && out->samples;
+    for (; ok && sector * each < first + frames; ++sector) {
+        const uint64_t i = at[0] + (uint64_t)sector * (at[1] - at[0]);
+        ok = i < sectors && read(ctx, lba + (uint32_t)i, raw) && is_sound(raw, channel) && raw[19] == coding;
+        if (!ok) break;
+        psx_xa_decode(raw + 24, coding, history, some);
+        for (int k = 0; k < each; ++k) {
+            const int64_t to = sector * each + k - first;
+            if (to >= 0 && to < frames) memcpy(out->samples + to * channels, some + k * channels, (size_t)channels * sizeof *some);
+        }
+    }
+    free(some);
+    if (!ok) { psx_xa_free(out); return 0; }
+    out->frames = (int)frames;
+    fade_ends(out);
+    return 1;
+}
+
+static int disc_sector(void* disc, uint32_t lba, uint8_t sector[2352]) {
+    return psx_disc_read_raw((PsxDisc*)disc, lba, sector);
+}
+
+int psx_xa_read_part(PsxDisc* d, const char* name, int channel, double from, double seconds, PsxXaSound* out) {
+    uint32_t lba = 0, size = 0;
+    if (!out) return 0;
+    memset(out, 0, sizeof *out);
+    if (!psx_disc_find_file(d, name, &lba, &size)) return 0;
+    return psx_xa_read_part_with(disc_sector, d, lba, size / 2048 + (size % 2048 != 0), channel, from, seconds, out);
+}
+
 void psx_xa_free(PsxXaSound* s) {
     if (!s) return;
     free(s->samples);

@@ -28,6 +28,18 @@ typedef struct {
 int psx_xa_read(PsxDisc* d, const char* name, int channel, PsxXaSound* out);
 void psx_xa_free(PsxXaSound* s);
 
+// Part of a long sound, such as a line spoken in a movie (.STR, whose sound is
+// spaced evenly between its pictures): `seconds` of it from `from`, with ends
+// faded over a few milliseconds so the cut doesn't click. Reads only the
+// sectors it needs. 1 on success, 0 if any of it isn't there.
+int psx_xa_read_part(PsxDisc* d, const char* name, int channel, double from, double seconds, PsxXaSound* out);
+
+// The same for a host with its own way to the disc: `read` gets one whole
+// sector (1 on success), and the file is `sectors` long from `lba`.
+typedef int (*PsxXaSectorFn)(void* ctx, uint32_t lba, uint8_t sector[2352]);
+int psx_xa_read_part_with(PsxXaSectorFn read, void* ctx, uint32_t lba, uint32_t sectors, int channel,
+                          double from, double seconds, PsxXaSound* out);
+
 // One sector's sound: 2304 bytes, and the coding byte of its subheader.
 // Writes up to 4032 samples, returns how many. `history` is two samples a
 // side, zeroed before a sound's first sector.
