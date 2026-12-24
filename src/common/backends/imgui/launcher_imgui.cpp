@@ -16854,6 +16854,34 @@ const LauncherPanel kPanelRegistry[] = {
  * the launch itself. The footer draws it; so does the shell's Play page
  * (launcher_shell.inc), there `shaped`. Drawn at the cursor. */
 bool shell_play_cta(const char* id, const char* label, ImVec2 size, bool enabled);   // launcher_shell.inc
+
+// theme_game.ini [sound] play: part of a sound on the player's disc, read once
+// the disc is verified so that PLAY has it ready.
+struct PlaySound {
+    std::string disc;
+    ui_sound::Engine::Clip samples;
+    int sides = 1, rate = 1;
+};
+static PlaySound s_play_sound;
+static void play_sound_poll(const LauncherModel* m) {
+    const LauncherSound* t = launcher_theme_game_sound();
+    if (!t->play_file[0]) return;
+    const std::string disc = shell_disc_needed(m) ? std::string() : std::string(m->rom_full);
+    if (disc == s_play_sound.disc) return;
+    s_play_sound = PlaySound();
+    s_play_sound.disc = disc;
+    PsxDisc* d = disc.empty() ? nullptr : psx_disc_open(disc.c_str());
+    if (!d) return;
+    PsxXaSound s;
+    if (psx_xa_read_part(d, t->play_file, t->play_channel, t->play_from, t->play_to - t->play_from, &s)) {
+        s_play_sound.samples = std::make_shared<const std::vector<int16_t>>(s.samples, s.samples + (size_t)s.frames * s.channels);
+        s_play_sound.sides = s.channels;
+        s_play_sound.rate = s.rate;
+        psx_xa_free(&s);
+    }
+    psx_disc_close(d);
+}
+
 void rui_play_cta(LauncherModel* m, ImVec2 size, bool shaped) {
     const bool can_play = launcher_model_can_launch(m);
     const int blocked_tpak = launcher_model_tpak_blocking_port(m);
@@ -16878,6 +16906,7 @@ void rui_play_cta(LauncherModel* m, ImVec2 size, bool shaped) {
             ui_sound::emit(ui_sound::Cue::Play);
             s_play_cue_frame = ImGui::GetFrameCount();
             if (!resume && launcher_model_launch_announced(m)) {
+                if (s_play_sound.samples) ui_sound::engine().play_clip(s_play_sound.samples, s_play_sound.sides, s_play_sound.rate);
                 s_launch_fx_start = ImGui::GetTime();
                 s_launch_fx_at = at;
             }
@@ -18352,6 +18381,7 @@ LauncherPlatform* shell_platform() { return s_shell_platform; }
 
 void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logical_h) {
     launcher_model_custom_content_poll(m);
+    play_sound_poll(m);
     ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->Pos);
     ImGui::SetNextWindowSize(vp->Size);

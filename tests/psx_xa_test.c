@@ -76,6 +76,16 @@ int main(void) {
     expect(!psx_xa_read(d, "A.XA", 2, &s) && !s.samples, "a channel with nothing on it");
     expect(!psx_xa_read(d, "B.XA", 0, &s), "no such file");
     expect(!psx_xa_read(d, "A.XA", 99, &s), "no such channel");
+    /* Part of a sound: channel 1, stereo, has 4 sectors of 2016 frames, every other sector. */
+    const double sector = 2016.0 / 37800.0;
+    expect(psx_xa_read_part(d, "A.XA", 1, 0.5 * sector, 3.0 * sector, &s) && s.channels == 2 && s.rate == 37800 && s.frames == 3 * 2016, "part of a sound");
+    expect(s.samples && s.samples[0] == 0 && s.samples[3024 * 2] == 4096 && s.samples[3024 * 2 + 1] == 8192 && s.samples[s.frames * 2 - 1] == 0, "its middle, and faded ends");
+    psx_xa_free(&s);
+    expect(psx_xa_read_part(d, "A.XA", 0, 0.0, 3 * 4032.0 / 18900.0, &s) && s.channels == 1 && s.frames == 3 * 4032, "all of a sound, to its last sample");
+    psx_xa_free(&s);
+    expect(!psx_xa_read_part(d, "A.XA", 1, 2.0 * sector, 3.0 * sector, &s) && !s.samples, "a part that runs past the sound");
+    expect(!psx_xa_read_part(d, "A.XA", 2, 0.0, sector, &s) && !psx_xa_read_part(d, "B.XA", 1, 0.0, sector, &s) &&
+           !psx_xa_read_part(d, "A.XA", 1, -1.0, sector, &s) && !psx_xa_read_part(d, "A.XA", 1, 0.0, 0.0, &s), "a part of nothing");
     psx_disc_close(d);
     remove(path);
 

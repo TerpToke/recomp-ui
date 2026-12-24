@@ -44,7 +44,7 @@ static const OverrideToken k_tokens[LAUNCHER_THEME_OVERRIDE_TOKENS] = {
 static LauncherThemeOverrides g_game_overrides;
 static int g_game_overrides_loaded;
 static LauncherAmbient g_game_ambient = {"motes", 1.0f, 0u, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, -1.0f, 0};
-static LauncherSound g_game_sound = {"soft", 0.5f};
+static LauncherSound g_game_sound = {"soft", 0.5f, "", 0, 0.0, 0.0};
 static LauncherShell g_game_shell;
 static LauncherUpdateSource g_game_update;
 static LauncherMap g_game_map;
@@ -243,6 +243,18 @@ static int sound_entry(const char* line, const char* end, LauncherSound* out) {
         char* stop = NULL;
         const double v = strtod(num, &stop);
         if (stop && *stop == '\0' && v >= 0.0 && v <= 1.0) { out->volume = (float)v; return 1; }
+    }
+    char text[128];
+    if (klen == 4 && strncmp(kb, "play", 4) == 0 && vlen < sizeof text) {
+        LauncherSound s = *out;
+        int used = 0;
+        memcpy(text, vb, vlen);
+        text[vlen] = '\0';
+        if (sscanf(text, "%63[^,],%d,%lf,%lf%n", s.play_file, &s.play_channel, &s.play_from, &s.play_to, &used) == 4 &&
+            (size_t)used == vlen && s.play_channel >= 0 && s.play_channel < 32 && s.play_from >= 0.0 && s.play_to > s.play_from) {
+            *out = s;
+            return 1;
+        }
     }
     fprintf(stderr, OVERRIDE_WARN_PREFIX "skipped \"%.*s\"\n", (int)(end - line), line);
     return 0;
