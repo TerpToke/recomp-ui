@@ -332,7 +332,9 @@ void draw_sections(RecompRuntimeUi *ui, const LauncherTheme &theme,
                           mix_u32(theme.text_muted, theme.text, lit),
                           ui->sections[index]);
         }
-        if ((clicked || hovered) &&
+        // Skinned, a page opens on a click, as the launcher's tabs do: opening
+        // it on hover swaps the page on the pointer's way across to the rows.
+        if ((clicked || (hovered && !g_skin)) &&
             (index != ui->section_index || (clicked && enter_on_click))) {
             const int was_in_section = ui->in_section;
             recomp_runtime_ui_enter_section(ui, index);

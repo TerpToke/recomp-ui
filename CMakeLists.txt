@@ -422,6 +422,13 @@ if(BUILD_TESTING)
     add_test(NAME recomp-state-browser
              COMMAND $<TARGET_FILE:recomp-state-browser-test>)
 
+    # When the in-game menu shows and hides the pointer (psx_menu_cursor.h).
+    add_executable(recomp-ui-psx-menu-cursor-test tests/psx_menu_cursor_test.cpp)
+    target_include_directories(recomp-ui-psx-menu-cursor-test PRIVATE src/consoles/psx)
+    set_target_properties(recomp-ui-psx-menu-cursor-test PROPERTIES CXX_STANDARD 17)
+    add_test(NAME recomp-ui-psx-menu-cursor
+             COMMAND $<TARGET_FILE:recomp-ui-psx-menu-cursor-test>)
+
     # psxrecomp in-game menu provider (src/consoles/psx/psx_menu_provider.cpp)
     # against a fake host. Needs the psxrecomp runtime include dir for
     # psx_menu_host.h (the contract is psxrecomp's): -DRECOMP_UI_PSXRECOMP_ROOT=
