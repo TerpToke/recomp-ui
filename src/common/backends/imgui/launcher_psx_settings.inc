@@ -419,7 +419,7 @@ static std::string psx_choice(const char* label,const char* choices,const char* 
         for (const auto& item:list) {
             const bool selected=item.first==current;
             if (ImGui::Selectable(item.second.c_str(),selected)) picked=item.first;
-            if (ImGui::IsItemHovered()) g_psx_peek=item.first;
+            if (ImGui::IsItemHovered() || ImGui::IsItemFocused()) g_psx_peek=item.first;
             if (selected) ImGui::SetItemDefaultFocus();
         }
         ImGui::EndCombo();
@@ -884,7 +884,7 @@ static bool psx_tab(const char* label,bool selected,const LauncherTheme& th) {
     const ImVec2 p=ImGui::GetCursorScreenPos();
     const float h=px(38.0f);
     ImGui::PushID(label);
-    const bool clicked=ImGui::InvisibleButton("##tab",ImVec2(size.x,h));
+    const bool clicked=ImGui::InvisibleButton("##tab",ImVec2(size.x,h),ImGuiButtonFlags_EnableNav);
     const float lit=ui_motion::fade(ImGui::GetItemID(),selected||ImGui::IsItemHovered()||ImGui::IsItemFocused());
     if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     const ImVec4 a=col(th.text_muted),b=col(th.text);
