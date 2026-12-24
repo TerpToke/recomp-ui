@@ -339,6 +339,23 @@ void shell_lantern(ImDrawList* dl, ImVec2 a, ImVec2 b, const LauncherTheme& th, 
 // Brand on the left, the tabs after it, and the disc and version on the right.
 LauncherPlatform* shell_platform();   // launcher_imgui.cpp: the running window
 
+// A button for the title strip. The mouse gets all of [a, b], which runs to the
+// window's edge so a flick into the corner still hits; the focus ring goes
+// around [ring_a, ring_b], what is drawn, which has room for it.
+bool shell_strip_button(const char* id, ImVec2 a, ImVec2 b, ImVec2 ring_a, ImVec2 ring_b) {
+    ImGui::SetCursorScreenPos(a);
+    const ImGuiID key = ImGui::GetID(id);
+    const ImRect box(a, b), ring(ring_a, ring_b);
+    ImGui::ItemSize(box.GetSize());
+    if (!ImGui::ItemAdd(box, key, &ring)) return false;
+    bool hovered = false, held = false;
+    const bool pressed = ImGui::ButtonBehavior(box, key, &hovered, &held);
+    ImGuiContext& g = *ImGui::GetCurrentContext();
+    IMGUI_TEST_ENGINE_ITEM_INFO(key, id, g.LastItemData.StatusFlags);
+    (void)g;
+    return pressed;
+}
+
 // Minimize, maximize/restore and close, flush in the window's top-right
 // corner like a caption bar's, as tall as the strip. Returns the x where
 // they begin.
@@ -351,9 +368,10 @@ float shell_window_buttons(LauncherPlatform* plat, const LauncherTheme& th, floa
     const bool maxed = launcher_platform_maximized(plat);
     for (int i = 0; i < 3; ++i) {
         const ImVec2 a(x0 + i * (bw + gap), y0), b(a.x + bw, a.y + bh);
-        ImGui::SetCursorScreenPos(a);
+        const ImVec2 c((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
+        const float chip = px(12.0f);
         ImGui::PushID(i);
-        const bool clicked = ImGui::InvisibleButton("##shell_win", ImVec2(bw, bh));
+        const bool clicked = shell_strip_button("##shell_win", a, b, ImVec2(c.x - chip, c.y - chip), ImVec2(c.x + chip, c.y + chip));
         const bool hov = ImGui::IsItemHovered();
         ImGui::PopID();
         launcher_platform_add_no_drag(plat, a.x, a.y, b.x, b.y);
@@ -361,8 +379,7 @@ float shell_window_buttons(LauncherPlatform* plat, const LauncherTheme& th, floa
             const LngColor fill = i == 2 ? lng_rgba(0.77f, 0.17f, 0.15f, 1.0f) : th.panel;   // close: the usual red
             dl->AddRectFilled(a, b, imcol(fill, i == 2 ? 0.95f : 0.8f));
         }
-        const ImU32 ink = imcol(hov ? th.text : th.text_muted);
-        const ImVec2 c((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
+        const ImU32 ink = imcol(hov || ImGui::IsItemFocused() ? th.text : th.text_muted);
         const float r = px(4.5f), t = px(1.2f);
         if (i == 0) {
             dl->AddLine(ImVec2(c.x - r, c.y + px(1.0f)), ImVec2(c.x + r, c.y + px(1.0f)), ink, t);
@@ -522,13 +539,14 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
         const float pad = tab_pad;
         const float tw = tsz.x + pad * 2.0f;
         const bool lantern = tab == SHELL_TAB_FINDS;
+        const float tab_ring = tsz.y * 0.5f + px(6.0f);   // as tall as the finds tab's pill
         if (lantern) x += lantern_gap;
         if (x + tw > pill_x - px(16.0f)) break;   // narrow window: the rest are cut
-        ImGui::SetCursorScreenPos(ImVec2(x, o.y));
         ImGui::PushID(tab);
         const bool off = (locked && tab != active) || (tab == SHELL_TAB_MODS && !launcher_model_can_open_mods(m));
         ImGui::BeginDisabled(off);
-        const bool clicked = ImGui::InvisibleButton("##shell_tab", ImVec2(tw, h), ImGuiButtonFlags_EnableNav);
+        const bool clicked = shell_strip_button("##shell_tab", ImVec2(x, o.y), ImVec2(x + tw, o.y + h),
+                                                ImVec2(x, mid - tab_ring), ImVec2(x + tw, mid + tab_ring));
         if (frameless) launcher_platform_add_no_drag(plat, x, o.y, x + tw, o.y + h);
         const bool hov = ImGui::IsItemHovered(), foc = ImGui::IsItemFocused();
         ImGui::EndDisabled();
@@ -544,8 +562,7 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
             c.b += (th.text.b - c.b) * lift;
         }
         if (lantern) {
-            const float ph = tsz.y * 0.5f + px(6.0f);
-            shell_lantern(dl, ImVec2(x, mid - ph), ImVec2(x + tw, mid + ph), th, on, lift);
+            shell_lantern(dl, ImVec2(x, mid - tab_ring), ImVec2(x + tw, mid + tab_ring), th, on, lift);
             c = on ? th.accent_text : th.accent2;
             if (off) c.a *= 0.45f;
             if (clicked && !on) ui_ambient::launcher_field().burst(ImVec2(x + tw * 0.5f, mid), 28);
@@ -2863,6 +2880,7 @@ float shell_draw_find_sounds(const LauncherTheme& th, ImVec2 o, float w, float l
     const float mid = (top + low) * 0.5f;
     const float tall = std::max(px(20.0f), std::min((low - top) * 0.5f - px(12.0f), px(130.0f)));
     ImGui::SetCursorScreenPos(ImVec2(left, mid - tall));
+    // For the mouse alone: it plays from where it is pressed. Play, below, is the pad's.
     if (ImGui::InvisibleButton("##shell_find_shape", ImVec2(right - left, tall * 2.0f)))
         shell_finds_play(f.clip_open, c.seconds * std::clamp((ImGui::GetIO().MousePos.x - left) / (right - left), 0.0f, 0.99f));
     if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);

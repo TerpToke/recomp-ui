@@ -123,6 +123,8 @@ if(BUILD_TESTING)
         endif()
         target_include_directories(recomp-ui-psx-settings-draw PRIVATE "${RECOMP_UI_PSXRECOMP_ROOT}/recompiler/src")
         target_compile_options(recomp-ui-psx-settings-draw PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-UNDEBUG>)
+        # The pad walk hears of every item through Dear ImGui's test hooks.
+        target_compile_definitions(recomp-ui-psx-settings-draw PRIVATE IMGUI_ENABLE_TEST_ENGINE)
         add_test(NAME recomp-ui-psx-settings-draw COMMAND recomp-ui-psx-settings-draw)
     endif()
     # Assertion-based checks must execute in Release builds too.
