@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 namespace {
 
@@ -393,9 +394,82 @@ void footer_case(ImVec2 display, uint32_t flags) {
     recomp_runtime_ui_destroy(ui);
 }
 
+// Skinned, pointing at a page's name plays its note and leaves the open page
+// alone; a click opens it.
+std::vector<float> g_notes;
+void section_pointer_case() {
+    static const RecompRuntimeUiItem items[] = {
+        { "a", "One", "A", nullptr, RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, nullptr, 0, nullptr },
+        { "b", "Two", "B", nullptr, RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, nullptr, 0, nullptr },
+        { "c", "Three", "C", nullptr, RECOMP_RUNTIME_UI_BOOL, 0, 1, 1, nullptr, 0, nullptr },
+    };
+    int value = 0;
+    RecompRuntimeUiConfig config{};
+    config.items = items;
+    config.item_count = 3;
+    config.theme = "psx";
+    config.callbacks.context = &value;
+    config.callbacks.get_value = get_value;
+    config.callbacks.set_value = set_value;
+    RecompRuntimeUi *ui = recomp_runtime_ui_create(&config);
+    assert(ui != nullptr);
+    recomp_runtime_ui_open(ui);
+    ImGui::CreateContext();
+    ImGuiIO &io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(640, 480);
+    io.DeltaTime = 1.0f / 60.0f;
+    unsigned char *pixels = nullptr;
+    int w = 0, h = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+    const RecompRuntimeUiSkin skin{};
+    recomp_runtime_ui_set_skin(&skin);
+    g_menu_opened = false;
+    g_notes.clear();
+    ui_sound::sink() = [](ui_sound::Cue cue, float pitch) {
+        if (cue == ui_sound::Cue::Nav) g_notes.push_back(pitch);
+    };
+    ImVec2 top;
+    float step = 0.0f;
+    const auto draw = [&] {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0));
+        ImGui::SetNextWindowSize(ImVec2(300, 400));
+        ImGui::Begin("sections", nullptr, ImGuiWindowFlags_NoDecoration);
+        top = ImGui::GetCursorScreenPos();
+        draw_sections(ui, launcher_theme_for_game("psx"), true, 40.0f);
+        step = (ImGui::GetCursorScreenPos().y - top.y) / (float)ui->section_count;
+        ImGui::End();
+        ImGui::Render();
+    };
+    const auto point = [&](int entry) {
+        io.AddMousePosEvent(top.x + 20.0f, top.y + step * ((float)entry + 0.5f));
+        for (int i = 0; i < 3; ++i) draw();
+    };
+    draw();
+    const int count = (int)ui->section_count;
+    assert(count >= 3 && g_notes.empty());
+    const size_t open = ui->section_index;
+    for (int i = 0; i < count; ++i) {
+        point(i);
+        assert(g_notes.size() == (size_t)i + 1);
+        assert(i == 0 || g_notes[i] < g_notes[i - 1]);
+        assert(ui->section_index == open);
+    }
+    point(2);
+    io.AddMouseButtonEvent(0, true); draw();
+    io.AddMouseButtonEvent(0, false); draw(); draw();
+    assert(ui->section_index == 2 && ui->in_section);
+    ui_sound::sink() = nullptr;
+    recomp_runtime_ui_set_skin(nullptr);
+    ImGui::DestroyContext();
+    recomp_runtime_ui_destroy(ui);
+}
+
 } // namespace
 
 int main() {
+    section_pointer_case();
     selection_scroll_case(false);
     selection_scroll_case(true);
     footer_case(ImVec2(640, 480), 0);
