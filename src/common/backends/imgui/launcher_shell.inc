@@ -1123,12 +1123,16 @@ void shell_ink_text(ImDrawList* dl, ImFont* f, float size, ImVec2 p, const char*
 // map and the chips draw at different times, so each frame reads what the
 // last frame noted and notes the next.
 int g_shell_hot_prev = -1, g_shell_hover_next = -1, g_shell_focus_next = -1;
+// The stop chosen by a press. Its card stays up while the pointer goes
+// elsewhere, until another stop, the same one or empty ground is pressed.
+int g_shell_chosen = -1;
+void shell_choose_stop(int i) { g_shell_chosen = g_shell_chosen == i ? -1 : i; }
 // Notes what an item says this frame. The pointer wins over focus, and focus
 // counts only while a pad or the keyboard is steering: a mouse click leaves
 // its item focused, and that must not keep it lit while the pointer is on
 // another stop.
 void shell_note_hot(int i) {
-    if (ImGui::IsItemHovered()) g_shell_hover_next = i;
+    if (ImGui::IsItemHovered()) { g_shell_hover_next = i; ImGui::SetMouseCursor(ImGuiMouseCursor_Hand); }
     else if (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible) g_shell_focus_next = i;
 }
 // When each stop was first drawn as done in this run, for its landing.
@@ -1251,9 +1255,9 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
         if (big(i)) pos[i] = at[i];   // from here on a stamp is where it was pushed to
         ImGui::SetCursorScreenPos(ImVec2(pos[i].x - r.x, pos[i].y - r.y));
         ImGui::PushID(1000 + i);
-        ImGui::InvisibleButton("##shell_stop", ImVec2(r.x * 2.0f, r.y * 2.0f), ImGuiButtonFlags_EnableNav);
+        if (ImGui::InvisibleButton("##shell_stop", ImVec2(r.x * 2.0f, r.y * 2.0f), ImGuiButtonFlags_EnableNav)) shell_choose_stop(i);
         shell_note_hot(i);
-        if (ImGui::IsItemHovered()) hot = i;   // the pointer shows at once, not a frame late
+        if (ImGui::IsItemHovered() && g_shell_chosen < 0) hot = i;   // the pointer shows at once, not a frame late
         ImGui::PopID();
     }
     if (hot >= 0 && hot < n) ui_ambient::launcher_field().attract(pos[hot]);
@@ -1511,7 +1515,7 @@ void shell_draw_stop_chips(LauncherModel* m, const LauncherTheme& th, ImVec2 o, 
         const ImVec2 a(o.x + (cw + gap) * i, o.y), b(a.x + cw, a.y + h);
         ImGui::SetCursorScreenPos(a);
         ImGui::PushID(2000 + i);
-        ImGui::InvisibleButton("##shell_chip", ImVec2(cw, h), ImGuiButtonFlags_EnableNav);
+        if (ImGui::InvisibleButton("##shell_chip", ImVec2(cw, h), ImGuiButtonFlags_EnableNav)) shell_choose_stop(i);
         shell_note_hot(i);
         ImGui::PopID();
         const bool lit = g_shell_hot_prev == i;
@@ -1789,7 +1793,13 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     shell_load_art();
     shell_cards_poll(m);
     shell_disc_art_poll(m);
-    g_shell_hot_prev = g_shell_hover_next >= 0 ? g_shell_hover_next : g_shell_focus_next;
+    static int last_frame = -1;
+    const int frame = ImGui::GetFrameCount();
+    // Off the page, or a press on empty ground, lets the chosen stop go.
+    if (frame != last_frame + 1 || (g_shell_hover_next < 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left))) g_shell_chosen = -1;
+    last_frame = frame;
+    if (g_shell_chosen >= 0) g_shell_hot_prev = g_shell_focus_next >= 0 ? g_shell_focus_next : g_shell_chosen;
+    else g_shell_hot_prev = g_shell_hover_next >= 0 ? g_shell_hover_next : g_shell_focus_next;
     g_shell_hover_next = g_shell_focus_next = -1;
     const LauncherShell* s = launcher_theme_game_shell();
     const LauncherMap* map = launcher_theme_game_map();
