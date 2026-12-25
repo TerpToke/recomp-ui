@@ -108,6 +108,31 @@ int main(void) {
     expect(psx_model_render(a, &v, rgba, W, H), "draws as the console would");
     psx_model_free(a);
 
+    /* the card switched off in its second pose */
+    w32(file, 44, 600);
+    w32(file, 80 + 64, -1);
+    w32(file, 180 + 64, 4);
+    file[BODY + 604] = 1;
+    a = psx_model_parse(file, sizeof file);
+    expect(a != NULL, "parses with switches");
+    if (!a) return 1;
+    memset(&v, 0, sizeof v);
+    v.zoom = 0.5f;
+    psx_model_render(a, &v, rgba, W, H);
+    expect(at(rgba, 25, 32)[3] == 255, "shown where its switch is on");
+    v.last = v.to = 1; v.blend = 0.5f;
+    psx_model_render(a, &v, rgba, W, H);
+    expect(at(rgba, 32, 32)[3] == 255, "still there on the way to the next pose");
+    v.from = 1; v.blend = 0.0f;
+    psx_model_render(a, &v, rgba, W, H);
+    int drawn = 0;
+    for (int i = 0; i < W * H; ++i) drawn |= rgba[4 * i + 3];
+    expect(!drawn, "gone where it is off");
+    v.first = 1;
+    expect(psx_model_render(a, &v, rgba, W, H), "and nothing to show is not an error");
+    psx_model_free(a);
+    build(file);
+
     expect(psx_model_parse(file, 100) == NULL, "too short");
     file[16] = 'X';
     expect(psx_model_parse(file, sizeof file) == NULL, "not an actor");
