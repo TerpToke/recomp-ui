@@ -303,6 +303,8 @@ void draw_sections(RecompRuntimeUi *ui, const LauncherTheme &theme,
     const bool moved = shown_section != (float)ui->section_index;
     shown_section = (float)ui->section_index;
     apply_scroll_glide(glide_key);
+    static int note_entry = -1;   // the entry the pointer is on, for its note
+    int pointed = -1;
     for (size_t index = 0; index < ui->section_count; ++index) {
         ImGui::PushID(static_cast<int>(index));
         const bool selected = index == ui->section_index;
@@ -340,8 +342,14 @@ void draw_sections(RecompRuntimeUi *ui, const LauncherTheme &theme,
             recomp_runtime_ui_enter_section(ui, index);
             if (!(clicked && enter_on_click)) ui->in_section = was_in_section;
         }
+        if (hovered) pointed = (int)index;
         ImGui::PopID();
     }
+    // Each entry has its note as the pointer reaches it, higher up, higher.
+    // Unskinned, the page opening there plays it.
+    if (g_skin && pointed >= 0 && pointed != note_entry && ui->section_count > 1 && !g_menu_opened)
+        ui_sound::emit(ui_sound::Cue::Nav, 1.0f - (float)pointed / (float)(ui->section_count - 1));
+    note_entry = pointed;
     if (have_pill) {
         const float y = ui_motion::glide(ImGui::GetID("##section-pill"), pill_y, g_menu_opened) -
                         ImGui::GetScrollY() + ImGui::GetWindowPos().y;

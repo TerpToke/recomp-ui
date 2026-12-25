@@ -68,9 +68,15 @@ int launcher_reduced_motion(void);
 //   [sound]
 //   palette = marimba    ; marimba, glass, soft or none (default soft)
 //   volume  = 0.6        ; 0 to 1 (default 0.5)
+//   play    = FMV/A.STR, 1, 51.2, 52.1   ; PLAY also plays this part of a sound
+//                        ; on the player's disc: file, channel, from and to in
+//                        ; seconds (PS1 titles; none by default)
 typedef struct {
     char palette[16];
     float volume;
+    char play_file[64];      // "" for none
+    int play_channel;
+    double play_from, play_to;
 } LauncherSound;
 
 int launcher_sound_parse(const char* text, LauncherSound* out);

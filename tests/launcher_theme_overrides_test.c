@@ -155,6 +155,18 @@ static int test_shell_display_mods(void) {
     return ok;
 }
 
+static int test_play_sound(void) {
+    LauncherSound s;
+    int ok = 1;
+    ok &= expect(launcher_sound_parse("[sound]\npalette = glass\nplay = FMV/A.STR, 1, 51.18, 52.15   ; a word\n", &s) == 2 &&
+                 strcmp(s.play_file, "FMV/A.STR") == 0 && s.play_channel == 1 && s.play_from == 51.18 && s.play_to == 52.15,
+                 "[sound] play");
+    ok &= expect(launcher_sound_parse("[sound]\npalette = glass\n", &s) == 1 && !s.play_file[0], "[sound] no play sound by default");
+    ok &= expect(launcher_sound_parse("[sound]\nplay = A.STR, 1, 5, 4\nplay = A.STR, 1, 5\nplay = A.STR, 40, 1, 2\nplay = A.STR, 1, 2, 3, 4\n", &s) == 0 &&
+                 !s.play_file[0], "[sound] play needs a file, a channel, and a from before its to");
+    return ok;
+}
+
 static int test_finds_section(void) {
     LauncherFinds f;
     launcher_finds_parse("[finds]\ntitle = Hidden Finds\nkicker = Still on the disc\n"
@@ -244,6 +256,7 @@ int main(void) {
     int ok = 1;
     ok &= test_news_and_mod_pictures();
     ok &= test_finds_section();
+    ok &= test_play_sound();
     ok &= test_shell_display_mods();
     ok &= test_update_section();
     ok &= test_shell_frame();

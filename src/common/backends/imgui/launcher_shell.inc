@@ -299,6 +299,197 @@ void shell_open_tab(LauncherModel* m, int tab) {
 
 static void psx_open_controls_page(LauncherModel* m) { shell_open_tab(m, SHELL_TAB_CONTROLS); }
 
+// ---- moving by controller ----------------------------------------------------
+// Dear ImGui moves to whatever is nearest on screen, which is right among rows
+// and wrong between regions: from the last tab, Down led to whatever happened to
+// be under it. The shell gives every page the same few rules over that:
+//   L1/R1        the tab before or after, from anywhere
+//   L2/R2        the same for the open page's own tabs
+//   Start, B     PLAY; B on a page inside a page goes back out of it first
+//   Down         from the title strip: the page's main item
+//   Up           into a row of tabs: the open one, not the nearest
+//   Play page    two columns: Up and Down run down the left one, Right goes to
+//                the map's chips and Left comes back to PLAY
+// and a page opened with the pad starts on its main item. The arrow keys share
+// all of it but the shoulder buttons.
+struct ShellNavSpot {
+    ImGuiID id = 0, scope = 0;
+    ImGuiWindow* window = nullptr;
+    ImRect rel;
+    int frame = -10;
+    bool live() const { return id && frame >= ImGui::GetFrameCount() - 1; }
+};
+ShellNavSpot g_nav_tab, g_nav_sub, g_nav_play, g_nav_list;   // the open tab, the page's own open tab, PLAY, the find on show
+std::vector<ImGuiID> g_nav_strip, g_nav_subs;       // everything in the title strip, and in the page's own row
+std::vector<ShellNavSpot> g_nav_column, g_nav_chips, g_nav_foot;   // the Play page: its left column from PLAY down, the chips, the preset under them
+bool g_nav_home = false;                            // go to the page's main item once it is drawn
+bool g_nav_back = false;                            // this frame's B was used up
+bool shell_nav_took_back() { return g_nav_back; }
+int g_nav_sub_step = 0;                             // L2/R2, for the page to take
+
+// Notes the item just drawn.
+void shell_nav_note(ShellNavSpot& s) {
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    s.id = g.LastItemData.ID;
+    s.scope = g.CurrentFocusScopeId;
+    s.window = g.CurrentWindow;
+    s.rel = ImGui::WindowRectAbsToRel(g.CurrentWindow, g.LastItemData.NavRect);
+    s.frame = ImGui::GetFrameCount();
+}
+void shell_nav_note_sub(bool open) {
+    if (!shell_on()) return;
+    g_nav_subs.push_back(ImGui::GetItemID());
+    if (open) shell_nav_note(g_nav_sub);
+}
+void shell_nav_note(std::vector<ShellNavSpot>& row) { row.emplace_back(); shell_nav_note(row.back()); }
+int shell_nav_find(const std::vector<ShellNavSpot>& row, ImGuiID id) {
+    for (size_t i = 0; i < row.size(); ++i) if (id && row[i].id == id) return (int)i;
+    return -1;
+}
+bool shell_nav_go(const ShellNavSpot& s) {
+    if (!s.live()) return false;
+    ImGui::FocusWindow(s.window);
+    ImGui::SetNavID(s.id, ImGuiNavLayer_Main, s.scope, s.rel);
+    return true;
+}
+bool shell_nav_has(const std::vector<ImGuiID>& ids, ImGuiID id) { return id && std::find(ids.begin(), ids.end(), id) != ids.end(); }
+// The next item drawn is the page's main one.
+void shell_nav_first_here() {
+    if (!g_nav_home) return;
+    g_nav_home = false;
+    ImGui::SetKeyboardFocusHere();
+}
+int shell_nav_take_step() {
+    const int step = g_nav_sub_step;
+    g_nav_sub_step = 0;
+    return step;
+}
+// Which of a page's own tabs L2 or R2 asks for, from the one open now.
+int shell_nav_sub_step(int open, int count, const std::function<bool(int)>& offered) {
+    const int step = shell_nav_take_step();
+    if (step) for (int i = open + step; i >= 0 && i < count; i += step) {
+        if (!offered(i)) continue;
+        g_nav_home = true;   // onto its name
+        return i;
+    }
+    return open;
+}
+// Whether to name the shoulder buttons: only while a controller is steering.
+bool shell_nav_hints() {
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    return g.NavInputSource == ImGuiInputSource_Gamepad && ImGui::GetIO().NavVisible && (g.IO.ConfigFlags & ImGuiConfigFlags_NavEnableGamepad);
+}
+// A shoulder button's name on a small key, centred on `c`. Returns its width.
+float shell_nav_key(ImDrawList* dl, const LngColor& ink, ImVec2 c, const char* name) {
+    ImFont* f = ImGui::GetFont();
+    const float size = ImGui::GetFontSize() * 0.72f;
+    const ImVec2 ts = f->CalcTextSizeA(size, FLT_MAX, 0.0f, name);
+    const ImVec2 half(ts.x * 0.5f + px(5.0f), ts.y * 0.5f + px(2.0f));
+    dl->AddRect(ImVec2(c.x - half.x, c.y - half.y), ImVec2(c.x + half.x, c.y + half.y), imcol(ink, 0.7f), px(4.0f), 0, px(1.0f));
+    dl->AddText(f, size, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), imcol(ink), name);
+    return half.x * 2.0f;
+}
+
+bool shell_play_page(const LauncherModel* m);
+bool shell_tab_enabled(const LauncherModel* m, int tab) {
+    if (m->view == LNG_VIEW_LOBBY && tab != shell_active_tab(m)) return false;   // a seat is left from the footer
+    return tab != SHELL_TAB_MODS || launcher_model_can_open_mods(m);
+}
+
+// Where the Play page's own rules send a press, or null to leave it to Dear ImGui.
+const ShellNavSpot* shell_nav_play_page(ImGuiDir dir, ImGuiID now) {
+    const int row = shell_nav_find(g_nav_column, now), chip = shell_nav_find(g_nav_chips, now), foot = shell_nav_find(g_nav_foot, now);
+    if (row >= 0) {
+        const bool last = row + 1 == (int)g_nav_column.size();
+        if (dir == ImGuiDir_Up && row > 0) return &g_nav_column[row - 1];
+        if (dir == ImGuiDir_Down) return !last ? &g_nav_column[row + 1] : g_nav_foot.empty() ? nullptr : &g_nav_foot[0];
+        if (dir == ImGuiDir_Right && row > 0 && last && !g_nav_foot.empty()) return &g_nav_foot[0];   // level with it
+        if (dir == ImGuiDir_Right && !g_nav_chips.empty()) return &g_nav_chips[0];
+    }
+    if ((chip == 0 || foot == 0) && dir == ImGuiDir_Left && !g_nav_column.empty()) return chip == 0 ? &g_nav_column[0] : &g_nav_column.back();
+    if (chip >= 0 && dir == ImGuiDir_Up) return &g_nav_tab;   // the map, over them, is the mouse's
+    return nullptr;
+}
+
+// Before anything is drawn. Dear ImGui has moved the focus for the last press
+// by now, and has only asked for this one's.
+void shell_nav_begin(LauncherModel* m) {
+    static ImGuiID was = 0;
+    static ImGuiDir was_dir = ImGuiDir_None;
+    static int was_page = -1;
+    static bool was_visible = false;
+    ImGuiContext& g = *ImGui::GetCurrentContext();
+    g_nav_back = false;
+    g_nav_sub_step = 0;
+    const int page = (int)m->view * 64 + (m->view == LNG_VIEW_DASHBOARD ? g_shell_dash_tab : 0);
+    // Opened from the page before: with the pad it starts on its main item. So
+    // does the launcher itself, unseen until a pad or the keyboard is used.
+    if (page != was_page && (was_page < 0 || ImGui::GetIO().NavVisible)) g_nav_home = true;
+    was_page = page;
+    const bool busy = ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() || m->capturing || m->hk_capturing ||
+        ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    if (!busy) {
+        const ImGuiID now = g.NavId;
+        // With face-left down, Dear ImGui reads L1 and R1 as its window switcher.
+        if ((g.IO.ConfigFlags & ImGuiConfigFlags_NavEnableGamepad) && !ImGui::IsKeyDown(ImGuiKey_GamepadFaceLeft)) {
+            const int step = (int)ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) - (int)ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false);
+            const int open = shell_active_tab(m);
+            if (step) for (int i = open + step; i >= 0 && i < SHELL_TAB__COUNT; i += step) {
+                if (!shell_tab_offered(m, i) || !shell_tab_enabled(m, i)) continue;
+                shell_open_tab(m, i);
+                g_nav_home = true;
+                break;
+            }
+            g_nav_sub_step = (int)ImGui::IsKeyPressed(ImGuiKey_GamepadR2, false) - (int)ImGui::IsKeyPressed(ImGuiKey_GamepadL2, false);
+        }
+        if (m->view == LNG_VIEW_CONTROLLER && !ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false) && rui_nav_rehome_to_play()) {
+            shell_open_tab(m, SHELL_TAB_CONTROLS);
+            g_nav_home = g_nav_back = true;
+        } else if (shell_play_page(m) && rui_nav_rehome_to_play()) {
+            g_nav_home = true;
+        }
+        const ImGuiDir dir = g.NavMoveSubmitted ? g.NavMoveDir : ImGuiDir_None;
+        const ShellNavSpot* to = nullptr;
+        if (dir == ImGuiDir_Down && shell_nav_has(g_nav_strip, now)) g_nav_home = true;
+        else if (dir == ImGuiDir_Down && shell_nav_has(g_nav_subs, now)) to = &g_nav_list;
+        else if (dir != ImGuiDir_None && shell_play_page(m)) to = shell_nav_play_page(dir, now);
+        if (dir != ImGuiDir_None && !was_visible) {   // the first press only shows where the focus is
+            to = nullptr;
+            g_nav_home = !now;
+            ImGui::NavMoveRequestCancel();
+            ImGui::SetNavCursorVisible(true);
+        }
+        if (g_nav_home || (to && shell_nav_go(*to))) {
+            if (g.NavMoveSubmitted) ImGui::NavMoveRequestCancel();
+        } else if (was_dir == ImGuiDir_Up) {
+            if (shell_nav_has(g_nav_strip, now) && !shell_nav_has(g_nav_strip, was)) shell_nav_go(g_nav_tab);
+            else if (shell_nav_has(g_nav_subs, now) && !shell_nav_has(g_nav_subs, was)) shell_nav_go(g_nav_sub);
+        }
+    }
+    was = g.NavId;
+    was_dir = g.NavMoveSubmitted ? g.NavMoveDir : ImGuiDir_None;
+    was_visible = g.NavCursorVisible;
+    g_nav_column.clear();
+    g_nav_chips.clear();
+    g_nav_foot.clear();
+    g_nav_strip.clear();
+    g_nav_subs.clear();
+}
+// Under the title strip. A page that was drawn whole and named no main item
+// gets its first one.
+bool g_nav_unnamed = false;
+void shell_nav_page() {
+    if (g_nav_unnamed) shell_nav_first_here();
+    g_nav_unnamed = false;
+}
+// After the page, once it has said what its main item is.
+void shell_nav_end() {
+    if (!g_nav_home) return;
+    const int frame = ImGui::GetFrameCount();
+    if (g_nav_play.frame == frame ? shell_nav_go(g_nav_play) : g_nav_sub.frame == frame && shell_nav_go(g_nav_sub)) g_nav_home = false;
+    else g_nav_unnamed = true;
+}
+
 // A glowing dot, the firefly under the open tab.
 void shell_firefly(ImDrawList* dl, ImVec2 c, const LauncherTheme& th, float pulse) {
     const float r = px(3.0f);
@@ -353,6 +544,7 @@ bool shell_strip_button(const char* id, ImVec2 a, ImVec2 b, ImVec2 ring_a, ImVec
     ImGuiContext& g = *ImGui::GetCurrentContext();
     IMGUI_TEST_ENGINE_ITEM_INFO(key, id, g.LastItemData.StatusFlags);
     (void)g;
+    g_nav_strip.push_back(key);
     return pressed;
 }
 
@@ -529,9 +721,10 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
     // Tabs. Each is a button in the nav order, so a pad or the keyboard walks
     // them like the stock header's buttons.
     const int active = shell_active_tab(m);
-    const bool locked = m->view == LNG_VIEW_LOBBY;   // a seat is left from the footer
     const float now = (float)ImGui::GetTime();
     const float pulse = ui_motion::reduced() ? 1.0f : 0.75f + 0.25f * std::sin(now * 2.2f);
+    const bool hints = shell_nav_hints();
+    if (hints) shell_nav_key(dl, th.text_muted, ImVec2(x - px(14.0f), mid), "L1");
     for (int tab = 0; tab < SHELL_TAB__COUNT; ++tab) {
         if (!shell_tab_offered(m, tab)) continue;
         const char* label = ui_text(shell_tab_label(tab));
@@ -543,10 +736,11 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
         if (lantern) x += lantern_gap;
         if (x + tw > pill_x - px(16.0f)) break;   // narrow window: the rest are cut
         ImGui::PushID(tab);
-        const bool off = (locked && tab != active) || (tab == SHELL_TAB_MODS && !launcher_model_can_open_mods(m));
+        const bool off = !shell_tab_enabled(m, tab);
         ImGui::BeginDisabled(off);
         const bool clicked = shell_strip_button("##shell_tab", ImVec2(x, o.y), ImVec2(x + tw, o.y + h),
                                                 ImVec2(x, mid - tab_ring), ImVec2(x + tw, mid + tab_ring));
+        if (tab == active) shell_nav_note(g_nav_tab);
         if (frameless) launcher_platform_add_no_drag(plat, x, o.y, x + tw, o.y + h);
         const bool hov = ImGui::IsItemHovered(), foc = ImGui::IsItemFocused();
         ImGui::EndDisabled();
@@ -572,6 +766,7 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
         if (on && !ui_motion::reduced()) ui_motion::mark_busy();
         x += tw;
     }
+    if (hints && x + px(34.0f) <= pill_x - px(8.0f)) shell_nav_key(dl, th.text_muted, ImVec2(x + px(20.0f), mid), "R1");
 
     if (frameless) ImGui::PopClipRect();
     ImGui::SetCursorScreenPos(o);
@@ -636,6 +831,10 @@ bool shell_play_cta(const char* id, const char* label, ImVec2 size, bool enabled
     if (!enabled) ImGui::BeginDisabled();
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const bool clk = ImGui::InvisibleButton(id, size, ImGuiButtonFlags_EnableNav);
+    if (enabled) {
+        shell_nav_note(g_nav_play);
+        shell_nav_note(g_nav_column);
+    }
     const bool hov = ImGui::IsItemHovered(), act = ImGui::IsItemActive(), foc = ImGui::IsItemFocused();
     const ImVec2 mn = p, mx(p.x + size.x, p.y + size.y);
     const float big = px(42.0f), small = px(16.0f);
@@ -696,6 +895,7 @@ bool shell_play_cta(const char* id, const char* label, ImVec2 size, bool enabled
     const ImU32 fg = imcol(enabled ? th.accent_text : th.text_muted);
     dl->AddTriangleFilled(ImVec2(cx, cy - tri * 0.6f), ImVec2(cx, cy + tri * 0.6f), ImVec2(cx + tri, cy), fg);
     shell_text(dl, f, ImVec2(cx + tri + gap, cy - tsz.y * 0.5f), fg, label);
+    if (enabled && !foc && shell_nav_hints()) shell_nav_key(dl, th.accent_text, ImVec2(mx.x - px(38.0f), cy), "START");
     if (!enabled) ImGui::EndDisabled();
     return clk && enabled;
 }
@@ -800,6 +1000,7 @@ void shell_draw_picture_card(LauncherModel* m, const LauncherTheme& th, float w)
         ImGui::PushID(i);
         if (ImGui::InvisibleButton("##shell_preset", ImVec2(seg_w, seg_h), ImGuiButtonFlags_EnableNav) && cur != i)
             psx_apply_preset(m, i == 1);
+        shell_nav_note(g_nav_foot);
         const bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused();
         tip |= ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal);
         ImGui::PopID();
@@ -1272,7 +1473,8 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
         if (big(i)) pos[i] = at[i];   // from here on a stamp is where it was pushed to
         ImGui::SetCursorScreenPos(ImVec2(pos[i].x - r.x, pos[i].y - r.y));
         ImGui::PushID(1000 + i);
-        if (ImGui::InvisibleButton("##shell_stop", ImVec2(r.x * 2.0f, r.y * 2.0f), ImGuiButtonFlags_EnableNav)) shell_choose_stop(i);
+        // For the mouse alone: a controller has the same stops in the chips below, in a row.
+        if (ImGui::InvisibleButton("##shell_stop", ImVec2(r.x * 2.0f, r.y * 2.0f))) shell_choose_stop(i);
         shell_note_hot(i);
         if (ImGui::IsItemHovered() && g_shell_chosen < 0) hot = i;   // the pointer shows at once, not a frame late
         ImGui::PopID();
@@ -1533,6 +1735,7 @@ void shell_draw_stop_chips(LauncherModel* m, const LauncherTheme& th, ImVec2 o, 
         ImGui::SetCursorScreenPos(a);
         ImGui::PushID(2000 + i);
         if (ImGui::InvisibleButton("##shell_chip", ImVec2(cw, h), ImGuiButtonFlags_EnableNav)) shell_choose_stop(i);
+        shell_nav_note(g_nav_chips);
         shell_note_hot(i);
         ImGui::PopID();
         const bool lit = g_shell_hot_prev == i;
@@ -1592,6 +1795,7 @@ void shell_draw_save_card(LauncherModel* m, const LauncherTheme& th, ImVec2 o, f
         if (la.x + ls.x <= o.x + w - pad) {
             ImGui::SetCursorScreenPos(la);
             if (ImGui::InvisibleButton("##shell_save_cards", ls, ImGuiButtonFlags_EnableNav)) shell_open_tab(m, SHELL_TAB_CARDS);
+            shell_nav_note(g_nav_column);
             const bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused();
             shell_text(dl, g_shell_bold, la, imcol(hov ? th.accent : th.text), link);
         }
@@ -1659,6 +1863,7 @@ float shell_news_height(const LauncherNews* news, float w, int lines, bool draw,
             const ImVec2 at(o.x + w - pad - ls.x, y + (title_h - ls.y) * 0.5f);
             ImGui::SetCursorScreenPos(at);
             if (ImGui::InvisibleButton("##shell_news_more", ls, ImGuiButtonFlags_EnableNav)) SDL_OpenURL(news->more);
+            shell_nav_note(g_nav_column);
             const bool hov = ImGui::IsItemHovered() || ImGui::IsItemFocused();
             if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
             shell_text(dl, g_shell_bold, at, imcol(hov ? th.accent : th.text), link);
@@ -1734,6 +1939,7 @@ void shell_draw_update(LauncherModel* m, const LauncherTheme& th, ImVec2 at, flo
         launcher_update_set_enabled(on ? 1 : 0);
         if (on) launcher_update_check();
     }
+    shell_nav_note(g_nav_column);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
         ImGui::SetTooltip("%s", ui_text("Asks GitHub for a newer release. Nothing is downloaded until you choose to update."));
     LauncherUpdateStatus st;
@@ -1941,6 +2147,7 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     if (skip_row) {
         bool skip = m->s.skip_launcher != 0;
         if (shell_checkbox(th, skip_text, &skip)) launcher_model_request_skip_toggle(m);
+        shell_nav_note(g_nav_column);
     }
     if (replay_row) {
         if (skip_row) ImGui::SameLine(0, px(24.0f));
@@ -1974,6 +2181,7 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
             ImGui::SetCursorScreenPos(ImVec2(px0, py0));
             g_game_fill_h = false;
             begin_container("shell_disc", ImVec2(pw, 0.0f), ImGuiChildFlags_AutoResizeY);
+            if (g_nav_play.frame != ImGui::GetFrameCount()) shell_nav_first_here();   // PLAY waits for the disc
             game_p->draw(m, &th);
             end_container();
             s_disc_h = ImGui::GetItemRectSize().y;
@@ -2811,6 +3019,7 @@ float shell_draw_find_models(const LauncherTheme& th, ImVec2 o, float w, float l
         const LauncherFind& e = finds->model[i];
         if (!f.model[i].actor || e.small || e.move != move) continue;
         const ShellFindSpot at = shell_find_button(th, i, open == i, ImVec2(o.x, y), ImVec2(o.x + list_w, y + row));
+        if (open == i) shell_nav_note(g_nav_list);
         if (at.pressed) shell_find_show(i);
         const float side = row - px(12.0f);
         const ImVec2 ta(at.a.x + px(8.0f), at.a.y + px(6.0f));
@@ -2827,6 +3036,7 @@ float shell_draw_find_models(const LauncherTheme& th, ImVec2 o, float w, float l
         if (!f.model[i].actor || !e.small || e.move != move) continue;
         const ImVec2 a(o.x + (tile % across) * (tile_w + tile_gap), y + (tile / across) * (tile_h + tile_gap));
         const ShellFindSpot at = shell_find_button(th, i, open == i, a, ImVec2(a.x + tile_w, a.y + tile_h));
+        if (open == i) shell_nav_note(g_nav_list);
         if (at.pressed) shell_find_show(i);
         if (at.hovered) ImGui::SetTooltip("%s", e.name);
         const float side = std::min(tile_w, tile_h) - px(6.0f);
@@ -2888,6 +3098,7 @@ float shell_draw_find_sounds(const LauncherTheme& th, ImVec2 o, float w, float l
         if (!c.found()) continue;
         const ImVec2 a(o.x + (n % across) * (tile_w + tile_gap), o.y + (n / across) * (row + tile_gap));
         const ShellFindSpot s = shell_find_button(th, LAUNCHER_FINDS + i, f.clip_open == i, a, ImVec2(a.x + tile_w, a.y + row));
+        if (f.clip_open == i) shell_nav_note(g_nav_list);
         const bool playing = f.clip_playing == i;
         if (s.pressed) {
             f.clip_open = i;
@@ -2996,6 +3207,7 @@ float shell_draw_find_pictures(const LauncherTheme& th, ImVec2 o, float w, float
         const ImVec2 a(o.x + (n % across) * (tile_w + tile_gap), o.y + (n / across) * (tile_h + tile_gap));
         const ImVec2 b(a.x + tile_w, a.y + tile_h);
         const ShellFindSpot s = shell_find_button(th, 1000 + i, f.picture_open == i, a, b);
+        if (f.picture_open == i) shell_nav_note(g_nav_list);
         if (s.pressed) f.picture_open = i;
         if (s.hovered) ImGui::SetTooltip("%s", finds->picture[i].name);
         // The middle of it, filling the tile.
@@ -3034,6 +3246,7 @@ float shell_draw_find_notes(const LauncherTheme& th, ImVec2 o, float w, float li
     float y = o.y;
     for (int i = 0; i < finds->notes; ++i) {
         const ShellFindSpot s = shell_find_button(th, LAUNCHER_FINDS + LAUNCHER_FIND_SOUNDS + 1 + i, f.note_open == i, ImVec2(o.x, y), ImVec2(o.x + list_w, y + row));
+        if (f.note_open == i) shell_nav_note(g_nav_list);
         if (s.pressed) f.note_open = i;
         shell_text(dl, g_shell_bold, ImVec2(s.a.x + px(18.0f), y + (row - line) * 0.5f), imcol(th.text), shell_fit_text(finds->note[i].title, list_w - px(36.0f)).c_str());
         y += row + row_gap;
@@ -3075,6 +3288,7 @@ void shell_draw_finds_page(LauncherModel* m, const LauncherTheme& th) {
         const int counts[SHELL_FINDS_LISTS] = {finds->count - moves, moves, finds->pictures, sounds, finds->notes};
         const float tall = px(34.0f);
         float x = o.x + w - px(6.0f);
+        int list = shell_nav_sub_step(f.list, SHELL_FINDS_LISTS, [&](int i) { return has[i]; });
         for (int i = SHELL_FINDS_LISTS - 1; i >= 0; --i) {
             if (!has[i]) continue;
             char label[48];
@@ -3083,17 +3297,20 @@ void shell_draw_finds_page(LauncherModel* m, const LauncherTheme& th) {
             x -= lw + px(32.0f);
             const ShellFindSpot s = shell_find_button(th, 900 + i, f.list == i, ImVec2(x, o.y - tall - px(12.0f)), ImVec2(x + lw + px(32.0f), o.y - px(12.0f)));
             shell_text(dl, g_shell_bold, ImVec2(s.a.x + px(16.0f), s.a.y + (tall - line) * 0.5f), imcol(f.list == i || s.hovered ? th.text : th.text_muted), label);
-            if (s.pressed && f.list != i) {
-                shell_finds_hush();
-                f.list = i;
-                if (i <= SHELL_FINDS_MOVES) {
-                    const LauncherFind& e = finds->model[f.open[i]];
-                    shell_finds_face_front(f, shell_find_flat(f.model[f.open[i]].actor, e));
-                }
-                f.pose = f.worn = 0.0f;
-                f.drawn_at = -1.0;
-            }
+            if (s.pressed) list = i;
+            shell_nav_note_sub(list == i);
             x -= px(8.0f);
+        }
+        if (shell_nav_hints() && x - px(26.0f) > o.x) shell_nav_key(dl, th.text_muted, ImVec2(x - px(16.0f), o.y - px(12.0f) - tall * 0.5f), "L2 R2");
+        if (list != f.list) {
+            shell_finds_hush();
+            f.list = list;
+            if (list <= SHELL_FINDS_MOVES) {
+                const LauncherFind& e = finds->model[f.open[list]];
+                shell_finds_face_front(f, shell_find_flat(f.model[f.open[list]].actor, e));
+            }
+            f.pose = f.worn = 0.0f;
+            f.drawn_at = -1.0;
         }
         ImGui::SetCursorScreenPos(o);
     }
