@@ -5,11 +5,12 @@
 // the body or to one of its sections:
 //
 //   body   +4 parts, +8 textures, +12 palettes, +16 root part
-//          +32 matrix section, +40 vertex-motion section
+//          +32 matrix section, +40 vertex-motion section, +44 show/hide section
 //          +52 palettes (48 bytes each: 16 colours, then padding), +56 meshes
 //          +60 part offsets, then texture offsets
 //   part   +0 name[8], +8 vertices, +10 triangles, +14 poses, +16 its matrices
 //          +20 poses with vertex motion, +28 rest matrix, +60 its motion
+//          +64 its show/hide switches, a byte a pose, bit 0 = shown (-1 = always)
 //          +68 its mesh (-1 = none), +72 children, +76 their numbers
 //   mesh   vertices (s16 x, y, z, u8 flags, u8 weld), then triangles (20 bytes:
 //          u8 vertex[3], u8 flags, s16 normal[3], colour, texture, uv[3])
@@ -215,6 +216,10 @@ static void pose(PsxModel* m, int f, int slot) {
                 to->t[i] = up->r[i * 3] * own.t[0] + up->r[i * 3 + 1] * own.t[1] + up->r[i * 3 + 2] * own.t[2] + up->t[i];
             }
         }
+        // Things a character only holds in some moves are switched off in the rest.
+        const uint32_t switches = rd32(a, 44), own_switches = rd32(a, (uint64_t)p->at + 64);
+        if (switches && own_switches != 0xFFFFFFFFu)
+            m->hidden[slot][k] = !(rd8(a, (uint64_t)switches + own_switches + (unsigned)f) & 1);
         // How far each vertex has moved from the mesh, packed 11:10:11 bits.
         const int moving = (int)rd16(a, (uint64_t)p->at + 20);
         uint64_t moved = 0;

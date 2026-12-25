@@ -1978,6 +1978,10 @@ void draw_dot(bool on, const LngColor& good, const LngColor& off) {
 // game" does not -- an Automatch button that already carries ⚡ would show two
 // glyphs arguing about what it does.
 bool shell_on();   // launcher_shell.inc
+void shell_nav_note_sub(bool open);
+int shell_nav_take_step();
+bool shell_nav_hints();
+float shell_nav_key(ImDrawList* dl, const LngColor& ink, ImVec2 c, const char* name);
 bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = true,
               bool arrow = true) {
     const LauncherTheme& th = *g_th;
@@ -2068,6 +2072,8 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
         dl->AddTriangleFilled(ImVec2(cx, cy - tri*0.55f), ImVec2(cx, cy + tri*0.55f),
                               ImVec2(cx + tri, cy), fg);
     dl->AddText(ImVec2(cx + tri + gap, cy - th_h*0.5f), fg, label);
+    if (enabled && !foc && shell_on() && arrow && shell_nav_hints() && cx + total + px(58.0f) <= mx.x)
+        shell_nav_key(dl, th.accent_text, ImVec2(mx.x - px(30.0f), cy), "START");
     if (!enabled) ImGui::EndDisabled();
     return clk && enabled;
 }
@@ -2078,6 +2084,9 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
 // use when the title has the shell on.
 extern ImFont* g_shell_kicker_sm;
 extern ImFont* g_shell_bold;
+// Moving by controller (launcher_shell.inc). All do nothing off the shell.
+int shell_nav_sub_step(int open, int count, const std::function<bool(int)>& offered);
+bool shell_nav_took_back();
 bool shell_on();
 void shell_page_title(const LauncherTheme& th, const char* kicker, const char* title);
 
@@ -5826,7 +5835,8 @@ static void draw_player_card(LauncherModel* m, const LauncherTheme& th, int p, f
 
 // The player strip over the controller card, on every console: from two
 // players on, one tab per player (players 5 to 8 in a second row), opened by a
-// click, by activate on the focused tab, or by L1 / R1. A tab carries the
+// click, by activate on the focused tab, or by L1 / R1 (L2 / R2 in the shell,
+// where L1 / R1 change the page as they do everywhere else). A tab carries the
 // card's own "connected" dot, so nobody has to open every tab to see who has a
 // device. Returns the physical port of the open controller card.
 static int draw_player_strip(LauncherModel* m, const LauncherTheme& th) {
@@ -5841,8 +5851,14 @@ static int draw_player_strip(LauncherModel* m, const LauncherTheme& th) {
             (!m->controller_types || m->s.player_src[port] != 2 || m->player_pad_id[port]));
     }
     const int was = launcher_model_player_tab(m);
-    const int open = rui_player_tabs(n, was, assigned, ImGui::GetContentRegionAvail().x,
-                                     dash_tabs_look(th), ui_text("Player"), ports);
+    const bool shell = shell_on();
+    const int step = shell ? shell_nav_take_step() : 0;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float wide = ImGui::GetContentRegionAvail().x;
+    if (shell && shell_nav_hints())
+        shell_nav_key(ImGui::GetWindowDrawList(), th.text_muted, ImVec2(at.x + wide - px(20.0f), at.y - px(14.0f)), "L2 R2");
+    const int open = rui_player_tabs(n, was, assigned, wide, dash_tabs_look(th), ui_text("Player"), ports,
+                                     shell ? &step : nullptr, shell ? shell_nav_note_sub : nullptr);
     if (open != was) launcher_model_set_player_tab(m, open);
     return ports[open];
 }
@@ -16903,6 +16919,34 @@ const LauncherPanel kPanelRegistry[] = {
  * the launch itself. The footer draws it; so does the shell's Play page
  * (launcher_shell.inc), there `shaped`. Drawn at the cursor. */
 bool shell_play_cta(const char* id, const char* label, ImVec2 size, bool enabled);   // launcher_shell.inc
+
+// theme_game.ini [sound] play: part of a sound on the player's disc, read once
+// the disc is verified so that PLAY has it ready.
+struct PlaySound {
+    std::string disc;
+    ui_sound::Engine::Clip samples;
+    int sides = 1, rate = 1;
+};
+static PlaySound s_play_sound;
+static void play_sound_poll(const LauncherModel* m) {
+    const LauncherSound* t = launcher_theme_game_sound();
+    if (!t->play_file[0]) return;
+    const std::string disc = shell_disc_needed(m) ? std::string() : std::string(m->rom_full);
+    if (disc == s_play_sound.disc) return;
+    s_play_sound = PlaySound();
+    s_play_sound.disc = disc;
+    PsxDisc* d = disc.empty() ? nullptr : psx_disc_open(disc.c_str());
+    if (!d) return;
+    PsxXaSound s;
+    if (psx_xa_read_part(d, t->play_file, t->play_channel, t->play_from, t->play_to - t->play_from, &s)) {
+        s_play_sound.samples = std::make_shared<const std::vector<int16_t>>(s.samples, s.samples + (size_t)s.frames * s.channels);
+        s_play_sound.sides = s.channels;
+        s_play_sound.rate = s.rate;
+        psx_xa_free(&s);
+    }
+    psx_disc_close(d);
+}
+
 void rui_play_cta(LauncherModel* m, ImVec2 size, bool shaped) {
     const bool can_play = launcher_model_can_launch(m);
     const int blocked_tpak = launcher_model_tpak_blocking_port(m);
@@ -16927,6 +16971,7 @@ void rui_play_cta(LauncherModel* m, ImVec2 size, bool shaped) {
             ui_sound::emit(ui_sound::Cue::Play);
             s_play_cue_frame = ImGui::GetFrameCount();
             if (!resume && launcher_model_launch_announced(m)) {
+                if (s_play_sound.samples) ui_sound::engine().play_clip(s_play_sound.samples, s_play_sound.sides, s_play_sound.rate);
                 s_launch_fx_start = ImGui::GetTime();
                 s_launch_fx_at = at;
             }
@@ -17265,7 +17310,7 @@ void draw_footer(LauncherModel* m, const LauncherTheme& th, float footer_h, floa
     // submitted item — PLAY's button.
     // Not while the player is typing, and not over an open modal --
     // rui_nav_rehome_to_play() carries the why.
-    if (rui_nav_rehome_to_play())
+    if (!shell_nav_took_back() && rui_nav_rehome_to_play())
         ImGui::SetKeyboardFocusHere();
     float play_x = origin.x + fullw - play_w;
     if (m->in_session) {
@@ -18401,6 +18446,7 @@ LauncherPlatform* shell_platform() { return s_shell_platform; }
 
 void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logical_h) {
     launcher_model_custom_content_poll(m);
+    play_sound_poll(m);
     ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->Pos);
     ImGui::SetNextWindowSize(vp->Size);
@@ -18468,7 +18514,9 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     }
 
     if (shell_on()) {
+        shell_nav_begin(m);
         shell_draw_header(m, th);
+        shell_nav_page();
     } else {   // the stock marquee header
     // ---- Marquee header: brand · GAME TITLE · subtitle .......... [nav] ----
     ImVec2 hp = ImGui::GetCursorScreenPos();
@@ -18707,6 +18755,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
         if (page_inset > 0.0f) ImGui::SetCursorPosX(page_x + page_inset);
         draw_footer(m, th, footer_h, page_inset > 0.0f ? page_w : 0.0f);
     }
+    if (shell_on()) shell_nav_end();
     launcher_sound_cues();
     draw_focus_ring(th);
     draw_launch_fx(m, th, vp->Pos, vp->Size);

@@ -52,7 +52,8 @@ PsxModel* psx_model_parse_parts(const uint8_t* data, size_t len, int item, int f
     for (int i = 0; i < 2; ++i) {
         a->pos[i] = (float*)calloc((size_t)a->vert_count * 3, sizeof(float));
         a->mats[i] = (PsxModelMat*)calloc((size_t)a->part_count, sizeof(PsxModelMat));
-        if (!a->pos[i] || !a->mats[i]) goto bad;
+        a->hidden[i] = (uint8_t*)calloc((size_t)a->part_count, 1);
+        if (!a->pos[i] || !a->mats[i] || !a->hidden[i]) goto bad;
     }
     return a;
 bad:
@@ -66,7 +67,7 @@ void psx_model_free(PsxModel* a) {
         for (int i = 0; i < a->texture_count; ++i) free(a->textures[i].rgba);
     free(a->textures);
     free(a->tris);
-    for (int i = 0; i < 2; ++i) { free(a->pos[i]); free(a->mats[i]); }
+    for (int i = 0; i < 2; ++i) { free(a->pos[i]); free(a->mats[i]); free(a->hidden[i]); }
     free(a->depth);
     free(a->color);
     free(a->faces);
@@ -78,7 +79,10 @@ int psx_model_triangles(const PsxModel* a) { return a ? a->tri_count : 0; }
 int psx_model_frames(const PsxModel* a) { return a ? a->poses : 0; }
 float psx_model_rate(const PsxModel* a) { return a ? a->rate : 0.0f; }
 
-static void pose(PsxModel* a, int f, int slot) { a->format->pose(a, f, slot); }
+static void pose(PsxModel* a, int f, int slot) {
+    memset(a->hidden[slot], 0, (size_t)a->part_count);
+    a->format->pose(a, f, slot);
+}
 
 static int clamp_pose(const PsxModel* a, int f) { return f < 0 ? 0 : f >= a->poses ? a->poses - 1 : f; }
 
@@ -128,7 +132,7 @@ static void fit(PsxModel* a, int first, int last, int in_place) {
         for (int f = first; f <= last; ++f) {
             placed_pose(a, f, 0);
             for (int t = 0; t < a->tri_count; ++t)
-                for (int j = 0; j < 3; ++j) {
+                for (int j = 0; j < 3 && !a->hidden[0][a->tris[t].part]; ++j) {
                     const float* v = a->pos[0] + 3 * a->tris[t].v[j];
                     if (pass == 0) {
                         for (int k = 0; k < 3; ++k) {
@@ -142,6 +146,7 @@ static void fit(PsxModel* a, int first, int last, int in_place) {
                 }
         }
     }
+    if (lo[0] > hi[0]) memset(lo, 0, sizeof lo), memset(hi, 0, sizeof hi);   // nothing shown in any of them
     a->fit_x = (lo[0] + hi[0]) * 0.5f;
     a->fit_z = (lo[2] + hi[2]) * 0.5f;
     a->fit_lo = lo[1];
@@ -416,6 +421,7 @@ int psx_model_render_shared(PsxModel* a, const PsxModelView* view, uint8_t* rgba
 
     for (int i = 0; i < a->tri_count; ++i) {
         const PsxModelTri* t = &a->tris[i];
+        if (a->hidden[0][t->part]) continue;   // between two poses, as the earlier one has it
         PsxModelFace* f = &a->faces[job.faces];
         Corner* c = f->c;
         int ok = 1;

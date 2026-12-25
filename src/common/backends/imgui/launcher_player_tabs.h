@@ -113,7 +113,8 @@ inline int rui_tab_rows(const char* id, int count, int selected,
                         const char* const* labels, const bool* dots,
                         float width, const RuiPlayerTabsLook& look, int row_len,
                         int step, const RuiTabIcon* icons = nullptr,
-                        const ImU32* dot_colours = nullptr) {
+                        const ImU32* dot_colours = nullptr,
+                        void (*drawn)(bool open) = nullptr) {
     if (count < 1) return 0;
     if (count > kRuiTabsMax) count = kRuiTabsMax;
     if (selected < 0) selected = 0;
@@ -146,6 +147,7 @@ inline int rui_tab_rows(const char* id, int count, int selected,
         if (ImGui::InvisibleButton("##tab", ImVec2(tab_w, look.height),
                                    ImGuiButtonFlags_EnableNav))
             picked = i;
+        if (drawn) drawn(i == selected);
         /* -1: the item just submitted. It only focuses a button. */
         if (step && i == selected) ImGui::SetKeyboardFocusHere(-1);
         const bool sel = i == selected;
@@ -183,10 +185,13 @@ inline int rui_tab_rows(const char* id, int count, int selected,
 }
 
 // The player strip labels each tab by its physical port, four to a row, with
-// L1 / R1. Without a map the ports are consecutive. Dots are indexed by tab.
+// L1 / R1, or with `step` when the page has another use for those (`drawn`
+// then hears of each tab as it is drawn). Without a map the ports are
+// consecutive. Dots are indexed by tab.
 inline int rui_player_tabs(int count, int selected, const bool* assigned,
                            float width, const RuiPlayerTabsLook& look,
-                           const char* word, const int* ports = nullptr) {
+                           const char* word, const int* ports = nullptr,
+                           const int* step = nullptr, void (*drawn)(bool open) = nullptr) {
     if (count > kRuiTabsMax) count = kRuiTabsMax;
     char text[kRuiTabsMax][48];
     const char* labels[kRuiTabsMax];
@@ -195,5 +200,6 @@ inline int rui_player_tabs(int count, int selected, const bool* assigned,
         labels[p] = text[p];
     }
     return rui_tab_rows("player_tabs", count, selected, labels, assigned, width,
-                        look, kRuiPlayerTabsRow, rui_player_tabs_shoulder_step());
+                        look, kRuiPlayerTabsRow, step ? *step : rui_player_tabs_shoulder_step(),
+                        nullptr, nullptr, drawn);
 }
