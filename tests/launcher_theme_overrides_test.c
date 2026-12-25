@@ -227,6 +227,9 @@ static int test_news_and_mod_pictures(void) {
     ok &= expect(n.count == 1 && !n.more[0], "[news] links are https only");
     launcher_news_parse(NULL, &n);
     ok &= expect(!n.count, "[news] absent");
+    LauncherDisc d;
+    launcher_disc_parse("[disc]\ntitle = Field Guide\nindex = disc_index.txt\nother = x\n[news]\nkicker = No\n", &d);
+    ok &= expect(strcmp(d.title, "Field Guide") == 0 && strcmp(d.index, "disc_index.txt") == 0 && !d.kicker[0], "[disc]");
     LauncherModPictures p;
     launcher_mod_pictures_parse("[mods]\npicture = a.b, GAME.BAF, 0x3000, 27680, 512x240\npicture = a.b, img/map.jpg\n"
                                 "picture = a.b, GAME.BAF, 0x3000\n", &p);

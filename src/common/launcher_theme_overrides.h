@@ -323,6 +323,23 @@ typedef struct {
     LauncherFindNote note[LAUNCHER_FIND_NOTES];
 } LauncherFinds;
 
+// [disc]: a shell tab beside the finds with everything on the game's disc, by
+// kind: movies, models, places, music, sounds, voices, pictures. Read from the
+// player's own disc as each is looked at, and never stored. No index, no tab.
+//
+//   [disc]
+//   title  = Field Guide              ; the tab and its page
+//   kicker = Everything on your disc  ; the handwritten line over it
+//   index  = disc_index.txt           ; what is where, beside this file
+//                                     ; (launcher_disc_index.h has the format)
+//
+// What is on show sits in the [finds] frame, if there is one.
+typedef struct {
+    char title[24], kicker[64], index[96];
+} LauncherDisc;
+int launcher_disc_parse(const char* text, LauncherDisc* out);
+const LauncherDisc* launcher_theme_game_disc(void);
+
 // [news]: a few short lines on the Play page about this version, and a link to
 // the rest. Shipped with the title, so nothing is fetched to show them.
 //

@@ -481,18 +481,51 @@ static int pad_walk(LauncherModel& model,const LauncherTheme& theme,const char* 
     for(const auto& entry:pad_items) {
         const PadItem& item=entry.second;
         if(item.off || seen.count(entry.first))continue;
-        if((has(item.label,"##shell_find_shape") || has(item.label,"##shell_stop")))continue;   // the mouse's own: Play and the chips do the same
+        if((has(item.label,"##shell_find_shape") || has(item.label,"##shell_stop") || has(item.label,"##shell_disc_screen") || has(item.label,"##shell_disc_time")))continue;   // the mouse's own: Play and the chips do the same
         std::fprintf(stderr,"  %s: the pad never reaches \"%s\" at %.0f,%.0f\n",page,item.label.c_str(),item.box.Min.x,item.box.Min.y);
         ++missed;
     }
     return missed;
 }
+/* The page with everything on the disc, each kind as if it had been read: of
+   the disc here there is only enough to open. */
+static const char* const disc_image="psx_settings_draw_test.iso";
+static void disc_begin() {
+    std::vector<char> image(20*2048);std::memcpy(&image[16*2048],"\1CD001\1",7);
+    std::ofstream(disc_image,std::ios::binary).write(image.data(),(std::streamsize)image.size());
+    std::string index="@ Movies | All of them.\n# First\n";
+    for(int i=0;i<9;++i)index+="movie | Movie "+std::to_string(i)+" | A.STR | 1\n";
+    index+="@ Models\n# Some\n";for(int i=0;i<7;++i)index+="model | Model "+std::to_string(i)+" | A.BAF | 0x10 | 32\n";
+    index+="# More\nmodel | Another | A.BAF | 0x10 | 32\n@ Places\n# Here\n";
+    for(int i=0;i<5;++i)index+="view | View "+std::to_string(i)+" | A.BAF | 0x10 | 32 | 512x240\n";
+    index+="tim | Icon | A.BAF | 0x10 | 32\n@ Music\n";for(int i=0;i<20;++i)index+="tune | Tune "+std::to_string(i)+" | A.BAF | 1 | 2 | 3\n";
+    index+="@ Sounds\nkit | Kit | A.BAF | 2 | 3\n@ Voices\nvoice | Hello | A.XA | 1\n@ Pictures\ntim | Icon | A.BAF | 0x10 | 32\n@ Files\nfile | A.BAF | 2 MB | It.\n";
+    shell_disc_release();shell_disc_fill(launcher_disc_index_parse(index));
+    assert(g_shell_disc.index.tabs.size()==8 && !g_shell_disc.index.skipped && shell_disc_offered());
+}
+static void disc_stage(LauncherModel& model,const LauncherTheme& theme,int tab) {
+    ShellDisc& s=g_shell_disc;
+    s.tab=tab;shell_disc_clear_stage();
+    for(int i=0;i<3;++i)pad_frame(model,theme);
+    assert(s.item==s.first[tab] && !s.reader.failed());
+    shell_disc_clear_stage();s.item=s.first[tab];s.look=0;s.ready=s.ok=s.heard=true;   // the reader's own answer comes too late
+    const auto kind=s.items[s.item]->kind;
+    ShellFindClip clip;clip.samples=std::make_shared<std::vector<int16_t>>((size_t)100,(int16_t)500);clip.shape.assign(kShellFindBars,0.5f);clip.seconds=1;clip.sides=1;clip.rate=100;
+    if(kind==LauncherDiscItem::Movie){s.movie.frames=150;s.movie.fps=15;s.movie.w=320;s.movie.h=240;s.pictures.resize(1);}
+    if(kind==LauncherDiscItem::View){s.pictures.resize(4);s.front.assign(3,0);}
+    if(kind==LauncherDiscItem::Tim)s.pictures.resize(1);
+    if(kind==LauncherDiscItem::Model)s.ok=false;   // models have their own test
+    if(kind==LauncherDiscItem::Kit)s.clip.pads.assign(18,clip);
+    if(kind==LauncherDiscItem::Tune || kind==LauncherDiscItem::Voice)s.clip=clip;
+}
+static void disc_end(){shell_disc_release();std::remove(disc_image);}
 static void pad_reach(LauncherModel& model,const LauncherTheme& theme,RecompLauncherCGameInfo& game) {
     const char* ini="psx_settings_draw_test.ini";
     {std::ofstream out(ini);out<<"[shell]\nstyle = expedition\ndisplay_mods = a.title.mod2\n[finds]\ntitle = Hidden Finds\n"
         "model = One, A.BZZ#1, 0, 0, 0, About.\nscreen = Two, A.BZZ, 1@0:0, 8x8, About.\nsample = Three, A.BZZ, 0, About.\n"
         "note = Four, About.\nnote = Five, About.\n";}
     launcher_theme_load_game_overrides(ini);std::remove(ini);
+    disc_begin();
     RecompLauncherCModProvider provider{};
     provider.feature_count=mods_features;provider.feature_get=mods_feature;provider.feature_option_get=mods_option;
     provider.feature_choice_get=general_choice;provider.feature_enable=mods_enable;provider.feature_set_option=set;
@@ -554,8 +587,14 @@ static void pad_reach(LauncherModel& model,const LauncherTheme& theme,RecompLaun
         for(int list:{(int)SHELL_FINDS_MODELS,(int)SHELL_FINDS_PICTURES,(int)SHELL_FINDS_SOUNDS,(int)SHELL_FINDS_NOTES}) {
             f.list=list;missed+=pad_walk(model,theme,"Hidden Finds");
         }
+        std::snprintf(model.rom_full,sizeof model.rom_full,"%s",disc_image);
+        for(int kind=0;kind<8;++kind) {
+            open(SHELL_TAB_DISC);disc_stage(model,theme,kind);
+            missed+=pad_walk(model,theme,(std::string("On the Disc, ")+g_shell_disc.index.tabs[kind].name).c_str());
+        }
     }
     assert(!missed && !pad_cut);
+    disc_end();
     // A title's own switch on Display, as 60 FPS is, turns on and off with Accept.
     open(SHELL_TAB_SETTINGS);pad_walk(model,theme,"");accept(labelled("psx_settings_nav")[0]);pad_walk(model,theme,"Settings");
     const bool was=mods_on[2];int own=0;
@@ -627,6 +666,7 @@ static void pad_moves(LauncherModel& model,const LauncherTheme& theme,RecompLaun
         "[news]\nline = New: something.\nline = Newer: something else.\nmore = https://example.com\n"
         "[finds]\ntitle = Hidden Finds\nmodel = One, A.BAF, 0x10, 0x10, 0, About.\nnote = Four, About.\nnote = Five, About.\nnote = Six, About.\n";}
     launcher_theme_load_game_overrides(ini);std::remove(ini);
+    disc_begin();
     RecompLauncherCModProvider provider{};
     provider.feature_count=mods_features;provider.feature_get=mods_feature;provider.feature_option_get=mods_option;
     provider.feature_choice_get=general_choice;provider.feature_enable=mods_enable;provider.feature_set_option=set;
@@ -640,7 +680,8 @@ static void pad_moves(LauncherModel& model,const LauncherTheme& theme,RecompLaun
         probe_width=size.x;probe_height=size.y;ImGui::GetIO().DisplaySize=size;
         shell_load_art();g_shell_art.map.id=1;g_shell_art.map.w=1000;g_shell_art.map.h=600;
         shell_open_tab(&model,SHELL_TAB_PLAY);
-        for(int tab:{SHELL_TAB_PLAY,SHELL_TAB_CONTROLS,SHELL_TAB_CARDS,SHELL_TAB_MODS,SHELL_TAB_SETTINGS,SHELL_TAB_FINDS}) {
+        for(int tab:{SHELL_TAB_PLAY,SHELL_TAB_CONTROLS,SHELL_TAB_CARDS,SHELL_TAB_MODS,SHELL_TAB_SETTINGS,SHELL_TAB_DISC,SHELL_TAB_FINDS}) {
+            if(tab==SHELL_TAB_DISC)std::snprintf(model.rom_full,sizeof model.rom_full,"%s",disc_image);
             shell_open_tab(&model,tab);wrong+=pad_even(model,theme,shell_tab_label(tab));
             if(const char* folder=std::getenv("RUI_PAD_SHOTS")) {
                 pad_press(model,theme,ImGuiKey_GamepadDpadUp);for(int i=0;i<30;++i)pad_frame(model,theme);
@@ -665,6 +706,14 @@ static void pad_moves(LauncherModel& model,const LauncherTheme& theme,RecompLaun
         const ImGuiID first=g.NavId;pad_press(model,theme,ImGuiKey_GamepadR2);pad_frame(model,theme);
         assert(g.NavId!=first && has(pad_items[g.NavId].label,"psx_settings_nav"));
         pad_press(model,theme,ImGuiKey_GamepadL2);pad_frame(model,theme);assert(g.NavId==first);
+        // And for the kinds of things on the disc.
+        shell_open_tab(&model,SHELL_TAB_DISC);for(int i=0;i<4;++i)pad_frame(model,theme);
+        assert(g_shell_disc.tab==0);pad_press(model,theme,ImGuiKey_GamepadR2);pad_frame(model,theme);
+        assert(g_shell_disc.tab==1);pad_press(model,theme,ImGuiKey_GamepadL2);pad_frame(model,theme);assert(g_shell_disc.tab==0);
+        disc_stage(model,theme,0);pad_frame(model,theme);pad_press(model,theme,ImGuiKey_GamepadDpadDown);
+        const ImGuiID chosen=g.NavId;assert(chosen && chosen==g_nav_list.id);   // from its edge to the stage, and back
+        pad_press(model,theme,ImGuiKey_GamepadDpadRight);pad_press(model,theme,ImGuiKey_GamepadDpadRight);
+        assert(g.NavId==g_nav_stage.id);pad_press(model,theme,ImGuiKey_GamepadDpadLeft);assert(g.NavId==chosen);
         launcher_model_set_view(&model,LNG_VIEW_CONTROLLER);for(int i=0;i<4;++i)pad_frame(model,theme);
         pad_press(model,theme,ImGuiKey_GamepadFaceRight);assert(shell_active_tab(&model)==SHELL_TAB_CONTROLS && model.view==LNG_VIEW_DASHBOARD);
     }
@@ -674,6 +723,7 @@ static void pad_moves(LauncherModel& model,const LauncherTheme& theme,RecompLaun
     pad_press(model,theme,ImGuiKey_GamepadDpadDown);assert(g.NavId==play && g.NavCursorVisible);
     pad_press(model,theme,ImGuiKey_GamepadDpadDown);assert(g.NavId!=play);
     assert(!wrong);
+    disc_end();
     g_shell_art.map.id=0;model.mods=saved;game.mods=saved;
 }
 int main() {

@@ -58,6 +58,8 @@ void psx_model_free(PsxModel* a) {
     if (a->textures)
         for (int i = 0; i < a->texture_count; ++i) free(a->textures[i].rgba);
     free(a->textures);
+    free(a->steps);
+    free(a->moves);
     free(a->tris);
     for (int i = 0; i < 2; ++i) { free(a->pos[i]); free(a->mats[i]); free(a->hidden[i]); }
     free(a->depth);
@@ -69,6 +71,12 @@ void psx_model_free(PsxModel* a) {
 
 int psx_model_triangles(const PsxModel* a) { return a ? a->tri_count : 0; }
 int psx_model_frames(const PsxModel* a) { return a ? a->poses : 0; }
+int psx_model_moves(const PsxModel* a) { return a ? a->move_count : 0; }
+int psx_model_move(const PsxModel* a, int move, const PsxModelStep** steps) {
+    if (!a || move < 0 || move >= a->move_count) return 0;
+    *steps = a->steps + a->moves[move];
+    return a->moves[move + 1] - a->moves[move];
+}
 
 static void pose(PsxModel* a, int f, int slot) {
     memset(a->hidden[slot], 0, (size_t)a->part_count);
@@ -434,8 +442,8 @@ int psx_model_render_shared(PsxModel* a, const PsxModelView* view, uint8_t* rgba
             c[j].v = t->t[j];
         }
         if (!ok) continue;
-        const int sheet = view->texture > 0 && view->texture <= a->texture_count && a->textures[view->texture - 1].rgba
-                              ? view->texture - 1 : t->texture;
+        const int put = view->texture > 0 ? view->texture : t->texture == 0 ? view->skin : 0;
+        const int sheet = put > 0 && put <= a->texture_count && a->textures[put - 1].rgba ? put - 1 : t->texture;
         // One light per face, over the viewer's shoulder: it stays put as the model turns.
         const PsxModelMat* m = &a->mats[0][t->part];
         float n[3];
