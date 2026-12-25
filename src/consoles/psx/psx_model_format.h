@@ -30,6 +30,7 @@ typedef struct {
     // is freed for it. Never reads past `len`, whatever the file says.
     int (*open)(PsxModel* m, const uint8_t* data, size_t len);
     // Every vertex of pose f into pos[slot], y up, and its parts' matrices into mats[slot].
+    // A part this pose doesn't show: hidden[slot][part] = 1 (all 0 on the way in).
     void (*pose)(PsxModel* m, int f, int slot);
     void (*close)(PsxModel* m);   // frees `file`
 } PsxModelFormat;
@@ -45,6 +46,7 @@ struct PsxModel {
     // The rest is psx_model.c's.
     float* pos[2];        // two poses' vertices, xyz
     PsxModelMat* mats[2]; // and their part matrices
+    uint8_t* hidden[2];   // and the parts they leave out
     int fit_first, fit_last, fit_still;  // the poses `fit` was measured over, and how
     float stride[2];                     // x, z taken off per pose after fit_first
     float fit_radius, fit_lo, fit_hi, fit_x, fit_z;
