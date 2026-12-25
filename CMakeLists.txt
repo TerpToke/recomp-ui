@@ -248,6 +248,20 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME recomp-ui-psx-xa COMMAND $<TARGET_FILE:recomp-ui-psx-xa-test>)
 
+    # The index of what is where on a title's disc.
+    add_executable(recomp-ui-disc-index-test tests/launcher_disc_index_test.cpp src/common/launcher_disc_index.cpp)
+    target_include_directories(recomp-ui-disc-index-test PRIVATE src/common)
+    add_test(NAME recomp-ui-disc-index COMMAND $<TARGET_FILE:recomp-ui-disc-index-test>)
+
+    # Movies and small pictures off a PS1 disc: all made up here, no game data.
+    add_executable(recomp-ui-psx-str-test tests/psx_str_test.c src/consoles/psx/psx_str.c
+        src/consoles/psx/psx_tim.c src/consoles/psx/psx_disc_art.c)
+    target_include_directories(recomp-ui-psx-str-test PRIVATE src/consoles/psx)
+    if(NOT WIN32)
+        target_link_libraries(recomp-ui-psx-str-test PRIVATE m)
+    endif()
+    add_test(NAME recomp-ui-psx-str COMMAND $<TARGET_FILE:recomp-ui-psx-str-test>)
+
     # A PS1 sound bank and a tune, both made up here.
     add_executable(recomp-ui-psx-vab-test tests/psx_vab_test.c src/consoles/psx/psx_vab.c
         src/consoles/psx/psx_xa.c src/consoles/psx/psx_disc_art.c)

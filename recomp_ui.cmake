@@ -234,6 +234,7 @@ function(recomp_target_launcher_ui TGT)
         ${RUI_SRC}/common/launcher_launch_options.c
         ${RUI_SRC}/common/launcher_mod_text_path.c
         ${RUI_SRC}/common/launcher_i18n.cpp
+        ${RUI_SRC}/common/launcher_disc_index.cpp  # what is where on the title's disc ([disc])
         ${RUI_SRC}/common/launcher_mod_visibility.c # which mod features/packages the player sees
         # color emoji for chat: scanner + per-platform rasterizers (each
         # provider compiles to nothing where its platform/deps are absent)
@@ -250,6 +251,8 @@ function(recomp_target_launcher_ui TGT)
         ${RUI_SRC}/consoles/psx/psx_model_3dactor.c # ...one file for each game's model format
         ${RUI_SRC}/consoles/psx/psx_xa.c           # sounds read from the player's disc ([finds] sound)
         ${RUI_SRC}/consoles/psx/psx_vab.c          # ...and its sound banks and sequenced music
+        ${RUI_SRC}/consoles/psx/psx_str.c          # movies read from the player's disc ([disc])
+        ${RUI_SRC}/consoles/psx/psx_tim.c          # ...and small pictures and cut-out layers
         ${RUI_SRC}/consoles/psx/psx_start_from.cpp # "Start from": a title's save states
         ${RUI_SRC}/consoles/psx/psx_binds.c        # PSX-native keybind persistence bridge
         ${RUI_SRC}/consoles/psx/psx_kb_profiles.c  # PSX adapter of the named keyboard profiles
