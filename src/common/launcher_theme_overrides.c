@@ -320,6 +320,7 @@ static int shell_entry(const char* line, const char* end, LauncherShell* out) {
         {"general_mods", out->general_mods, sizeof out->general_mods, 0},
         {"best_mods", out->best_mods, sizeof out->best_mods, 0},
         {"hide_settings", out->hide_settings, sizeof out->hide_settings, 0},
+        {"corners", out->corners, sizeof out->corners, 0},
     };
     for (size_t i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
         if (klen != strlen(keys[i].key) || strncmp(kb, keys[i].key, klen) != 0) continue;
@@ -363,6 +364,13 @@ static int shell_list_has(const char* list, const char* package) {
         p = comma + 1;
     }
     return 0;
+}
+
+float launcher_theme_game_corners(void) {
+    if (!g_game_shell.style[0] || !g_game_shell.corners[0]) return -1.0f;
+    char* end = NULL;
+    const float v = strtof(g_game_shell.corners, &end);
+    return *end == '\0' && v >= 0.0f && v <= 32.0f ? v : -1.0f;
 }
 
 int launcher_theme_game_display_mod(const char* package) {
@@ -1076,6 +1084,8 @@ int launcher_theme_game_overrides_loaded(void) { return g_game_overrides_loaded;
 
 void launcher_theme_apply_game_overrides(LauncherTheme* t) {
     launcher_theme_overrides_apply(&g_game_overrides, t);
+    const float corners = launcher_theme_game_corners();
+    if (corners >= 0.0f) t->radius_sm = t->radius_lg = corners;
 }
 
 LauncherTheme launcher_theme_for_game(const char* theme_name) {

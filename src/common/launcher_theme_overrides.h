@@ -121,6 +121,11 @@ const LauncherSound* launcher_theme_game_sound(void);
 //                                            ; keeps its switch on the Mods page
 //   best_mods    = pkg.id                    ; PSX: mod packages the Best picture
 //                                            ; preset turns on and Faithful off
+//   corners      = 6                         ; one corner, in logical units, for
+//                                            ; every button, card and panel here
+//                                            ; and in the in-game menu, 0 to 32;
+//                                            ; pictures are square then. Left out,
+//                                            ; each kind keeps its own
 //   hide_settings = section.key, ...         ; PSX: host settings this game has no
 //                                            ; use for, left out of Settings
 typedef struct {
@@ -135,6 +140,7 @@ typedef struct {
     char general_mods[192];
     char best_mods[192];
     char hide_settings[256];
+    char corners[8];
 } LauncherShell;
 
 int launcher_shell_parse(const char* text, LauncherShell* out);
@@ -150,6 +156,9 @@ int launcher_theme_game_hides_setting(const char* id);
 /* [shell] style set and frame = borderless: the launcher draws its own title
  * strip, so its window is created without the system frame. */
 int launcher_theme_game_wants_frameless(void);
+/* [shell] corners, in logical units, or -1 when unset, malformed or out of
+ * range. launcher_theme_apply_game_overrides also puts it in the theme's radii. */
+float launcher_theme_game_corners(void);
 /* [shell] window, window_min and window_fill, each left unchanged when absent
  * or malformed (sizes are WxH in logical units, fill a percent). Returns
  * nonzero when the title set any of them. */

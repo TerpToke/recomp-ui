@@ -1987,6 +1987,15 @@ void shell_nav_note_sub(bool open);
 int shell_nav_take_step();
 bool shell_nav_hints();
 float shell_nav_key(ImDrawList* dl, const LngColor& ink, ImVec2 c, const char* name);
+// The corner of something drawn in the shell: the title's one ([shell] corners)
+// for everything, or else `own`, the one it has by itself.
+float shell_corner(float own) {
+    const float all = launcher_theme_game_corners();
+    return all >= 0.0f ? px(all) : own;
+}
+// A picture's: square when the title has one corner for the rest.
+float shell_picture_corner(float own) { return launcher_theme_game_corners() >= 0.0f ? 0.0f : own; }
+
 bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = true,
               bool arrow = true) {
     const LauncherTheme& th = *g_th;
@@ -2003,7 +2012,7 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
     ImVec2 mn = p, mx = ImVec2(p.x + size.x, p.y + size.y);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     // The shell's PLAY takes the corners of the cards it stands among.
-    float r = px(shell_on() ? 14.0f : th.radius_sm);
+    float r = shell_on() ? shell_corner(px(14.0f)) : px(th.radius_sm);
 
     // A button that is off is drawn off: the panel's own fill, no glow, a
     // muted label. With the accent fill and only its label faded, a PLAY that

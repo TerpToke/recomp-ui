@@ -1240,6 +1240,7 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
         // Resume is the menu's one primary action: the accent fill.
         {
             const ImVec4 accent = col(theme.accent);
+            const float resume_r = std::max(theme.radius_sm, theme.radius_lg * 0.7f);
             ImGui::PushStyleColor(ImGuiCol_Button, accent);
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
                                   ImVec4(accent.x + (1.0f - accent.x) * 0.14f,
@@ -1248,7 +1249,7 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, col(theme.accent_dim));
             ImGui::PushStyleColor(ImGuiCol_Text, col(theme.accent_text));
             ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
-            if (g_skin) ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, theme.radius_lg * 0.7f);
+            if (g_skin) ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, resume_r);
             if (ImGui::Button(g_skin ? "##resume" : close_label, ImVec2(close_w, close_h)))
                 recomp_runtime_ui_close(ui);
             if (g_skin) {   // the launcher's PLAY: the big face, a gold line just inside
@@ -1258,7 +1259,7 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
                 const ImVec2 size = skin_text_size(g_skin->title, px, close_label);
                 ImDrawList *draw = ImGui::GetWindowDrawList();
                 draw->AddRect(ImVec2(a.x + in, a.y + in), ImVec2(b.x - in, b.y - in),
-                              fade_u32(theme.accent2, 0.65f), theme.radius_lg * 0.7f - in, 0,
+                              fade_u32(theme.accent2, 0.65f), std::max(0.0f, resume_r - in), 0,
                               std::max(1.0f, theme.spacing_sm * 0.16f));
                 skin_text(draw, g_skin->title, px,
                           ImVec2((a.x + b.x - size.x) * 0.5f, (a.y + b.y - size.y) * 0.5f),

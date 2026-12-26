@@ -517,7 +517,7 @@ void shell_lantern(ImDrawList* dl, ImVec2 a, ImVec2 b, const LauncherTheme& th, 
     const bool still = ui_motion::reduced();
     const float now = still ? 0.0f : (float)ImGui::GetTime();
     const float breath = still ? 0.6f : 0.5f + 0.5f * std::sin(now * 1.9f);
-    const float r = (b.y - a.y) * 0.5f;
+    const float half = (b.y - a.y) * 0.5f, r = shell_corner(half);
     const float glow = 0.55f + 0.45f * breath + 0.6f * lift;
     for (int i = 6; i >= 1; --i) {
         const float g = px(1.6f) * i;
@@ -527,7 +527,7 @@ void shell_lantern(ImDrawList* dl, ImVec2 a, ImVec2 b, const LauncherTheme& th, 
     dl->AddRect(a, b, imcol(th.accent2, 0.7f + 0.3f * std::max(breath, lift)), r, 0, px(1.4f));
     // Each firefly rounds the pill at its own pace, bobbing and winking.
     const ImVec2 c((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
-    const float rx = (b.x - a.x) * 0.5f + px(3.0f), ry = r + px(3.0f);
+    const float rx = (b.x - a.x) * 0.5f + px(3.0f), ry = half + px(3.0f);
     for (int i = 0; i < 4; ++i) {
         const float t = now * (0.55f + 0.13f * i) + 1.7f * i + 0.5f;
         const float wink = still ? 0.8f : 0.45f + 0.55f * std::sin(now * (2.3f + 0.6f * i) + 2.0f * i);
@@ -721,8 +721,8 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
         const ImVec2 psz = ImGui::CalcTextSize(pill_text);
         pill_x = right_edge - pill_width(pill_text);
         const ImVec2 a(pill_x, mid - pill_h * 0.5f), b(right_edge, mid + pill_h * 0.5f);
-        dl->AddRectFilled(a, b, imcol(th.panel, 0.75f), pill_h * 0.5f);
-        dl->AddRect(a, b, imcol(th.border), pill_h * 0.5f, 0, px(1.0f));
+        dl->AddRectFilled(a, b, imcol(th.panel, 0.75f), shell_corner(pill_h * 0.5f));
+        dl->AddRect(a, b, imcol(th.border), shell_corner(pill_h * 0.5f), 0, px(1.0f));
         if (disc) dl->AddCircleFilled(ImVec2(a.x + pill_pad + px(3.0f), mid), px(3.5f), imcol(dot), 12);
         dl->AddText(ImVec2(a.x + pill_pad + dot_w, mid - psz.y * 0.5f), imcol(th.text_muted), pill_text);
         if (short_pill && strcmp(pill_text, pill) != 0) {   // the words it gave up, on hover
@@ -950,8 +950,8 @@ std::vector<std::string> shell_wrap_text(std::string text, float width, int line
 
 // A card: the panel colour a touch translucent so the scene shows through.
 void shell_card_rect(ImDrawList* dl, const LauncherTheme& th, ImVec2 a, ImVec2 b) {
-    dl->AddRectFilled(a, b, imcol(th.panel, 0.82f), px(14.0f));
-    dl->AddRect(a, b, imcol(th.border), px(14.0f), 0, px(1.0f));
+    dl->AddRectFilled(a, b, imcol(th.panel, 0.82f), shell_corner(px(14.0f)));
+    dl->AddRect(a, b, imcol(th.border), shell_corner(px(14.0f)), 0, px(1.0f));
 }
 
 
@@ -1006,7 +1006,7 @@ void shell_draw_picture_card(LauncherModel* m, const LauncherTheme& th, float w)
         note_y += ImGui::GetTextLineHeight();
     }
     const ImVec2 sa(o.x + w - pad - seg_w * 2.0f, o.y + (h - seg_h) * 0.5f);
-    dl->AddRectFilled(sa, ImVec2(sa.x + seg_w * 2.0f, sa.y + seg_h), imcol(th.background, 0.6f), seg_h * 0.5f);
+    dl->AddRectFilled(sa, ImVec2(sa.x + seg_w * 2.0f, sa.y + seg_h), imcol(th.background, 0.6f), shell_corner(seg_h * 0.5f));
     for (int i = 0; i < 2; ++i) {
         const ImVec2 a(sa.x + seg_w * i, sa.y), b(a.x + seg_w, a.y + seg_h);
         ImGui::SetCursorScreenPos(a);
@@ -1018,9 +1018,9 @@ void shell_draw_picture_card(LauncherModel* m, const LauncherTheme& th, float w)
         tip |= ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal);
         ImGui::PopID();
         if (cur == i) dl->AddRectFilled(ImVec2(a.x + px(3), a.y + px(3)), ImVec2(b.x - px(3), b.y - px(3)),
-                                        imcol(th.accent), (seg_h - px(6)) * 0.5f);
+                                        imcol(th.accent), std::max(0.0f, shell_corner(seg_h * 0.5f) - px(3)));
         else if (hov) dl->AddRectFilled(ImVec2(a.x + px(3), a.y + px(3)), ImVec2(b.x - px(3), b.y - px(3)),
-                                        imcol(th.control_hovered), (seg_h - px(6)) * 0.5f);
+                                        imcol(th.control_hovered), std::max(0.0f, shell_corner(seg_h * 0.5f) - px(3)));
         const ImVec2 tsz = ImGui::CalcTextSize(names[i]);
         dl->AddText(ImVec2((a.x + b.x - tsz.x) * 0.5f, (a.y + b.y - tsz.y) * 0.5f),
                     imcol(cur == i ? th.accent_text : th.text), names[i]);
@@ -1388,7 +1388,7 @@ void shell_draw_map(LauncherModel* m, const LauncherTheme& th, ImVec2 a, ImVec2 
         dl->AddRectFilled(ImVec2(a.x - g, a.y - g + px(10)), ImVec2(b.x + g, b.y + g + px(10)),
                           IM_COL32(0, 0, 0, 18), px(6.0f) + g);
     }
-    dl->AddImageRounded(tid(shell_map_tex()), a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(232, 226, 214, 255), px(6.0f));
+    dl->AddImageRounded(tid(shell_map_tex()), a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32(232, 226, 214, 255), shell_picture_corner(px(6.0f)));
     const float burn = std::min(w, h) * 0.10f;
     const ImU32 edge = IM_COL32(40, 28, 12, 110), clear = IM_COL32(40, 28, 12, 0);
     dl->AddRectFilledMultiColor(a, ImVec2(b.x, a.y + burn), edge, edge, clear, clear);
@@ -1752,8 +1752,8 @@ void shell_draw_stop_chips(LauncherModel* m, const LauncherTheme& th, ImVec2 o, 
         shell_note_hot(i);
         ImGui::PopID();
         const bool lit = g_shell_hot_prev == i;
-        dl->AddRectFilled(a, b, full ? imcol(th.accent, 0.16f) : imcol(lit ? th.panel_hovered : th.panel, 0.82f), px(10.0f));
-        dl->AddRect(a, b, full || lit ? imcol(th.accent, lit ? 1.0f : 0.85f) : imcol(th.border), px(10.0f), 0, px(lit ? 1.5f : 1.0f));
+        dl->AddRectFilled(a, b, full ? imcol(th.accent, 0.16f) : imcol(lit ? th.panel_hovered : th.panel, 0.82f), shell_corner(px(10.0f)));
+        dl->AddRect(a, b, full || lit ? imcol(th.accent, lit ? 1.0f : 0.85f) : imcol(th.border), shell_corner(px(10.0f)), 0, px(lit ? 1.5f : 1.0f));
         ImFont* f = g_shell_bold;
         // A name a little too long for its chip is set smaller before it is cut.
         const ImVec2 full_ts = shell_text_size(f, stop.name);
@@ -1786,9 +1786,9 @@ void shell_draw_save_card(LauncherModel* m, const LauncherTheme& th, ImVec2 o, f
     shell_card_rect(dl, th, o, ImVec2(o.x + w, o.y + h));
     const float side = px(48.0f), pad = px(18.0f);
     const ImVec2 ip(o.x + pad, o.y + (h - side) * 0.5f);
-    dl->AddRectFilled(ip, ImVec2(ip.x + side, ip.y + side), imcol(th.background, 0.8f), px(6.0f));
+    dl->AddRectFilled(ip, ImVec2(ip.x + side, ip.y + side), imcol(th.background, 0.8f), shell_picture_corner(px(6.0f)));
     if (s.has_icon) shell_save_icon(dl, ip, side);
-    else dl->AddRect(ip, ImVec2(ip.x + side, ip.y + side), imcol(th.border), px(6.0f), 0, px(1.0f));
+    else dl->AddRect(ip, ImVec2(ip.x + side, ip.y + side), imcol(th.border), shell_picture_corner(px(6.0f)), 0, px(1.0f));
     const float tx = ip.x + side + px(14.0f), tw = o.x + w - pad - tx;
     const float y = o.y + h * 0.5f - ImGui::GetTextLineHeight() - px(1.0f);
     const char* title = s.found ? (s.title.empty() ? "Your save" : s.title.c_str())
@@ -1921,7 +1921,7 @@ void rui_play_cta(LauncherModel* m, ImVec2 size, bool shaped);   // launcher_img
 
 // The cover in a bracketed frame: the right column of a title with no [map].
 void shell_draw_cover_frame(ImDrawList* dl, const LauncherTheme& th, ImVec2 fa, ImVec2 fb) {
-    dl->AddRectFilled(fa, fb, imcol(th.background, 0.9f), px(12.0f));
+    dl->AddRectFilled(fa, fb, imcol(th.background, 0.9f), shell_corner(px(12.0f)));
     if (g_shell_art.scene.id) shell_image_cover(dl, g_shell_art.scene, fa, fb, IM_COL32(255, 255, 255, 90), px(12.0f));
     if (g_boxart.id) {
         const float in = px(22.0f);
@@ -1929,7 +1929,7 @@ void shell_draw_cover_frame(ImDrawList* dl, const LauncherTheme& th, ImVec2 fa, 
         shell_image_fit(dl, g_boxart, ImVec2(fa.x + in, fa.y + in), ImVec2(fb.x - in, fb.y - in), &cmn, &cmx);
         dl->AddRect(cmn, cmx, imcol(th.border), 0.0f, 0, px(1.0f));
     }
-    dl->AddRect(fa, fb, imcol(th.border), px(12.0f), 0, px(1.0f));
+    dl->AddRect(fa, fb, imcol(th.border), shell_corner(px(12.0f)), 0, px(1.0f));
     shell_corners(dl, th, fa, fb);
 }
 
@@ -2245,9 +2245,9 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
 // One save's icon at `p`, `side` square; it animates like the console's own
 // card screen does (2 frames at 16/50 s, 3 at 11/50 s).
 void shell_card_save_icon(ImDrawList* dl, const LauncherTheme& th, const ShellCardSave& e, ImVec2 p, float side) {
-    dl->AddRectFilled(p, ImVec2(p.x + side, p.y + side), imcol(th.background, 0.8f), px(6.0f));
+    dl->AddRectFilled(p, ImVec2(p.x + side, p.y + side), imcol(th.background, 0.8f), shell_picture_corner(px(6.0f)));
     if (e.frames <= 0) {
-        dl->AddRect(p, ImVec2(p.x + side, p.y + side), imcol(th.border), px(6.0f), 0, px(1.0f));
+        dl->AddRect(p, ImVec2(p.x + side, p.y + side), imcol(th.border), shell_picture_corner(px(6.0f)), 0, px(1.0f));
         return;
     }
     const double dt = e.frames == 2 ? 16.0 / 50.0 : 11.0 / 50.0;
@@ -2367,12 +2367,12 @@ void shell_draw_card_column(LauncherModel* m, const LauncherTheme& th, int slot,
         const float rh = row * (float)std::clamp(e.blocks, 1u, 15u);
         const ImVec2 ra(o.x + pad - px(8.0f), y), rb(o.x + w - pad + px(8.0f), y + rh - px(6.0f));
         if (ours) {
-            dl->AddRectFilled(ra, rb, imcol(th.accent, 0.10f * body_alpha), px(10.0f));
-            dl->AddRect(ra, rb, imcol(th.accent, 0.55f * body_alpha), px(10.0f), 0, px(1.0f));
+            dl->AddRectFilled(ra, rb, imcol(th.accent, 0.10f * body_alpha), shell_corner(px(10.0f)));
+            dl->AddRect(ra, rb, imcol(th.accent, 0.55f * body_alpha), shell_corner(px(10.0f)), 0, px(1.0f));
         }
         else {
-            dl->AddRectFilled(ra, rb, imcol(th.panel_hovered, 0.45f * body_alpha), px(10.0f));
-            dl->AddRect(ra, rb, imcol(th.border, 0.8f * body_alpha), px(10.0f), 0, px(1.0f));
+            dl->AddRectFilled(ra, rb, imcol(th.panel_hovered, 0.45f * body_alpha), shell_corner(px(10.0f)));
+            dl->AddRect(ra, rb, imcol(th.border, 0.8f * body_alpha), shell_corner(px(10.0f)), 0, px(1.0f));
         }
         const ImVec2 ip(o.x + pad, y + (rh - px(6.0f) - side) * 0.5f);
         const float ty = y + (rh - px(6.0f)) * 0.5f - ImGui::GetTextLineHeight() - px(1.0f);
@@ -2397,7 +2397,7 @@ void shell_draw_card_column(LauncherModel* m, const LauncherTheme& th, int slot,
     // The free blocks, faint, so the card reads as 15 places like the console shows it.
     for (int i = file.valid ? used : 15; i < 15; ++i) {   // none when there is no card to show
         const ImVec2 ra(o.x + pad - px(8.0f), y), rb(o.x + w - pad + px(8.0f), y + row - px(6.0f));
-        dl->AddRect(ra, rb, imcol(th.border, 0.3f * body_alpha), px(10.0f), 0, px(1.0f));
+        dl->AddRect(ra, rb, imcol(th.border, 0.3f * body_alpha), shell_corner(px(10.0f)), 0, px(1.0f));
         const float ty = y + (row - px(6.0f) - ImGui::GetTextLineHeight()) * 0.5f;
         dl->AddText(ImVec2(o.x + pad + side + px(14.0f), ty), imcol(th.text_muted, 0.45f * body_alpha), ui_text("Free"));
         y += row;
@@ -2766,7 +2766,8 @@ struct ShellFindSpot {
     ImVec2 a, b;
     bool hovered, pressed;
 };
-ShellFindSpot shell_find_button(const LauncherTheme& th, int id, bool on, ImVec2 a, ImVec2 b) {
+// A `bare` one draws nothing: a picture covers it (shell_find_photo).
+ShellFindSpot shell_find_button(const LauncherTheme& th, int id, bool on, ImVec2 a, ImVec2 b, bool bare = false) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImGui::SetCursorScreenPos(a);
     ImGui::PushID(3000 + id);
@@ -2774,10 +2775,21 @@ ShellFindSpot shell_find_button(const LauncherTheme& th, int id, bool on, ImVec2
     const bool hov = ImGui::IsItemHovered();
     const float lift = ui_motion::fade(ImGui::GetItemID(), hov || ImGui::IsItemFocused());
     ImGui::PopID();
+    if (bare) return {a, b, hov, pressed};
     shell_card_rect(dl, th, a, b);
-    if (on) dl->AddRectFilled(a, b, imcol(th.accent, 0.14f), px(14.0f));
-    if (on || lift > 0.0f) dl->AddRect(a, b, imcol(on ? th.accent : th.accent2, on ? 1.0f : 0.6f * lift), px(14.0f), 0, px(1.5f));
+    if (on) dl->AddRectFilled(a, b, imcol(th.accent, 0.14f), shell_corner(px(14.0f)));
+    if (on || lift > 0.0f) dl->AddRect(a, b, imcol(on ? th.accent : th.accent2, on ? 1.0f : 0.6f * lift), shell_corner(px(14.0f)), 0, px(1.5f));
     return {a, b, hov, pressed};
+}
+
+// A picture to choose, in [a, b] with no card around it: only the open one, and
+// the one pointed at, has an outline.
+void shell_find_photo(ImDrawList* dl, const LauncherTheme& th, const LauncherTexture& t, bool on, bool hovered, ImVec2 a, ImVec2 b,
+                      ImVec2 uv0 = ImVec2(0, 0), ImVec2 uv1 = ImVec2(1, 1), ImU32 tint = IM_COL32_WHITE) {
+    const float r = shell_picture_corner(px(6.0f));
+    if (t.id) dl->AddImageRounded(tid(t), a, b, uv0, uv1, tint, r);
+    else dl->AddRectFilled(a, b, imcol(th.panel, 0.82f), r);
+    if (on || hovered) dl->AddRect(a, b, imcol(on ? th.accent : th.accent2, on ? 1.0f : 0.7f), r, 0, px(on ? 2.5f : 1.5f));
 }
 
 // Puts model `i` on the stage.
@@ -2910,14 +2922,33 @@ void shell_find_frame(ImDrawList* dl, ImVec2 a, ImVec2 b) {
     dl->AddImage(t, ImVec2(B.x - c, B.y - c), B, ImVec2(1.0f - u, 1.0f - v), ImVec2(1.0f, 1.0f));
 }
 
-// A stage's frame, with its name and up to three lines along the top; returns
-// where what it shows can start.
-float shell_find_stage(const LauncherTheme& th, ImVec2 sa, ImVec2 sb, float pad, const char* name, const char* about) {
+// Where the picture of a movie, a view or a find goes in [a, b]: as a TV showed it.
+std::pair<ImVec2, ImVec2> shell_find_screen(ImVec2 a, ImVec2 b) {
+    const float tall = std::max(px(8.0f), std::min(b.y - a.y, (b.x - a.x) * 0.75f)), wide = tall * 4.0f / 3.0f;
+    const ImVec2 at((a.x + b.x - wide) * 0.5f, (a.y + b.y - tall) * 0.5f);
+    return {at, ImVec2(at.x + wide, at.y + tall)};
+}
+
+// Whether a picture is wide enough for the words and controls around it to keep
+// to its edges; around a smaller one they take the whole stage.
+bool shell_find_wide(ImVec2 a, ImVec2 b) { return b.x - a.x >= px(420.0f); }
+
+// How far in a stage's name starts, to stand over the left edge of the picture
+// below it. `under` is what is kept free below that picture.
+float shell_find_indent(ImVec2 sa, ImVec2 sb, float pad, const char* name, const char* about, float under) {
+    const float head = pad - px(6.0f) + shell_text_size(g_shell_display, name).y * 0.6f + px(2.0f) + ImGui::GetTextLineHeight() + px(12.0f);
+    const auto [a, b] = shell_find_screen(ImVec2(sa.x + pad, sa.y + head), ImVec2(sb.x - pad, sb.y - pad - under));
+    return shell_find_wide(a, b) && ImGui::CalcTextSize(about).x <= b.x - a.x ? a.x - sa.x - pad : 0.0f;
+}
+
+// A stage's frame, with its name and up to three lines along the top, `in` from
+// the padding on both sides; returns where what it shows can start.
+float shell_find_stage(const LauncherTheme& th, ImVec2 sa, ImVec2 sb, float pad, const char* name, const char* about, float in = 0.0f) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const bool framed = shell_find_framed();
     // Under a frame it is square, and runs in below the sides.
     const float tuck = framed ? g_shell_find_frame.side * 0.5f : 0.0f;
-    dl->AddRectFilled(ImVec2(sa.x - tuck, sa.y - tuck), ImVec2(sb.x + tuck, sb.y + tuck), imcol(th.background, 0.78f), framed ? 0.0f : px(12.0f));
+    dl->AddRectFilled(ImVec2(sa.x - tuck, sa.y - tuck), ImVec2(sb.x + tuck, sb.y + tuck), imcol(th.background, 0.78f), framed ? 0.0f : shell_corner(px(12.0f)));
     {   // light from above, as on a stage
         const float mid = (sa.x + sb.x) * 0.5f, reach = (sb.x - sa.x) * 0.5f;
         const ImU32 lit = imcol(th.accent2, 0.07f), dark = imcol(th.accent2, 0.0f);
@@ -2927,13 +2958,14 @@ float shell_find_stage(const LauncherTheme& th, ImVec2 sa, ImVec2 sb, float pad,
     if (framed) {
         shell_find_frame(dl, sa, sb);
     } else {
-        dl->AddRect(sa, sb, imcol(th.border), px(12.0f), 0, px(1.0f));
+        dl->AddRect(sa, sb, imcol(th.border), shell_corner(px(12.0f)), 0, px(1.0f));
         shell_corners(dl, th, sa, sb);
     }
+    const float x = sa.x + pad + in;
     float ty = sa.y + pad - px(6.0f);
-    ty += shell_text(dl, g_shell_display, ImVec2(sa.x + pad, ty), imcol(th.text), name, nullptr, 0.6f).y + px(2.0f);
-    for (const std::string& t : shell_wrap_text(about, sb.x - sa.x - pad * 2.0f, 3)) {
-        dl->AddText(ImVec2(sa.x + pad, ty), imcol(th.text_muted), t.c_str());
+    ty += shell_text(dl, g_shell_display, ImVec2(x, ty), imcol(th.text), name, nullptr, 0.6f).y + px(2.0f);
+    for (const std::string& t : shell_wrap_text(about, sb.x - sa.x - (pad + in) * 2.0f, 3)) {
+        dl->AddText(ImVec2(x, ty), imcol(th.text_muted), t.c_str());
         ty += ImGui::GetTextLineHeight();
     }
     return ty;
@@ -3178,25 +3210,24 @@ float shell_draw_find_pictures(const LauncherTheme& th, ImVec2 o, float w, float
         if (!f.picture[i].id) continue;
         const ImVec2 a(o.x + (n % across) * (tile_w + tile_gap), o.y + (n / across) * (tile_h + tile_gap));
         const ImVec2 b(a.x + tile_w, a.y + tile_h);
-        const ShellFindSpot s = shell_find_button(th, 1000 + i, f.picture_open == i, a, b);
+        const ShellFindSpot s = shell_find_button(th, 1000 + i, f.picture_open == i, a, b, true);
         if (f.picture_open == i) shell_nav_note(g_nav_list);
         if (s.pressed) f.picture_open = i;
         if (s.hovered) ImGui::SetTooltip("%s", finds->picture[i].name);
         // The middle of it, filling the tile.
-        const float in = px(4.0f), show = std::min(1.0f, (tile_h - in * 2.0f) / ((tile_w - in * 2.0f) * 0.75f));
-        dl->AddImageRounded(tid(f.picture[i]), ImVec2(a.x + in, a.y + in), ImVec2(b.x - in, b.y - in), ImVec2(0.0f, 0.5f - show * 0.5f),
-                            ImVec2(1.0f, 0.5f + show * 0.5f), IM_COL32(255, 255, 255, f.picture_open == i || s.hovered ? 255 : 190), px(10.0f));
+        const float show = std::min(1.0f, tile_h / (tile_w * 0.75f));
+        shell_find_photo(dl, th, f.picture[i], f.picture_open == i, s.hovered, a, b, ImVec2(0.0f, 0.5f - show * 0.5f),
+                         ImVec2(1.0f, 0.5f + show * 0.5f), IM_COL32(255, 255, 255, f.picture_open == i || s.hovered ? 255 : 190));
         ++n;
     }
     if (finds->pictures_about[0])
-        shell_finds_words(th, finds->pictures_about, ImVec2(o.x + px(4.0f), o.y + rows * (tile_h + tile_gap) + px(6.0f)), list_w - px(8.0f), o.y + h);
+        shell_finds_words(th, finds->pictures_about, ImVec2(o.x, o.y + rows * (tile_h + tile_gap) + px(6.0f)), list_w - px(8.0f), o.y + h);
 
     const LauncherFindPicture& e = finds->picture[f.picture_open];
     const auto [sa, sb] = shell_find_box(o, w, h, list_w, gap);
-    const float top = shell_find_stage(th, sa, sb, pad, e.name, e.about) + px(12.0f);
-    const float tall = std::min(sb.y - pad - top, (sb.x - sa.x - pad * 2.0f) * 0.75f), wide = tall * 4.0f / 3.0f;   // as a TV showed it
-    const ImVec2 a((sa.x + sb.x - wide) * 0.5f, (top + sb.y - pad - tall) * 0.5f);
-    dl->AddImageRounded(tid(f.picture[f.picture_open]), a, ImVec2(a.x + wide, a.y + tall), ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, px(6.0f));
+    const float top = shell_find_stage(th, sa, sb, pad, e.name, e.about, shell_find_indent(sa, sb, pad, e.name, e.about, 0.0f)) + px(12.0f);
+    const auto [a, b] = shell_find_screen(ImVec2(sa.x + pad, top), ImVec2(sb.x - pad, sb.y - pad));
+    dl->AddImageRounded(tid(f.picture[f.picture_open]), a, b, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, shell_picture_corner(px(6.0f)));
     return h;
 }
 

@@ -155,6 +155,36 @@ static int test_shell_display_mods(void) {
     return ok;
 }
 
+static int corners_of(const char* text, LauncherTheme* t) {
+    const char* path = "launcher_theme_corners_test.ini";
+    FILE* f = fopen(path, "wb");
+    if (!f) return 0;
+    fputs(text, f);
+    fclose(f);
+    launcher_theme_load_game_overrides(path);
+    remove(path);
+    *t = launcher_theme_for_game(NULL);
+    return 1;
+}
+
+static int test_shell_corners(void) {
+    LauncherTheme t;
+    launcher_theme_load_game_overrides(NULL);
+    const LauncherTheme stock = launcher_theme_for_game(NULL);
+    int ok = expect(launcher_theme_game_corners() < 0.0f, "[shell] corners unset");
+    ok &= expect(corners_of("[shell]\nstyle = expedition\ncorners = 6 ; all\n", &t) && launcher_theme_game_corners() == 6.0f &&
+                 t.radius_sm == 6.0f && t.radius_lg == 6.0f, "[shell] corners");
+    ok &= expect(corners_of("[shell]\nstyle = expedition\ncorners = 0\n", &t) && t.radius_sm == 0.0f && t.radius_lg == 0.0f, "[shell] corners square");
+    static const char* const bad[] = {"[shell]\nstyle = expedition\ncorners = 6px\n", "[shell]\nstyle = expedition\ncorners = -1\n",
+                                      "[shell]\nstyle = expedition\ncorners = 40\n", "[shell]\nstyle = expedition\ncorners = nan\n",
+                                      "[shell]\ncorners = 6\n"};
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; ++i)
+        ok &= expect(corners_of(bad[i], &t) && launcher_theme_game_corners() < 0.0f && t.radius_sm == stock.radius_sm &&
+                     t.radius_lg == stock.radius_lg, bad[i]);
+    launcher_theme_load_game_overrides(NULL);
+    return ok;
+}
+
 static int test_play_sound(void) {
     LauncherSound s;
     int ok = 1;
@@ -244,6 +274,7 @@ int main(void) {
     ok &= test_finds_section();
     ok &= test_play_sound();
     ok &= test_shell_display_mods();
+    ok &= test_shell_corners();
     ok &= test_update_section();
     ok &= test_shell_frame();
     ok &= test_shell_window();

@@ -507,17 +507,13 @@ void shell_disc_poll(LauncherModel* m) {
     }
 }
 
-// Where the picture for a movie or a view goes in [a, b]: as a TV showed it.
-std::pair<ImVec2, ImVec2> shell_disc_screen(ImVec2 a, ImVec2 b) {
-    const float tall = std::max(px(8.0f), std::min(b.y - a.y, (b.x - a.x) * 0.75f)), wide = tall * 4.0f / 3.0f;
-    const ImVec2 at((a.x + b.x - wide) * 0.5f, (a.y + b.y - tall) * 0.5f);
-    return {at, ImVec2(at.x + wide, at.y + tall)};
-}
+constexpr float kShellDiscButton = 40.0f, kShellDiscGap = 14.0f;    // under a movie: its Play, and the room over it
+constexpr float kShellDiscPiece = 32.0f, kShellDiscPieceGap = 12.0f;   // and under a view: its pieces' switches
 
 void shell_disc_movie(const LauncherTheme& th, ImVec2 a, ImVec2 b) {
     ShellDisc& s = g_shell_disc;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float line = ImGui::GetTextLineHeight(), button = px(40.0f), foot = b.y - button;
+    const float line = ImGui::GetTextLineHeight(), button = px(kShellDiscButton), foot = b.y - button;
     const double seconds = s.movie.frames / s.movie.fps;
     if (s.playing) {
         // Its sound keeps the time; past its end, or without one, the clock does.
@@ -536,12 +532,16 @@ void shell_disc_movie(const LauncherTheme& th, ImVec2 a, ImVec2 b) {
         if (s.playing) shell_disc_hush();
         else shell_disc_play(s.at >= seconds ? 0.0 : s.at);
     };
-    const auto [pa, pb] = shell_disc_screen(a, ImVec2(b.x, foot - px(14.0f)));
-    dl->AddImageRounded(tid(s.pictures[0]), pa, pb, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, px(6.0f));
+    const auto [pa, pb] = shell_find_screen(a, ImVec2(b.x, foot - px(kShellDiscGap)));
+    dl->AddImageRounded(tid(s.pictures[0]), pa, pb, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, shell_picture_corner(px(6.0f)));
     ImGui::SetCursorScreenPos(pa);
     if (ImGui::InvisibleButton("##shell_disc_screen", ImVec2(pb.x - pa.x, pb.y - pa.y))) toggle();   // the mouse's; Play is the pad's
     if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 
+    if (shell_find_wide(pa, pb)) {   // the controls keep to its edges
+        a.x = pa.x;
+        b.x = pb.x;
+    }
     const ShellFindSpot p = shell_find_button(th, 2600, s.playing, ImVec2(a.x, foot), ImVec2(a.x + px(118.0f), foot + button));
     shell_nav_note(g_nav_stage);
     if (p.pressed) toggle();
@@ -552,7 +552,7 @@ void shell_disc_movie(const LauncherTheme& th, ImVec2 a, ImVec2 b) {
 
     // How far in, and a line to press to go anywhere in it.
     const std::string time = shell_find_time((float)s.at) + " / " + shell_find_time((float)seconds);
-    const float tx = p.b.x + px(18.0f), from = tx + ImGui::CalcTextSize("0:00 / 0:00").x + px(20.0f), to = b.x - px(4.0f), y = foot + button * 0.5f;
+    const float tx = p.b.x + px(18.0f), from = tx + ImGui::CalcTextSize("0:00 / 0:00").x + px(20.0f), to = b.x, y = foot + button * 0.5f;
     dl->AddText(ImVec2(tx, foot + (button - line) * 0.5f), imcol(th.text_muted), time.c_str());
     if (to - from < px(40.0f)) return;
     ImGui::SetCursorScreenPos(ImVec2(from, foot));
@@ -575,22 +575,22 @@ void shell_disc_movie(const LauncherTheme& th, ImVec2 a, ImVec2 b) {
 void shell_disc_view(const LauncherTheme& th, ImVec2 a, ImVec2 b) {
     ShellDisc& s = g_shell_disc;
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float line = ImGui::GetTextLineHeight(), tall = px(32.0f);
+    const float line = ImGui::GetTextLineHeight(), tall = px(kShellDiscPiece);
     if (s.items[s.item]->kind == LauncherDiscItem::Tim) {
         const float mx = (b.x - a.x) * 0.08f, my = (b.y - a.y) * 0.08f;
         shell_image_fit(dl, s.pictures[0], ImVec2(a.x + mx, a.y + my), ImVec2(b.x - mx, b.y - my));
         return;
     }
-    if (!s.front.empty()) b.y -= tall + px(12.0f);   // what stands in front of it, a switch each
-    const auto [pa, pb] = shell_disc_screen(a, b);
+    if (!s.front.empty()) b.y -= tall + px(kShellDiscPieceGap);   // what stands in front of it, a switch each
+    const auto [pa, pb] = shell_find_screen(a, b);
     // They sit where the backdrop has the same thing painted, so it steps back for them.
     const bool dim = std::find(s.front.begin(), s.front.end(), 1) != s.front.end();
-    dl->AddImageRounded(tid(s.pictures[0]), pa, pb, ImVec2(0, 0), ImVec2(1, 1), dim ? IM_COL32(56, 56, 56, 255) : IM_COL32_WHITE, px(6.0f));
+    dl->AddImageRounded(tid(s.pictures[0]), pa, pb, ImVec2(0, 0), ImVec2(1, 1), dim ? IM_COL32(56, 56, 56, 255) : IM_COL32_WHITE, shell_picture_corner(px(6.0f)));
     for (size_t i = 0; i < s.front.size(); ++i)
-        if (s.front[i]) dl->AddImageRounded(tid(s.pictures[i + 1]), pa, pb, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, px(6.0f));
+        if (s.front[i]) dl->AddImageRounded(tid(s.pictures[i + 1]), pa, pb, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, shell_picture_corner(px(6.0f)));
     if (s.front.empty()) return;
-    const float y = b.y + px(12.0f);
-    float x = a.x;
+    const float y = b.y + px(kShellDiscPieceGap);
+    float x = shell_find_wide(pa, pb) ? pa.x : a.x;
     const char* label = ui_text("Pieces in front");
     dl->AddText(ImVec2(x, y + (tall - line) * 0.5f), imcol(th.text_muted), label);
     x += ImGui::CalcTextSize(label).x + px(14.0f);
@@ -694,7 +694,15 @@ void shell_disc_stage(const LauncherTheme& th, ImVec2 sa, ImVec2 sb, float pad) 
         else if (ask.from >= 0.0) shell_disc_play(ask.from);
         return;
     }
-    const float top = shell_find_stage(th, sa, sb, pad, it.name.c_str(), it.about.empty() ? where : it.about.c_str()) + px(12.0f);
+    const char* about = it.about.empty() ? where : it.about.c_str();
+    float in = 0.0f;
+    if (it.kind == LauncherDiscItem::Movie || it.kind == LauncherDiscItem::View) {
+        const float under = it.kind == LauncherDiscItem::Movie ? px(kShellDiscButton + kShellDiscGap)
+                            : s.front.empty()                  ? 0.0f
+                                                               : px(kShellDiscPiece + kShellDiscPieceGap);
+        in = shell_find_indent(sa, sb, pad, it.name.c_str(), about, under);
+    }
+    const float top = shell_find_stage(th, sa, sb, pad, it.name.c_str(), about, in) + px(12.0f);
     const ImVec2 a(sa.x + pad, top), b(sb.x - pad, sb.y - pad);
     if (!s.ready || !s.ok) {
         const char* words = s.ready ? it.sound() || it.kind == LauncherDiscItem::Movie
@@ -734,7 +742,7 @@ void shell_disc_list(const LauncherTheme& th, float w) {
             if (i) y += px(8.0f);
             group = it.group;
             const char* name = tab.groups[group].c_str();
-            y += shell_text(dl, g_shell_kicker_sm, ImVec2(o.x + px(4.0f), y), imcol(th.accent), name).y + px(2.0f);
+            y += shell_text(dl, g_shell_kicker_sm, ImVec2(o.x, y), imcol(th.accent), name).y + px(2.0f);
         }
         const bool screen = it.kind == LauncherDiscItem::Movie || it.kind == LauncherDiscItem::View;
         ImVec2 a(o.x, y), b(o.x + w, y + row);
@@ -776,7 +784,7 @@ void shell_disc_list(const LauncherTheme& th, float w) {
             if (edge) g_nav_edge.push_back(ImGui::GetItemID());
             continue;
         }
-        const ShellFindSpot spot = shell_find_button(th, (int)i, on, a, b);
+        const ShellFindSpot spot = shell_find_button(th, (int)i, on, a, b, screen);
         if (on) shell_nav_note(g_nav_list);
         if (edge) g_nav_edge.push_back(ImGui::GetItemID());
         if (spot.pressed) chosen = id;
@@ -785,14 +793,13 @@ void shell_disc_list(const LauncherTheme& th, float w) {
             const ShellDisc::Thumb& t = s.thumbs[id];
             if (!t.asked) wanted.push_back(id);
             const float in = px(4.0f), foot = b.y - line * (screen ? 1.0f : 2.0f) - px(5.0f);
-            if (t.t.id && screen)
-                dl->AddImageRounded(tid(t.t), ImVec2(a.x + in, a.y + in), ImVec2(b.x - in, foot), ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, px(10.0f), ImDrawFlags_RoundCornersTop);
+            if (screen) shell_find_photo(dl, th, t.t, on, spot.hovered, a, ImVec2(b.x, foot));
             else if (t.t.id)
                 shell_image_fit(dl, t.t, ImVec2(a.x + in, a.y + in), ImVec2(b.x - in, foot));
             const std::vector<std::string> name = shell_wrap_text(it.name.c_str(), b.x - a.x - px(10.0f), screen ? 1 : 2);
-            float ny = foot + px(1.0f);
+            float ny = foot + px(screen ? 3.0f : 1.0f);
             for (const std::string& t : name) {
-                dl->AddText(ImVec2(std::floor((a.x + b.x - ImGui::CalcTextSize(t.c_str()).x) * 0.5f), ny), ink, t.c_str());
+                dl->AddText(ImVec2(screen ? a.x : std::floor((a.x + b.x - ImGui::CalcTextSize(t.c_str()).x) * 0.5f), ny), ink, t.c_str());
                 ny += line;
             }
         } else {
@@ -888,11 +895,13 @@ void shell_draw_disc_page(LauncherModel* m, const LauncherTheme& th) {
     const LauncherDiscTab& t = s.index.tabs[s.tab];
     const float words = t.about.empty() ? 0.0f : shell_wrap_text(t.about.c_str(), list_w - px(8.0f), 3).size() * line + px(10.0f);
     ImGui::PushID(s.tab);   // each keeps its own place
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, 0);   // the pictures stand on the page itself
     ImGui::BeginChild("##shell_disc_list", ImVec2(list_w, h - words), 0, 0);
     shell_disc_list(th, ImGui::GetContentRegionAvail().x - px(6.0f));
     ImGui::EndChild();
+    ImGui::PopStyleColor();
     ImGui::PopID();
-    if (words > 0.0f) shell_finds_words(th, t.about.c_str(), ImVec2(o.x + px(4.0f), o.y + h - words + px(8.0f)), list_w - px(8.0f), o.y + h);
+    if (words > 0.0f) shell_finds_words(th, t.about.c_str(), ImVec2(o.x, o.y + h - words + px(8.0f)), list_w - px(8.0f), o.y + h);
     const auto [sa, sb] = shell_find_box(o, w, h, list_w, gap);
     if (s.item >= 0) shell_disc_stage(th, sa, sb, pad);
     ImGui::SetCursorScreenPos(o);
