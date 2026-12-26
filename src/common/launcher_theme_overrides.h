@@ -179,7 +179,10 @@ const LauncherUpdateSource* launcher_theme_game_update(void);
 //
 //   [map]
 //   image  = img/map.jpg
-//   save   = BASLUS-01128WILDTHRN   ; the save file's name on the card
+//   save   = BASLUS-01128WILDTHRN   ; the save file's name on the card. For a
+//                                   ; game that numbers its saves: "BASCUS-94907 JD-*".
+//                                   ; With no image or stops this alone puts
+//                                   ; the save on the Play page
 //   offset = 0x200
 //   unit   = chapters                ; what the parts are called
 //   stop   = Egypt, 0.552, 0.439, 0.2=After the Nile Crocodile, 1.2=Sphinx Jinx
