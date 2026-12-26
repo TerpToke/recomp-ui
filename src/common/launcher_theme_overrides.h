@@ -121,6 +121,11 @@ const LauncherSound* launcher_theme_game_sound(void);
 //                                            ; keeps its switch on the Mods page
 //   best_mods    = pkg.id                    ; PSX: mod packages the Best picture
 //                                            ; preset turns on and Faithful off
+//   corners      = 6                         ; one corner, in logical units, for
+//                                            ; every button, card and panel here
+//                                            ; and in the in-game menu, 0 to 32;
+//                                            ; pictures are square then. Left out,
+//                                            ; each kind keeps its own
 //   hide_settings = section.key, ...         ; PSX: host settings this game has no
 //                                            ; use for, left out of Settings
 typedef struct {
@@ -135,6 +140,7 @@ typedef struct {
     char general_mods[192];
     char best_mods[192];
     char hide_settings[256];
+    char corners[8];
 } LauncherShell;
 
 int launcher_shell_parse(const char* text, LauncherShell* out);
@@ -150,6 +156,9 @@ int launcher_theme_game_hides_setting(const char* id);
 /* [shell] style set and frame = borderless: the launcher draws its own title
  * strip, so its window is created without the system frame. */
 int launcher_theme_game_wants_frameless(void);
+/* [shell] corners, in logical units, or -1 when unset, malformed or out of
+ * range. launcher_theme_apply_game_overrides also puts it in the theme's radii. */
+float launcher_theme_game_corners(void);
 /* [shell] window, window_min and window_fill, each left unchanged when absent
  * or malformed (sizes are WxH in logical units, fill a percent). Returns
  * nonzero when the title set any of them. */
@@ -322,6 +331,23 @@ typedef struct {
     LauncherFindSound sound[LAUNCHER_FIND_SOUNDS];
     LauncherFindNote note[LAUNCHER_FIND_NOTES];
 } LauncherFinds;
+
+// [disc]: a shell tab beside the finds with everything on the game's disc, by
+// kind: movies, models, places, music, sounds, voices, pictures. Read from the
+// player's own disc as each is looked at, and never stored. No index, no tab.
+//
+//   [disc]
+//   title  = Field Guide              ; the tab and its page
+//   kicker = Everything on your disc  ; the handwritten line over it
+//   index  = disc_index.txt           ; what is where, beside this file
+//                                     ; (launcher_disc_index.h has the format)
+//
+// What is on show sits in the [finds] frame, if there is one.
+typedef struct {
+    char title[24], kicker[64], index[96];
+} LauncherDisc;
+int launcher_disc_parse(const char* text, LauncherDisc* out);
+const LauncherDisc* launcher_theme_game_disc(void);
 
 // [news]: a few short lines on the Play page about this version, and a link to
 // the rest. Shipped with the title, so nothing is fetched to show them.

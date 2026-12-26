@@ -155,6 +155,36 @@ static int test_shell_display_mods(void) {
     return ok;
 }
 
+static int corners_of(const char* text, LauncherTheme* t) {
+    const char* path = "launcher_theme_corners_test.ini";
+    FILE* f = fopen(path, "wb");
+    if (!f) return 0;
+    fputs(text, f);
+    fclose(f);
+    launcher_theme_load_game_overrides(path);
+    remove(path);
+    *t = launcher_theme_for_game(NULL);
+    return 1;
+}
+
+static int test_shell_corners(void) {
+    LauncherTheme t;
+    launcher_theme_load_game_overrides(NULL);
+    const LauncherTheme stock = launcher_theme_for_game(NULL);
+    int ok = expect(launcher_theme_game_corners() < 0.0f, "[shell] corners unset");
+    ok &= expect(corners_of("[shell]\nstyle = expedition\ncorners = 6 ; all\n", &t) && launcher_theme_game_corners() == 6.0f &&
+                 t.radius_sm == 6.0f && t.radius_lg == 6.0f, "[shell] corners");
+    ok &= expect(corners_of("[shell]\nstyle = expedition\ncorners = 0\n", &t) && t.radius_sm == 0.0f && t.radius_lg == 0.0f, "[shell] corners square");
+    static const char* const bad[] = {"[shell]\nstyle = expedition\ncorners = 6px\n", "[shell]\nstyle = expedition\ncorners = -1\n",
+                                      "[shell]\nstyle = expedition\ncorners = 40\n", "[shell]\nstyle = expedition\ncorners = nan\n",
+                                      "[shell]\ncorners = 6\n"};
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; ++i)
+        ok &= expect(corners_of(bad[i], &t) && launcher_theme_game_corners() < 0.0f && t.radius_sm == stock.radius_sm &&
+                     t.radius_lg == stock.radius_lg, bad[i]);
+    launcher_theme_load_game_overrides(NULL);
+    return ok;
+}
+
 static int test_play_sound(void) {
     LauncherSound s;
     int ok = 1;
@@ -227,6 +257,9 @@ static int test_news_and_mod_pictures(void) {
     ok &= expect(n.count == 1 && !n.more[0], "[news] links are https only");
     launcher_news_parse(NULL, &n);
     ok &= expect(!n.count, "[news] absent");
+    LauncherDisc d;
+    launcher_disc_parse("[disc]\ntitle = Field Guide\nindex = disc_index.txt\nother = x\n[news]\nkicker = No\n", &d);
+    ok &= expect(strcmp(d.title, "Field Guide") == 0 && strcmp(d.index, "disc_index.txt") == 0 && !d.kicker[0], "[disc]");
     LauncherModPictures p;
     launcher_mod_pictures_parse("[mods]\npicture = a.b, GAME.BAF, 0x3000, 27680, 512x240\npicture = a.b, img/map.jpg\n"
                                 "picture = a.b, GAME.BAF, 0x3000\n", &p);
@@ -241,6 +274,7 @@ int main(void) {
     ok &= test_finds_section();
     ok &= test_play_sound();
     ok &= test_shell_display_mods();
+    ok &= test_shell_corners();
     ok &= test_update_section();
     ok &= test_shell_frame();
     ok &= test_shell_window();

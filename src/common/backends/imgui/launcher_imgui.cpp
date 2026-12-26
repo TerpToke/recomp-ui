@@ -42,6 +42,9 @@
 #include "consoles/psx/psx_disc_art.h" // pictures read from the player's disc ([map] card)
 #include "consoles/psx/psx_model.h"    // 3D models read from the player's disc ([finds] model)
 #include "consoles/psx/psx_vab.h"      // ...and its music and sound banks (tune, kit)
+#include "consoles/psx/psx_str.h"      // ...and movies, for the page with all of the disc ([disc])
+#include "consoles/psx/psx_tim.h"
+#include "launcher_disc_index.h"
 #include "consoles/psx/psx_xa.h"       // sounds read from the player's disc ([finds] sound)
 
 #include "launcher_sdlcompat.h"   // pulls the right SDL header + event shim
@@ -134,6 +137,9 @@ extern "C" void recomp_launcher_set_host_frame_hook(RecompLauncherCHostFrame hoo
 #include <ctime>
 #include <string>
 #include <system_error>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -1981,6 +1987,15 @@ void shell_nav_note_sub(bool open);
 int shell_nav_take_step();
 bool shell_nav_hints();
 float shell_nav_key(ImDrawList* dl, const LngColor& ink, ImVec2 c, const char* name);
+// The corner of something drawn in the shell: the title's one ([shell] corners)
+// for everything, or else `own`, the one it has by itself.
+float shell_corner(float own) {
+    const float all = launcher_theme_game_corners();
+    return all >= 0.0f ? px(all) : own;
+}
+// A picture's: square when the title has one corner for the rest.
+float shell_picture_corner(float own) { return launcher_theme_game_corners() >= 0.0f ? 0.0f : own; }
+
 bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = true,
               bool arrow = true) {
     const LauncherTheme& th = *g_th;
@@ -1997,7 +2012,7 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
     ImVec2 mn = p, mx = ImVec2(p.x + size.x, p.y + size.y);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     // The shell's PLAY takes the corners of the cards it stands among.
-    float r = px(shell_on() ? 14.0f : th.radius_sm);
+    float r = shell_on() ? shell_corner(px(14.0f)) : px(th.radius_sm);
 
     // A button that is off is drawn off: the panel's own fill, no glow, a
     // muted label. With the accent fill and only its label faded, a PLAY that
@@ -18453,6 +18468,7 @@ void draw_ui(LauncherModel* m, const LauncherTheme& th, int logical_w, int logic
     draw_crt_background(vp->Pos, vp->Size);
     if (shell_on()) shell_draw_scene(m, th, vp->Pos, vp->Size);
     shell_finds_tick();
+    shell_disc_tick();
     {   // Sound: the title's palette (theme_game.ini [sound]), opened once.
         static bool sound_ready = false;
         if (!sound_ready) {
@@ -19879,6 +19895,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
     launcher_input_shutdown();
     launcher_boot_timing_mark("rui:input_closed");
     g_artwork.clear();
+    shell_disc_release();
     shell_finds_release();
     launcher_texture_free(&g_boxart);
     launcher_texture_free(&g_source_boxart);

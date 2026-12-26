@@ -29,6 +29,15 @@ void psx_model_free(PsxModel* a);
 int psx_model_triangles(const PsxModel* a);
 int psx_model_frames(const PsxModel* a);   // poses in the file, at least 1
 
+// The moves the file itself lists: each is the poses to go through, one a
+// step at 15 a second. A file that lists none has 0.
+typedef struct {
+    int pose;
+    int skin;            // for PsxModelView.skin
+} PsxModelStep;
+int psx_model_moves(const PsxModel* a);
+int psx_model_move(const PsxModel* a, int move, const PsxModelStep** steps);   // how many steps
+
 typedef struct {
     int first, last;     // the poses that must all fit in the picture
     int from, to;        // the pose drawn: between these two...
@@ -39,6 +48,8 @@ typedef struct {
     int in_place;        // for a walk or run that covers ground: keep it on the spot,
                          // so that last runs on into first
     int texture;         // 1 + the texture to put on every triangle; 0 = each its own
+    int skin;            // 1 + the texture to put in place of the model's first one,
+                         // which is how a face changes in mid-move; 0 = as it is
     int console;         // draw it as the console would: coarse pixels, vertices
                          // snapped to them, 15-bit colour, uncorrected textures
     int raw;             // for a before and after: PSX_MODEL_RAW, one sample a pixel

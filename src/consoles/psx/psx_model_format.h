@@ -26,7 +26,7 @@ typedef struct {
     // Is this file one of its own? Only looks.
     int (*is)(const uint8_t* data, size_t len);
     // Sets file, poses, part_count, vert_count, and textures and tris (from
-    // calloc) with their counts. 0 on a damaged file: what it had set so far
+    // calloc) with their counts, and moves and steps if it lists any. 0 on a damaged file: what it had set so far
     // is freed for it. Never reads past `len`, whatever the file says.
     int (*open)(PsxModel* m, const uint8_t* data, size_t len);
     // Every vertex of pose f into pos[slot], y up, and its parts' matrices into mats[slot].
@@ -43,6 +43,9 @@ struct PsxModel {
     int texture_count;
     PsxModelTri* tris;
     int tri_count;
+    PsxModelStep* steps;  // every move's, one after the other; from malloc
+    int* moves;           // where each starts in steps, and one more for the end
+    int move_count;
     // The rest is psx_model.c's.
     float* pos[2];        // two poses' vertices, xyz
     PsxModelMat* mats[2]; // and their part matrices

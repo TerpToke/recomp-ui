@@ -49,6 +49,7 @@ static LauncherShell g_game_shell;
 static LauncherUpdateSource g_game_update;
 static LauncherMap g_game_map;
 static LauncherFinds g_game_finds;
+static LauncherDisc g_game_disc;
 static LauncherNews g_game_news;
 static LauncherModPictures g_game_mod_pictures;
 
@@ -319,6 +320,7 @@ static int shell_entry(const char* line, const char* end, LauncherShell* out) {
         {"general_mods", out->general_mods, sizeof out->general_mods, 0},
         {"best_mods", out->best_mods, sizeof out->best_mods, 0},
         {"hide_settings", out->hide_settings, sizeof out->hide_settings, 0},
+        {"corners", out->corners, sizeof out->corners, 0},
     };
     for (size_t i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
         if (klen != strlen(keys[i].key) || strncmp(kb, keys[i].key, klen) != 0) continue;
@@ -362,6 +364,13 @@ static int shell_list_has(const char* list, const char* package) {
         p = comma + 1;
     }
     return 0;
+}
+
+float launcher_theme_game_corners(void) {
+    if (!g_game_shell.style[0] || !g_game_shell.corners[0]) return -1.0f;
+    char* end = NULL;
+    const float v = strtof(g_game_shell.corners, &end);
+    return *end == '\0' && v >= 0.0f && v <= 32.0f ? v : -1.0f;
 }
 
 int launcher_theme_game_display_mod(const char* package) {
@@ -961,6 +970,25 @@ static int key_is(const char* b, const char* e, const char* key) {
     return (size_t)(e - b) == strlen(key) && strncmp(b, key, (size_t)(e - b)) == 0;
 }
 
+// ---- [disc]
+static int disc_entry(const char* kb, const char* ke, const char* vb, const char* ve, void* to) {
+    LauncherDisc* d = (LauncherDisc*)to;
+    struct { const char* key; char* dst; size_t cap; } keys[] = {
+        {"title", d->title, sizeof d->title}, {"kicker", d->kicker, sizeof d->kicker}, {"index", d->index, sizeof d->index},
+    };
+    for (size_t i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
+        if (!key_is(kb, ke, keys[i].key) || (size_t)(ve - vb) >= keys[i].cap) continue;
+        copy_field(keys[i].dst, keys[i].cap, vb, ve);
+        return 1;
+    }
+    return 0;
+}
+int launcher_disc_parse(const char* text, LauncherDisc* out) {
+    memset(out, 0, sizeof *out);
+    return parse_section(text, "[disc]", disc_entry, out);
+}
+const LauncherDisc* launcher_theme_game_disc(void) { return &g_game_disc; }
+
 // ---- [news]
 static int news_entry(const char* kb, const char* ke, const char* vb, const char* ve, void* to) {
     LauncherNews* n = (LauncherNews*)to;
@@ -1042,6 +1070,7 @@ int launcher_theme_load_game_overrides(const char* path) {
     launcher_update_source_parse(text, &g_game_update);
     launcher_map_parse(text, &g_game_map);
     launcher_finds_parse(text, &g_game_finds);
+    launcher_disc_parse(text, &g_game_disc);
     launcher_news_parse(text, &g_game_news);
     launcher_mod_pictures_parse(text, &g_game_mod_pictures);
     free(text);
@@ -1055,6 +1084,8 @@ int launcher_theme_game_overrides_loaded(void) { return g_game_overrides_loaded;
 
 void launcher_theme_apply_game_overrides(LauncherTheme* t) {
     launcher_theme_overrides_apply(&g_game_overrides, t);
+    const float corners = launcher_theme_game_corners();
+    if (corners >= 0.0f) t->radius_sm = t->radius_lg = corners;
 }
 
 LauncherTheme launcher_theme_for_game(const char* theme_name) {

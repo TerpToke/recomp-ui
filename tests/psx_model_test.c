@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { W = 64, H = 64, BODY = 0x30, SIZE = 1024 };
+enum { W = 64, H = 64, BODY = 0x30, SIZE = 1280 };
 
 static void w16(uint8_t* f, int at, int v) { f[BODY + at] = (uint8_t)v; f[BODY + at + 1] = (uint8_t)(v >> 8); }
 static void w32(uint8_t* f, int at, int v) { w16(f, at, v); w16(f, at + 2, v >> 16); }
@@ -20,6 +20,7 @@ static void build(uint8_t* f) {
     enum { ROOT = 80, CARD = 180, TEX = 280, CLUT = 320, MATS = 380, MESH = 460, BLUE = 540 };
     memset(f, 0, SIZE);
     memcpy(f + 16, "3DACTOR_MAX", 12);
+    memcpy(f + 32, "TERMINATOR", 11);
     w32(f, 4, 2); w32(f, 8, 2); w32(f, 12, 1); w32(f, 16, 0);
     w32(f, 32, MATS); w32(f, 52, CLUT); w32(f, 56, MESH);
     w32(f, 60, ROOT); w32(f, 64, CARD); w32(f, 68, TEX); w32(f, 72, BLUE);
@@ -55,6 +56,20 @@ static void expect(int ok, const char* what) {
     if (!ok) { fprintf(stderr, "FAIL psx_model: %s\n", what); failed = 1; }
 }
 static const uint8_t* at(const uint8_t* rgba, int x, int y) { return rgba + (y * W + x) * 4; }
+
+/* Three moves, the second left empty: 0 1, and 1 with the blue texture on, then as it is. */
+static void moves(uint8_t* f) {
+    enum { AT = 800 };
+    w32(f, 24, AT);
+    w32(f, AT, 3); w16(f, AT + 6, 8);
+    w32(f, AT + 16, 2); w32(f, AT + 20, 40);
+    w32(f, AT + 24, 0); w32(f, AT + 28, 56);
+    w32(f, AT + 32, 2); w32(f, AT + 36, 56);
+    w16(f, AT + 40, 0); w16(f, AT + 42, 0x1FFE);
+    w16(f, AT + 48, 1); w16(f, AT + 50, 0x1FFE);
+    w16(f, AT + 56, 1); w16(f, AT + 58, 0x1F00); w16(f, AT + 60, 1);
+    w16(f, AT + 64, 99); w16(f, AT + 66, 0x1FFE);
+}
 
 /* Bands in another order than drawn alone, as threads might take them. */
 static void backwards(void (*band)(void* job, int i), void* job, int bands) {
@@ -133,6 +148,42 @@ int main(void) {
     psx_model_free(a);
     build(file);
 
+    expect(psx_model_moves(NULL) == 0, "no model, no moves");
+    moves(file);
+    a = psx_model_parse(file, sizeof file);
+    expect(a != NULL, "parses with moves");
+    if (!a) return 1;
+    const PsxModelStep* step = NULL;
+    expect(psx_model_moves(a) == 2 && psx_model_move(a, 2, &step) == 0, "the empty one is left out");
+    expect(psx_model_move(a, 0, &step) == 2 && step[0].pose == 0 && step[1].pose == 1 && !step[0].skin, "the first");
+    expect(psx_model_move(a, 1, &step) == 2 && step[0].pose == 1 && step[0].skin == 2 && step[1].pose == 1 && !step[1].skin,
+           "the last, its second pose brought back in range");
+    memset(&v, 0, sizeof v);
+    v.zoom = 0.5f;
+    v.skin = 2;
+    psx_model_render(a, &v, rgba, W, H);
+    expect(at(rgba, 25, 32)[2] > 150 && at(rgba, 39, 32)[2] > 150, "the second texture in place of the first");
+    psx_model_free(a);
+    build(file);
+
+    /* the textures in a piece of their own */
+    memmove(file + BODY + 16, file + BODY, SIZE - BODY - 16);
+    memset(file + 32, 0, 32);
+    memcpy(file + 16, "3DA MODEL", 10);
+    memcpy(file + 32, "3DA TEXTURE", 12);
+    memcpy(file + 48, "TERMINATOR", 11);
+    file[28] = 24;   /* each now 24 bytes on from where its offset says... */
+    file[BODY + 16 + 68] -= 24;
+    file[BODY + 16 + 72] -= 24;
+    a = psx_model_parse(file, sizeof file);
+    expect(a != NULL, "parses with its textures apart");
+    if (!a) return 1;
+    v.skin = 0;
+    psx_model_render(a, &v, rgba, W, H);
+    expect(at(rgba, 25, 32)[0] > 150 && at(rgba, 39, 32)[2] > 150, "and finds them");
+    psx_model_free(a);
+    build(file);
+
     expect(psx_model_parse(file, 100) == NULL, "too short");
     file[16] = 'X';
     expect(psx_model_parse(file, sizeof file) == NULL, "not an actor");
@@ -140,6 +191,8 @@ int main(void) {
     srand(7);
     for (int n = 0; n < 4000; ++n) {
         build(file);
+        moves(file);
+        if (n % 3 == 0) for (int i = 0; i < 2; ++i) file[BODY + 800 + rand() % 72] = (uint8_t)rand();
         for (int i = 0; i < 3; ++i) file[BODY + rand() % 560] = (uint8_t)rand();
         const size_t len = n % 4 ? sizeof file : (size_t)(rand() % SIZE);
         uint8_t* exact = (uint8_t*)malloc(len ? len : 1);
