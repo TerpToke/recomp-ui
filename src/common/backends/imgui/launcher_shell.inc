@@ -1036,6 +1036,7 @@ struct ShellSave {
     int slot = 0;                       // which card: 0 or 1
     std::string title;
     unsigned blocks = 0;
+    int more = 0;                       // the game's other saves, on both cards
     bool has_icon = false;
     uint32_t icon[256] = {};            // RGBA, low byte red; the first frame
     std::vector<unsigned char> block;   // the save's first block
@@ -1153,15 +1154,23 @@ bool shell_card_list(const std::vector<unsigned char>& card, ShellCardFile* out)
     return true;
 }
 
-// Finds the save called `name` in a card image; fills `out` when it is there.
+// Is this one of the game's saves? `want` is the name [map] gives: the whole
+// name, or its beginning and a `*` for a game that numbers its saves.
+bool shell_save_is_ours(const std::string& name, const char* want) {
+    const size_t n = std::strlen(want);
+    if (n > 1 && want[n - 1] == '*') return name.compare(0, n - 1, want, n - 1) == 0;
+    return n > 0 && name == want;
+}
+
+// Finds the game's save (shell_save_is_ours) in a card image; fills `out` with
+// the first one.
 bool shell_card_find(const std::vector<unsigned char>& card, const char* name, int slot, ShellSave* out) {
     if (card.size() != 128u * 1024u || card[0] != 'M' || card[1] != 'C' || !name || !name[0]) return false;
-    const size_t name_len = std::strlen(name);
     for (int frame = 1; frame <= 15; ++frame) {
         const unsigned char* d = card.data() + frame * 128;
         const uint32_t state = (uint32_t)d[0] | (uint32_t)d[1] << 8 | (uint32_t)d[2] << 16 | (uint32_t)d[3] << 24;
         if (state != 0x51) continue;   // the first block of a file in use
-        if (std::strncmp((const char*)d + 0x0A, name, name_len) != 0 || (name_len < 20 && d[0x0A + name_len] != 0)) continue;
+        if (!shell_save_is_ours(std::string((const char*)d + 0x0A, strnlen((const char*)d + 0x0A, 20)), name)) continue;
         const unsigned char* b = card.data() + frame * 8192;
         if (b[0] != 'S' || b[1] != 'C') continue;
         out->found = true;
@@ -1208,6 +1217,10 @@ void shell_cards_poll(LauncherModel* m) {
         shell_card_list(card, &c.file[slot]);
         if (!c.save.found) shell_card_find(card, map->save, slot, &c.save);
     }
+    int ours = 0;
+    for (const ShellCardFile& file : c.file)
+        for (const ShellCardSave& e : file.saves) ours += shell_save_is_ours(e.name, map->save);
+    c.save.more = std::max(0, ours - 1);
 }
 
 // How many of a stop's parts the save marks done.
@@ -1782,7 +1795,9 @@ void shell_draw_save_card(LauncherModel* m, const LauncherTheme& th, ImVec2 o, f
                                 : (m->s.memcard_path[0][0] || m->s.memcard_path[1][0] ? "No save yet" : "No memory card yet");
     shell_text(dl, g_shell_bold, ImVec2(tx, y), imcol(th.text), shell_fit_text(title, tw).c_str());
     char meta[96];
-    if (s.found)
+    if (s.found && s.more)
+        snprintf(meta, sizeof meta, "%s %d  \xC2\xB7  %d %s", ui_text("Card"), s.slot + 1, s.more, ui_text(s.more == 1 ? "more save" : "more saves"));
+    else if (s.found)
         snprintf(meta, sizeof meta, "%s %d  \xC2\xB7  %u %s", ui_text("Card"), s.slot + 1, s.blocks, ui_text(s.blocks == 1 ? "block" : "blocks"));
     else
         snprintf(meta, sizeof meta, "%s", ui_text("Save in the game and it shows here"));
@@ -2355,7 +2370,7 @@ void shell_draw_card_column(LauncherModel* m, const LauncherTheme& th, int slot,
     const float row = shell_card_row_height(h), side = std::min(px(40.0f), row - px(12.0f));
     for (size_t i = 0; i < file.saves.size(); ++i) {
         const ShellCardSave& e = file.saves[i];
-        const bool ours = map->save[0] && e.name == map->save;
+        const bool ours = shell_save_is_ours(e.name, map->save);
         // A save takes as many places as it has blocks, as on the console.
         const float rh = row * (float)std::clamp(e.blocks, 1u, 15u);
         const ImVec2 ra(o.x + pad - px(8.0f), y), rb(o.x + w - pad + px(8.0f), y + rh - px(6.0f));
