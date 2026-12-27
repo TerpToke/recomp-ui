@@ -123,6 +123,17 @@ static int test_shell_frame(void) {
     return expect(strcmp(s.frame, "borderless") == 0, "[shell] frame");
 }
 
+static int test_shell_fonts(void) {
+    LauncherShell s;
+    launcher_shell_parse("[shell]\nstyle = expedition\ntext_font = fonts/A.ttf ; body\n"
+                         "bold_font = fonts/B.ttf\nheading_font = fonts/C.ttf\n", &s);
+    int ok = expect(strcmp(s.text_font, "fonts/A.ttf") == 0 && strcmp(s.bold_font, "fonts/B.ttf") == 0 &&
+                    strcmp(s.heading_font, "fonts/C.ttf") == 0, "[shell] text_font, bold_font, heading_font");
+    launcher_shell_parse("[shell]\nstyle = expedition\ntext_font = ../A.ttf\n", &s);
+    ok &= expect(!s.text_font[0] && !s.bold_font[0] && !s.heading_font[0], "[shell] fonts stay inside assets");
+    return ok;
+}
+
 static int test_shell_window(void) {
     LauncherShell s;
     launcher_shell_parse("[shell]\nstyle = expedition\nwindow = 1440x900\n"
@@ -295,6 +306,7 @@ int main(void) {
     ok &= test_update_section();
     ok &= test_shell_frame();
     ok &= test_shell_window();
+    ok &= test_shell_fonts();
     ok &= test_accent_hex_applies();
     ok &= test_alpha_suffix_applies();
     ok &= test_unset_token_keeps_scheme();

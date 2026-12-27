@@ -284,6 +284,11 @@ static bool RuiBeginChild(const char* id, const ImVec2& size = ImVec2(0, 0), ImG
 }
 #define BeginChild RuiBeginChild
 
+/* Button labels take the title's [shell] heading_font when it names one and the
+ * label fits the button in it. Every other launcher keeps ImGui's own button. */
+namespace ImGui { static bool RuiButton(const char* label, const ImVec2& size = ImVec2(0, 0)); }
+#define Button RuiButton
+
 namespace {
 
 // ImGui coordinates are DPI-independent: the platform layer reports the window
@@ -1706,6 +1711,8 @@ static ui_ambient::Style ambient_style(const LauncherTheme& th) {
 
 static void apply_theme_style(const LauncherTheme& th);
 static void shell_add_fonts(float density);   // launcher_shell.inc
+static void shell_center_headings();
+extern ImFont* g_shell_button;
 void apply_scale(const LauncherTheme& th, float scale, const char* font_path,
                  const char* jp_font_path, const char* symbols_font_path,
                  const char* emoji_font_path) {
@@ -1782,6 +1789,7 @@ void apply_scale(const LauncherTheme& th, float scale, const char* font_path,
     shell_add_fonts(density);   // the title's [shell] faces, when it has a layout
     emoji_atlas_reserve(io.Fonts, base_font, body);
     io.Fonts->Build();
+    shell_center_headings();
     emoji_atlas_blit(io.Fonts);
     g_emoji_atlas_dirty = false;
     {
@@ -2077,8 +2085,10 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
 #endif
 
     // centered "▶ label"
-    float th_h = ImGui::GetTextLineHeight();
-    float tw = ImGui::CalcTextSize(label).x;
+    ImFont* face = g_shell_button ? g_shell_button : ImGui::GetFont();
+    const float face_px = g_shell_button ? face->FontSize * 1.2f : ImGui::GetFontSize();
+    float th_h = face_px;
+    float tw = face->CalcTextSizeA(face_px, FLT_MAX, 0.0f, label).x;
     float tri = arrow ? px(11.0f) : 0.0f, gap = arrow ? px(10.0f) : 0.0f;
     float total = tri + gap + tw;
     float cx = p.x + (size.x - total) * 0.5f, cy = p.y + size.y * 0.5f;
@@ -2086,7 +2096,7 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
     if (arrow)
         dl->AddTriangleFilled(ImVec2(cx, cy - tri*0.55f), ImVec2(cx, cy + tri*0.55f),
                               ImVec2(cx + tri, cy), fg);
-    dl->AddText(ImVec2(cx + tri + gap, cy - th_h*0.5f), fg, label);
+    dl->AddText(face, face_px, ImVec2(cx + tri + gap, cy - th_h*0.5f), fg, label);
     if (enabled && !foc && shell_on() && arrow && shell_nav_hints() && cx + total + px(58.0f) <= mx.x)
         shell_nav_key(dl, th.accent_text, ImVec2(mx.x - px(30.0f), cy), "START");
     if (!enabled) ImGui::EndDisabled();
@@ -2099,6 +2109,7 @@ bool neon_cta(const char* id, const char* label, ImVec2 size, bool enabled = tru
 // use when the title has the shell on.
 extern ImFont* g_shell_kicker_sm;
 extern ImFont* g_shell_bold;
+extern ImFont* g_shell_strong;
 // Moving by controller (launcher_shell.inc). All do nothing off the shell.
 int shell_nav_sub_step(int open, int count, const std::function<bool(int)>& offered);
 bool shell_nav_took_back();
@@ -2565,7 +2576,7 @@ void row_label_right(const char* text, const LauncherTheme& th, float ctrl_w) {
             if (open && open > shown + 1 && open[-1] == ' ') range = open;
         }
         ImVec4 label_col = col(g_psx_row_strong ? th.text : th.text_muted);
-        ImFont* strong = g_psx_row_strong ? g_shell_bold : nullptr;
+        ImFont* strong = g_psx_row_strong ? g_shell_strong : nullptr;
         if (strong) ImGui::PushFont(strong);
         if (lit > 0.0f) {
             const ImVec4 bright = col(th.text);
@@ -9337,8 +9348,13 @@ void draw_controller_config_view(LauncherModel* m, const LauncherTheme& th) {
                     float w = ImGui::CalcTextSize(spec.buttons[i].label).x + px(20.0f);
                     if (w > label_col_w) label_col_w = w;
                 }
-                const float chip_w = px(112.0f);
                 const float chip_gap = px(6.0f);
+                // Three columns of these must fit: a narrow window gets
+                // narrower chips instead of a last one cut off at the edge.
+                const float col_room = ImGui::GetContentRegionAvail().x / LNG_PSX_GAMEPAD_BIND_COLS -
+                                       2.0f * ImGui::GetStyle().CellPadding.x;
+                const float chip_w = std::max(px(84.0f), std::min(px(112.0f),
+                    std::floor((col_room - label_col_w - chip_gap - px(16.0f)) * 0.5f)));
                 // Duplicate-bind detection across this player's table, both
                 // slots. Duplicates stay ALLOWED (one key on two inputs is a
                 // legitimate choice); the warn colour just makes an accidental
@@ -19208,7 +19224,37 @@ std::string asset(const char* rel) {
 } // namespace
 
 #undef Checkbox
+#undef Button
 namespace ImGui {
+static bool RuiButton(const char* label, const ImVec2& size) {
+    ImFont* face = g_shell_button;
+    const char* end = FindRenderedTextEnd(label);
+    if (!face || end == label) return Button(label, size);
+    // A sign the face has no picture for, or a label too wide for the button
+    // it was measured into, stays in the body font.
+    for (const char* s = label; face && s < end;) {
+        unsigned int c = 0;
+        s += ImTextCharFromUtf8(&c, s, end);
+        if (!face->FindGlyphNoFallback((ImWchar)c)) face = nullptr;
+    }
+    // A button measured for the body font takes the label a little smaller.
+    float wide = 0.0f, fit = 1.0f;
+    if (face) wide = face->CalcTextSizeA(face->FontSize, FLT_MAX, 0.0f, label, end).x;
+    if (size.x > 0.0f && wide > size.x - px(12.0f)) fit = (size.x - px(12.0f)) / wide;
+    if (!face || fit < 0.8f) return Button(label, size);
+    // Its height stays the body font's, so a row of controls still lines up.
+    const ImVec2 at(size.x, size.y != 0.0f ? size.y : GetFrameHeight());
+    ImVec2 pad = GetStyle().FramePadding;
+    if (size.x > 0.0f) pad.x = std::min(pad.x, std::max(0.0f, std::floor((size.x - wide * fit) * 0.5f)));
+    PushStyleVar(ImGuiStyleVar_FramePadding, pad);
+    face->Scale = fit;
+    PushFont(face);
+    const bool pressed = Button(label, at);
+    PopFont();
+    face->Scale = 1.0f;
+    PopStyleVar();
+    return pressed;
+}
 static bool RuiCheckbox(const char* label, bool* on) {
     if (!shell_on()) return Checkbox(label, on);
     const LauncherTheme& th = *g_th;
@@ -19284,7 +19330,7 @@ extern "C" int recomp_launcher_run_loading(const char* window_title,
 #endif
     LauncherTexture cover = launcher_texture_load(asset(game && game->boxart_path ?
         game->boxart_path : "assets/img/boxart.tga").c_str());
-    const auto font = asset("assets/fonts/LatoLatin-Regular.ttf");
+    const auto font = shell_text_font();
     const auto japanese = asset("assets/fonts/NotoSansJP-Subset.ttf");
     const auto symbols = asset("assets/fonts/NotoSansSymbols2-Regular.ttf");
     const auto emoji = asset("assets/fonts/OpenMoji-black-glyf.ttf");
@@ -19521,7 +19567,7 @@ extern "C" LngAction launcher_backend_run(LauncherPlatform* p,
                              "flags fall back to the emoji provider\n");
     launcher_boot_timing_mark("rui:textures_loaded");
 
-    std::string font_path = asset("assets/fonts/LatoLatin-Regular.ttf");
+    std::string font_path = shell_text_font();
     // Optional Japanese subset, merged over the Latin base when present (PMS-J).
     // Games that don't ship it stay Latin-only (fopen in apply_scale fails
     // silently), so this path is inert for every other console.

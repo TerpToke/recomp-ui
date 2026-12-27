@@ -158,13 +158,15 @@ void build_fonts(const RecompUiPsxTitleRows *title, float px) {
     ImGuiIO &io = ImGui::GetIO();
     io.Fonts->Clear();
     free_font_files();
-    add_font("fonts/LatoLatin-Regular.ttf", px);
+    const LauncherShell *shell = launcher_theme_game_shell();
+    const bool skinned = std::strcmp(shell->style, "expedition") == 0;
+    if (!skinned || !shell->text_font[0] || !add_font(shell->text_font, px))
+        add_font("fonts/LatoLatin-Regular.ttf", px);
     // Then the title's own fonts (its HUD keeps the ones it asks for).
     if (title && title->hud_setup) title->hud_setup(title->context, io.Fonts);
     g_font_px = px;
 
-    const LauncherShell *shell = launcher_theme_game_shell();
-    if (std::strcmp(shell->style, "expedition") != 0) {
+    if (!skinned) {
         recomp_runtime_ui_set_skin(nullptr);
         return;
     }
@@ -175,7 +177,8 @@ void build_fonts(const RecompUiPsxTitleRows *title, float px) {
     RecompRuntimeUiSkin skin;
     skin.title = add_font(shell->display_font, std::round(skin.kTitlePx * scale), kRanges);
     skin.kicker = add_font(shell->kicker_font, std::round(skin.kKickerPx * scale), kRanges);
-    skin.bold = add_font("fonts/LatoLatin-Bold.ttf", std::round(skin.kBoldPx * scale), kRanges);
+    skin.bold = shell->bold_font[0] ? add_font(shell->bold_font, std::round(skin.kBoldPx * scale), kRanges) : nullptr;
+    if (!skin.bold) skin.bold = add_font("fonts/LatoLatin-Bold.ttf", std::round(skin.kBoldPx * scale), kRanges);
     skin.heading = shell->menu_title[0] ? shell->menu_title : nullptr;
     skin.kicker_text = shell->menu_kicker[0] ? shell->menu_kicker : nullptr;
     const Picture logo = load_picture(shell->logo, (int)(skin.kLogoH * scale + 0.5f));

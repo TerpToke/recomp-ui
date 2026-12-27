@@ -26,6 +26,8 @@ ImFont* g_shell_brand = nullptr;      // the brand name and PLAY
 ImFont* g_shell_kicker = nullptr;     // the handwritten line over the headline
 ImFont* g_shell_kicker_sm = nullptr;  // the handwritten line under the brand
 ImFont* g_shell_bold = nullptr;       // tabs and card headings
+ImFont* g_shell_strong = nullptr;     // bold body text: setting names, lead words
+ImFont* g_shell_button = nullptr;     // button labels, when the title names a heading font
 
 bool shell_on() {
     return std::strcmp(launcher_theme_game_shell()->style, "expedition") == 0;
@@ -44,6 +46,7 @@ bool shell_file_exists(const std::string& path) {
 
 static void shell_add_fonts(float density) {
     g_shell_display = g_shell_brand = g_shell_kicker = g_shell_kicker_sm = g_shell_bold = nullptr;
+    g_shell_strong = g_shell_button = nullptr;
     if (!shell_on()) return;
     const LauncherShell* s = launcher_theme_game_shell();
     static const ImWchar kShellRanges[] = {0x0020, 0x00FF, 0x2010, 0x2027, 0};
@@ -65,7 +68,33 @@ static void shell_add_fonts(float density) {
         g_shell_kicker = add(kicker, 30.0f);
         g_shell_kicker_sm = add(kicker, 20.0f);
     }
-    g_shell_bold = add(asset("assets/fonts/LatoLatin-Bold.ttf"), 17.0f);
+    if (s->bold_font[0]) g_shell_strong = add(shell_asset(s->bold_font), 17.0f);
+    if (!g_shell_strong) g_shell_strong = add(asset("assets/fonts/LatoLatin-Bold.ttf"), 17.0f);
+    if (s->heading_font[0]) g_shell_button = add(shell_asset(s->heading_font), 17.0f);
+    g_shell_bold = g_shell_button ? g_shell_button : g_shell_strong;
+}
+
+// Handwritten faces often sit high or low in their line. When the title names a
+// heading font, its capitals (and the display font's) are moved to the middle of
+// the line, so labels are centred in buttons. Run once, after the atlas is built.
+static void shell_center_headings() {
+    if (!g_shell_button) return;
+    for (ImFont* f : {g_shell_button, g_shell_display, g_shell_brand}) {
+        const ImFontGlyph* h = f ? f->FindGlyphNoFallback((ImWchar)'H') : nullptr;
+        if (!h) continue;
+        const float move = f->FontSize * 0.5f - (h->Y0 + h->Y1) * 0.5f;
+        for (ImFontGlyph& g : f->Glyphs) { g.Y0 += move; g.Y1 += move; }
+    }
+}
+
+// The body font's file: the title's own when it names one that is there.
+static std::string shell_text_font() {
+    const LauncherShell* s = launcher_theme_game_shell();
+    if (shell_on() && s->text_font[0]) {
+        const std::string own = shell_asset(s->text_font);
+        if (shell_file_exists(own)) return own;
+    }
+    return asset("assets/fonts/LatoLatin-Regular.ttf");
 }
 
 // Draws `text` at `p` in `font` (the current font when null); returns its size.
@@ -1902,14 +1931,14 @@ float shell_news_height(const LauncherNews* news, float w, int lines, bool draw,
         const std::string line = news->line[i];
         const size_t colon = line.find(':');
         const std::string lead = colon == std::string::npos ? "" : line.substr(0, colon + 1);
-        const float lead_w = lead.empty() ? 0.0f : shell_text_size(g_shell_bold, lead.c_str()).x + px(6.0f);
+        const float lead_w = lead.empty() ? 0.0f : shell_text_size(g_shell_strong, lead.c_str()).x + px(6.0f);
         std::string rest = colon == std::string::npos ? line : line.substr(colon + 1);
         while (!rest.empty() && rest[0] == ' ') rest.erase(0, 1);
         if (draw) {   // a small gold diamond, as the map's stamps
             const ImVec2 c(o.x + pad + px(4.0f), y + line_h * 0.5f);
             const float r = px(4.0f);
             dl->AddQuadFilled(ImVec2(c.x, c.y - r), ImVec2(c.x + r, c.y), ImVec2(c.x, c.y + r), ImVec2(c.x - r, c.y), imcol(th.accent2));
-            if (!lead.empty()) shell_text(dl, g_shell_bold, ImVec2(o.x + pad + text_x, y), imcol(th.text), lead.c_str());
+            if (!lead.empty()) shell_text(dl, g_shell_strong, ImVec2(o.x + pad + text_x, y), imcol(th.text), lead.c_str());
         }
         // The words run on after the lead, then under it.
         float room = inner - text_x - lead_w, x = o.x + pad + text_x + lead_w;
@@ -2324,7 +2353,16 @@ void shell_draw_card_column(LauncherModel* m, const LauncherTheme& th, int slot,
     char heading[48];
     snprintf(heading, sizeof heading, "%s %d", ui_text("Memory Card"), slot + 1);
     float y = ap.y + px(2.0f);
-    y += shell_text(dl, g_shell_display, ImVec2(tx, y), imcol(th.text), heading, nullptr, 0.52f).y + px(2.0f);
+    // Browse and New sit top right. In a narrow window they give up their spare
+    // width first, then the heading shrinks to what is left beside them.
+    const float bh = px(34.0f), right = o.x + w - pad;
+    const ImVec2 full = shell_text_size(g_shell_display, heading, nullptr, 0.52f);
+    const auto room = [&](float each) { return right - each * 2.0f - px(th.spacing_sm) - px(14.0f) - tx; };
+    float bw = px(108.0f);
+    if (full.x > room(bw)) bw = std::max(px(76.0f), bw - (full.x - room(bw)) * 0.5f);
+    const float fit = std::min(1.0f, std::max(0.5f, room(bw) / full.x));
+    shell_text(dl, g_shell_display, ImVec2(tx, y + full.y * (1.0f - fit) * 0.5f), imcol(th.text), heading, nullptr, 0.52f * fit);
+    y += full.y + px(2.0f);
     const uint16_t bits = file.valid ? file.occupied : 0;   // no card read: nothing to show as used
     int used = 0;
     for (int i = 0; i < 15; ++i) used += (bits >> i) & 1;
@@ -2343,8 +2381,7 @@ void shell_draw_card_column(LauncherModel* m, const LauncherTheme& th, int slot,
         ImGui::SetTooltip("%s", ui_text("Off: the game finds this slot empty. The file is kept."));
 
     // Browse and New, top right.
-    const float bw = px(108.0f), bh = px(34.0f);
-    ImGui::SetCursorScreenPos(ImVec2(o.x + w - pad - bw * 2.0f - px(th.spacing_sm), ap.y));
+    ImGui::SetCursorScreenPos(ImVec2(right - bw * 2.0f - px(th.spacing_sm), ap.y));
     ImGui::BeginDisabled(m->in_session);
     memcard_browse_new(m, th, slot, bw, bh);
     ImGui::EndDisabled();
@@ -2404,11 +2441,11 @@ void shell_draw_card_column(LauncherModel* m, const LauncherTheme& th, int slot,
         if (ours && total > 0 && game.found && game.slot == slot)
             snprintf(right, sizeof right, "%d %s %d %s", done, ui_text("of"), total, ui_text(unit));
         if (right[0]) {
-            const ImVec2 rs = shell_text_size(g_shell_bold, right);
-            shell_text(dl, g_shell_bold, ImVec2(rx - rs.x, y + (rh - px(6.0f) - rs.y) * 0.5f), imcol(th.accent, body_alpha), right);
+            const ImVec2 rs = shell_text_size(g_shell_strong, right);
+            shell_text(dl, g_shell_strong, ImVec2(rx - rs.x, y + (rh - px(6.0f) - rs.y) * 0.5f), imcol(th.accent, body_alpha), right);
             rx -= rs.x + px(18.0f);
         }
-        shell_text(dl, g_shell_bold, ImVec2(lx, ty), imcol(th.text, body_alpha),
+        shell_text(dl, g_shell_strong, ImVec2(lx, ty), imcol(th.text, body_alpha),
                    shell_fit_text(e.title.c_str(), rx - lx).c_str());
         char meta[96];
         snprintf(meta, sizeof meta, "%u %s  \xC2\xB7  %s", e.blocks, ui_text(e.blocks == 1 ? "block" : "blocks"), e.name.c_str());

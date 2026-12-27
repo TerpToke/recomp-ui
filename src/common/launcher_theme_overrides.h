@@ -93,6 +93,13 @@ const LauncherSound* launcher_theme_game_sound(void);
 //   icon         = img/icon.png              ; square mark beside the brand
 //   display_font = fonts/LilitaOne-Regular.ttf
 //   kicker_font  = fonts/Caveat-VariableFont_wght.ttf
+//   text_font    = fonts/Nunito-Medium.ttf   ; body text, here and in the in-game
+//                                            ; menu (default: LatoLatin-Regular)
+//   bold_font    = fonts/Nunito-Bold.ttf     ; its bold: setting names and lead
+//                                            ; words (default: LatoLatin-Bold)
+//   heading_font = fonts/Grandstander-Bold.ttf ; tabs, card headings and buttons
+//                                            ; (default: tabs and headings take
+//                                            ; bold_font, buttons the body text)
 //   brand        = Smashing!                 ; name in the header (default: game name)
 //   kicker       = Animal Adventures · Recompiled   ; line under the brand
 //   headline     = The Wild Thornberrys | Animal Adventures   ; | breaks a line
@@ -131,6 +138,7 @@ const LauncherSound* launcher_theme_game_sound(void);
 typedef struct {
     char style[16];
     char scene[96], logo[96], icon[96], display_font[96], kicker_font[96];
+    char text_font[96], bold_font[96], heading_font[96];
     char brand[48], kicker[96], headline[128];
     char menu_title[32], menu_kicker[64];
     char best_resolution[64];
