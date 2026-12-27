@@ -207,6 +207,10 @@ void shell_image_fit(ImDrawList* dl, const LauncherTexture& t, ImVec2 mn, ImVec2
 // A page of rows and small print gets the soft scene, darker still.
 int shell_active_tab(const LauncherModel* m);
 bool shell_scene_calm(const LauncherModel* m);
+// The title shows its scene on the Play page in place of a framed cover.
+bool shell_scene_is_cover() {
+    return g_shell_art.scene.id && std::strcmp(launcher_theme_game_shell()->cover, "none") == 0;
+}
 void shell_draw_scene(const LauncherModel* m, const LauncherTheme& th, ImVec2 pos, ImVec2 size) {
     shell_load_art();
     if (!g_shell_art.scene.id) return;
@@ -219,6 +223,20 @@ void shell_draw_scene(const LauncherModel* m, const LauncherTheme& th, ImVec2 po
     if (calm > 0.0f) {
         shell_image_cover(dl, g_shell_art.calm, pos, mx, imcol(lng_rgba(1, 1, 1, 1), calm));
         dl->AddRectFilled(pos, mx, imcol(bg, 0.45f * calm));
+    }
+    if (shell_scene_is_cover() && calm < 1.0f) {
+        // The picture is the page: dark only under the words on the left, and a
+        // little along the top and bottom. A page fading in brings its own dark.
+        const float k = 1.0f - calm, words = pos.x + size.x * 0.24f, clear = pos.x + size.x * 0.52f;
+        const float low = 0.45f * calm;
+        dl->AddRectFilledMultiColor(pos, ImVec2(words, mx.y), imcol(bg, 0.86f), imcol(bg, 0.72f), imcol(bg, 0.72f), imcol(bg, 0.86f));
+        dl->AddRectFilledMultiColor(ImVec2(words, pos.y), ImVec2(clear, mx.y), imcol(bg, 0.72f), imcol(bg, low), imcol(bg, low), imcol(bg, 0.72f));
+        if (low > 0.0f) dl->AddRectFilled(ImVec2(clear, pos.y), mx, imcol(bg, low));
+        const float top = size.y * 0.16f, foot = size.y * 0.20f;
+        dl->AddRectFilledMultiColor(pos, ImVec2(mx.x, pos.y + top), imcol(bg, 0.85f), imcol(bg, 0.85f), imcol(bg, 0.0f), imcol(bg, 0.0f));
+        dl->AddRectFilledMultiColor(ImVec2(pos.x, mx.y - foot), mx, imcol(bg, 0.0f), imcol(bg, 0.0f),
+                                    imcol(bg, 0.9f - 0.3f * k), imcol(bg, 0.9f - 0.3f * k));
+        return;
     }
     const float mid = pos.x + size.x * 0.62f;
     dl->AddRectFilledMultiColor(pos, ImVec2(mid, mx.y), imcol(bg, 0.94f), imcol(bg, 0.72f),
@@ -2107,7 +2125,7 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     // the column the cards below fill. The logo stands in
     // for the cover only while the right column shows neither a map nor a
     // cover (the disc is still to choose), so the page never shows its mark twice.
-    const bool show_logo = g_shell_art.logo.id && (disc_panel || (!has_map && !g_boxart.id));
+    const bool show_logo = g_shell_art.logo.id && (disc_panel || (!has_map && (!g_boxart.id || shell_scene_is_cover())));
     int total = 0, done_total = 0;
     for (int i = 0; i < map->stop_count; ++i) {
         total += map->stops[i].flag_count;
@@ -2267,7 +2285,7 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
         const ImVec2 ns = ImGui::CalcTextSize(note);
         if (ns.x <= note_w) dl->AddText(ImVec2(mb.x - ns.x, cy + px(6.0f)), imcol(th.text_muted), note);
         shell_draw_stop_chips(m, th, ImVec2(ma.x, cy + caption_h), mw);
-    } else {
+    } else if (!shell_scene_is_cover()) {
         // The frame follows the cover's shape, so its margin is even, and sits
         // level with the title and PLAY beside it at any window height.
         const float fx0 = right_x + px(6.0f), fx1 = o.x + avail.x - px(6.0f), in = px(kShellCoverInset);
@@ -2280,8 +2298,10 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     // Along the bottom: the save, and the picture preset beside it.
     shell_draw_save_card(m, th, ImVec2(o.x, bottom_y), left_w, bottom_h);
     if (psx_preset_available(m)) {
-        ImGui::SetCursorScreenPos(ImVec2(right_x, bottom_y));
-        shell_draw_picture_card(m, th, right_w);
+        // Over the scene it is no wider than it needs, so more of it shows.
+        const float pw = shell_scene_is_cover() ? std::min(right_w, px(560.0f)) : right_w;
+        ImGui::SetCursorScreenPos(ImVec2(right_x + right_w - pw, bottom_y));
+        shell_draw_picture_card(m, th, pw);
     }
     ImGui::SetCursorScreenPos(ImVec2(o.x, bottom_y));
     ImGui::Dummy(ImVec2(avail.x, bottom_h));

@@ -90,6 +90,9 @@ const LauncherSound* launcher_theme_game_sound(void);
 //   style        = expedition                ; the only layout so far
 //   scene        = img/scene.jpg             ; full-window background art
 //   logo         = img/logo.png              ; the Play page's logo
+//   cover        = none                      ; no cover on the Play page: the scene
+//                                            ; is its picture, drawn bright on the
+//                                            ; right (default: the cover is framed)
 //   icon         = img/icon.png              ; square mark beside the brand
 //   display_font = fonts/LilitaOne-Regular.ttf
 //   kicker_font  = fonts/Caveat-VariableFont_wght.ttf
@@ -143,6 +146,7 @@ typedef struct {
     char menu_title[32], menu_kicker[64];
     char best_resolution[64];
     char frame[16];
+    char cover[8];
     char window[24], window_min[24], window_fill[8];
     char display_mods[192];
     char general_mods[192];
