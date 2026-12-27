@@ -210,6 +210,20 @@ static int test_shell_text_scale(void) {
     return ok;
 }
 
+static int test_shell_scene_shade(void) {
+    LauncherTheme t;
+    launcher_theme_load_game_overrides(NULL);
+    int ok = expect(launcher_theme_game_scene_shade() == 1.0f, "[shell] scene_shade unset");
+    ok &= expect(corners_of("[shell]\nstyle = expedition\nscene_shade = 0.5 ; lighter\n", &t) &&
+                 launcher_theme_game_scene_shade() == 0.5f, "[shell] scene_shade");
+    static const char* const bad[] = {"[shell]\nstyle = expedition\nscene_shade = 0\n", "[shell]\nstyle = expedition\nscene_shade = 2\n",
+                                      "[shell]\nstyle = expedition\nscene_shade = 0.5x\n", "[shell]\nscene_shade = 0.5\n"};
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; ++i)
+        ok &= expect(corners_of(bad[i], &t) && launcher_theme_game_scene_shade() == 1.0f, bad[i]);
+    launcher_theme_load_game_overrides(NULL);
+    return ok;
+}
+
 static int test_play_sound(void) {
     LauncherSound s;
     int ok = 1;
@@ -318,6 +332,7 @@ int main(void) {
     ok &= test_shell_display_mods();
     ok &= test_shell_corners();
     ok &= test_shell_text_scale();
+    ok &= test_shell_scene_shade();
     ok &= test_update_section();
     ok &= test_shell_frame();
     ok &= test_shell_window();

@@ -234,16 +234,19 @@ void shell_draw_scene(const LauncherModel* m, const LauncherTheme& th, ImVec2 po
         shell_image_cover(dl, g_shell_art.calm, pos, mx, imcol(lng_rgba(1, 1, 1, 1), calm));
         dl->AddRectFilled(pos, mx, imcol(bg, 0.45f * calm));
     }
+    // [shell] scene_shade lightens all of it; small print gives back half.
+    const float shade = launcher_theme_game_scene_shade();
+    const float k = shade + (1.0f - shade) * 0.5f * calm;
     const float mid = pos.x + size.x * 0.62f;
-    dl->AddRectFilledMultiColor(pos, ImVec2(mid, mx.y), imcol(bg, 0.94f), imcol(bg, 0.72f),
-                                imcol(bg, 0.72f), imcol(bg, 0.94f));
-    dl->AddRectFilledMultiColor(ImVec2(mid, pos.y), mx, imcol(bg, 0.72f), imcol(bg, 0.50f),
-                                imcol(bg, 0.50f), imcol(bg, 0.72f));
+    dl->AddRectFilledMultiColor(pos, ImVec2(mid, mx.y), imcol(bg, 0.94f * k), imcol(bg, 0.72f * k),
+                                imcol(bg, 0.72f * k), imcol(bg, 0.94f * k));
+    dl->AddRectFilledMultiColor(ImVec2(mid, pos.y), mx, imcol(bg, 0.72f * k), imcol(bg, 0.50f * k),
+                                imcol(bg, 0.50f * k), imcol(bg, 0.72f * k));
     const float band = size.y * 0.22f;
-    dl->AddRectFilledMultiColor(pos, ImVec2(mx.x, pos.y + band), imcol(bg, 0.85f), imcol(bg, 0.85f),
+    dl->AddRectFilledMultiColor(pos, ImVec2(mx.x, pos.y + band), imcol(bg, 0.85f * k), imcol(bg, 0.85f * k),
                                 imcol(bg, 0.0f), imcol(bg, 0.0f));
     dl->AddRectFilledMultiColor(ImVec2(pos.x, mx.y - band), mx, imcol(bg, 0.0f), imcol(bg, 0.0f),
-                                imcol(bg, 0.9f), imcol(bg, 0.9f));
+                                imcol(bg, 0.9f * k), imcol(bg, 0.9f * k));
 }
 
 // ---- tabs -----------------------------------------------------------------
@@ -2151,7 +2154,17 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     auto column = [&](float y, bool draw) -> float {   // laid out twice: to measure, then to draw centred
         auto put = [&](ImFont* f, float at, ImU32 c, const char* t, const char* e = nullptr, float k = 1.0f) {
             const ImVec2 size = shell_text_size(f, t, e, k);
-            return draw ? shell_text(dl, f, ImVec2(o.x + std::floor((left_w - size.x) * 0.5f), at), c, t, e, k) : size;
+            if (!draw) return size;
+            const ImVec2 p(o.x + std::floor((left_w - size.x) * 0.5f), at);
+            // Over a lightened scene the words carry their own soft shadow.
+            if (g_shell_art.scene.id && launcher_theme_game_scene_shade() < 1.0f) {
+                for (const auto& ring : {ImVec2(px(1.5f), 0.34f), ImVec2(px(3.5f), 0.16f)})
+                    for (int i = 0; i < 12; ++i) {
+                        const float a = (float)i * (6.2831853f / 12.0f);
+                        shell_text(dl, f, ImVec2(p.x + std::cos(a) * ring.x, p.y + std::sin(a) * ring.x), imcol(th.background, ring.y), t, e, k);
+                    }
+            }
+            return shell_text(dl, f, p, c, t, e, k);
         };
         if (show_logo) {
             const float lw = std::min(left_w, px(360.0f)), lh = px(150.0f);
@@ -2214,6 +2227,11 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     float skip_x = shell_checkbox_centred(skip_row ? skip_text : ui_text("Record replay"), left_w);
     if (skip_row && replay_row)   // side by side: half of what the second adds
         skip_x = std::max(0.0f, skip_x - (px(24.0f + 12.0f) + ui_switch::width(px(20.0f)) + ImGui::CalcTextSize(ui_text("Record replay")).x) * 0.5f);
+    if ((skip_row || replay_row) && g_shell_art.scene.id && launcher_theme_game_scene_shade() < 1.0f) {
+        const float pad = px(14.0f), h = ImGui::GetFrameHeight();   // a lightened scene is too busy for small print
+        dl->AddRectFilled(ImVec2(o.x + skip_x - pad, y - px(3.0f)), ImVec2(o.x + left_w - skip_x + pad, y + h + px(3.0f)),
+                          imcol(th.panel, 0.82f), h * 0.5f + px(3.0f));
+    }
     ImGui::SetCursorScreenPos(ImVec2(o.x + skip_x, y));
     if (skip_row) {
         bool skip = m->s.skip_launcher != 0;

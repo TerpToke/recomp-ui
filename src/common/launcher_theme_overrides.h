@@ -89,6 +89,9 @@ const LauncherSound* launcher_theme_game_sound(void);
 //   [shell]
 //   style        = expedition                ; the only layout so far
 //   scene        = img/scene.jpg             ; full-window background art
+//   scene_shade  = 0.5                       ; how much of the usual darkening the
+//                                            ; scene gets, 0.2 to 1 (default 1).
+//                                            ; Pages of small print keep more
 //   logo         = img/logo.png              ; the Play page's logo
 //   icon         = img/icon.png              ; square mark beside the brand
 //   display_font = fonts/LilitaOne-Regular.ttf
@@ -153,6 +156,7 @@ typedef struct {
     char hide_settings[256];
     char corners[8];
     char text_scale[8];
+    char scene_shade[8];
 } LauncherShell;
 
 int launcher_shell_parse(const char* text, LauncherShell* out);
@@ -173,6 +177,8 @@ int launcher_theme_game_wants_frameless(void);
 float launcher_theme_game_corners(void);
 /* [shell] text_scale, or 1 when unset, malformed or out of range. */
 float launcher_theme_game_text_scale(void);
+/* [shell] scene_shade, or 1 when unset, malformed or out of range. */
+float launcher_theme_game_scene_shade(void);
 /* [shell] window, window_min and window_fill, each left unchanged when absent
  * or malformed (sizes are WxH in logical units, fill a percent). Returns
  * nonzero when the title set any of them. */
