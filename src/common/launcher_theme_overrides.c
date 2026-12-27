@@ -324,6 +324,7 @@ static int shell_entry(const char* line, const char* end, LauncherShell* out) {
         {"best_mods", out->best_mods, sizeof out->best_mods, 0},
         {"hide_settings", out->hide_settings, sizeof out->hide_settings, 0},
         {"corners", out->corners, sizeof out->corners, 0},
+        {"text_scale", out->text_scale, sizeof out->text_scale, 0},
     };
     for (size_t i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
         if (klen != strlen(keys[i].key) || strncmp(kb, keys[i].key, klen) != 0) continue;
@@ -374,6 +375,13 @@ float launcher_theme_game_corners(void) {
     char* end = NULL;
     const float v = strtof(g_game_shell.corners, &end);
     return *end == '\0' && v >= 0.0f && v <= 32.0f ? v : -1.0f;
+}
+
+float launcher_theme_game_text_scale(void) {
+    if (!g_game_shell.style[0] || !g_game_shell.text_scale[0]) return 1.0f;
+    char* end = NULL;
+    const float v = strtof(g_game_shell.text_scale, &end);
+    return *end == '\0' && v >= 0.8f && v <= 1.25f ? v : 1.0f;
 }
 
 int launcher_theme_game_display_mod(const char* package) {

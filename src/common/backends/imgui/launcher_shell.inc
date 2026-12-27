@@ -68,7 +68,7 @@ static void shell_add_fonts(float density) {
         g_shell_kicker = add(kicker, 30.0f);
         g_shell_kicker_sm = add(kicker, 20.0f);
     }
-    if (s->bold_font[0]) g_shell_strong = add(shell_asset(s->bold_font), 17.0f);
+    if (s->bold_font[0]) g_shell_strong = add(shell_asset(s->bold_font), 17.0f * launcher_theme_game_text_scale());
     if (!g_shell_strong) g_shell_strong = add(asset("assets/fonts/LatoLatin-Bold.ttf"), 17.0f);
     if (s->heading_font[0]) g_shell_button = add(shell_asset(s->heading_font), 17.0f);
     g_shell_bold = g_shell_button ? g_shell_button : g_shell_strong;
@@ -84,6 +84,20 @@ static void shell_center_headings() {
         if (!h) continue;
         const float move = f->FontSize * 0.5f - (h->Y0 + h->Y1) * 0.5f;
         for (ImFontGlyph& g : f->Glyphs) { g.Y0 += move; g.Y1 += move; }
+    }
+}
+
+// [shell] text_scale: the body face and its bold were built this much larger;
+// they keep the line height the layout expects. Run once, after the build.
+static void shell_fit_text_scale(ImFont* body) {
+    const LauncherShell* s = launcher_theme_game_shell();
+    const float k = launcher_theme_game_text_scale();
+    if (!shell_on() || k == 1.0f) return;
+    for (ImFont* f : {s->text_font[0] ? body : nullptr, s->bold_font[0] ? g_shell_strong : nullptr}) {
+        if (!f) continue;
+        const float line = f->FontSize / k, up = (f->FontSize - line) * 0.5f;
+        for (ImFontGlyph& g : f->Glyphs) { g.Y0 -= up; g.Y1 -= up; }
+        f->FontSize = line;
     }
 }
 

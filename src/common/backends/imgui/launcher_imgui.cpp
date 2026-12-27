@@ -1712,6 +1712,7 @@ static ui_ambient::Style ambient_style(const LauncherTheme& th) {
 static void apply_theme_style(const LauncherTheme& th);
 static void shell_add_fonts(float density);   // launcher_shell.inc
 static void shell_center_headings();
+static void shell_fit_text_scale(ImFont* body);
 extern ImFont* g_shell_button;
 void apply_scale(const LauncherTheme& th, float scale, const char* font_path,
                  const char* jp_font_path, const char* symbols_font_path,
@@ -1736,7 +1737,8 @@ void apply_scale(const LauncherTheme& th, float scale, const char* font_path,
     bool loaded = false;
     ImFont* base_font = nullptr;
     if (font_path && font_path[0]) {
-        base_font = io.Fonts->AddFontFromFileTTF(font_path, body, &cfg, kRanges);
+        const float grow = launcher_theme_game_shell()->text_font[0] ? launcher_theme_game_text_scale() : 1.0f;
+        base_font = io.Fonts->AddFontFromFileTTF(font_path, body * grow, &cfg, kRanges);
         loaded = base_font != nullptr;
     }
     if (!loaded) { cfg.SizePixels = body; base_font = io.Fonts->AddFontDefault(&cfg); }
@@ -1790,6 +1792,7 @@ void apply_scale(const LauncherTheme& th, float scale, const char* font_path,
     emoji_atlas_reserve(io.Fonts, base_font, body);
     io.Fonts->Build();
     shell_center_headings();
+    if (loaded) shell_fit_text_scale(base_font);
     emoji_atlas_blit(io.Fonts);
     g_emoji_atlas_dirty = false;
     {

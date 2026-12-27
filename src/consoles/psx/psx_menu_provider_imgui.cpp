@@ -160,8 +160,9 @@ void build_fonts(const RecompUiPsxTitleRows *title, float px) {
     free_font_files();
     const LauncherShell *shell = launcher_theme_game_shell();
     const bool skinned = std::strcmp(shell->style, "expedition") == 0;
-    if (!skinned || !shell->text_font[0] || !add_font(shell->text_font, px))
-        add_font("fonts/LatoLatin-Regular.ttf", px);
+    const float grow = launcher_theme_game_text_scale();
+    ImFont *own_text = skinned && shell->text_font[0] ? add_font(shell->text_font, px * grow) : nullptr;
+    if (!own_text) add_font("fonts/LatoLatin-Regular.ttf", px);
     // Then the title's own fonts (its HUD keeps the ones it asks for).
     if (title && title->hud_setup) title->hud_setup(title->context, io.Fonts);
     g_font_px = px;
@@ -177,13 +178,21 @@ void build_fonts(const RecompUiPsxTitleRows *title, float px) {
     RecompRuntimeUiSkin skin;
     skin.title = add_font(shell->display_font, std::round(skin.kTitlePx * scale), kRanges);
     skin.kicker = add_font(shell->kicker_font, std::round(skin.kKickerPx * scale), kRanges);
-    skin.bold = shell->bold_font[0] ? add_font(shell->bold_font, std::round(skin.kBoldPx * scale), kRanges) : nullptr;
+    ImFont *own_bold = shell->bold_font[0] ? add_font(shell->bold_font, std::round(skin.kBoldPx * scale) * grow, kRanges) : nullptr;
+    skin.bold = own_bold;
     if (!skin.bold) skin.bold = add_font("fonts/LatoLatin-Bold.ttf", std::round(skin.kBoldPx * scale), kRanges);
     skin.heading = shell->menu_title[0] ? shell->menu_title : nullptr;
     skin.kicker_text = shell->menu_kicker[0] ? shell->menu_kicker : nullptr;
     const Picture logo = load_picture(shell->logo, (int)(skin.kLogoH * scale + 0.5f));
     const Picture scene = load_picture(shell->scene, 200, 5.0f);   // only ever seen faintly
     io.Fonts->Build();
+    // [shell] text_scale: larger letters in the lines the layout expects.
+    for (ImFont *f : {own_text, own_bold}) {
+        if (!f || grow == 1.0f) continue;
+        const float line = f->FontSize / grow, up = (f->FontSize - line) * 0.5f;
+        for (ImFontGlyph &g : f->Glyphs) { g.Y0 -= up; g.Y1 -= up; }
+        f->FontSize = line;
+    }
     skin.logo = place_picture(logo);
     skin.scene = place_picture(scene);
     recomp_runtime_ui_set_skin(&skin);

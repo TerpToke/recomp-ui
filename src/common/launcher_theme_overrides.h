@@ -97,6 +97,9 @@ const LauncherSound* launcher_theme_game_sound(void);
 //                                            ; menu (default: LatoLatin-Regular)
 //   bold_font    = fonts/Nunito-Bold.ttf     ; its bold: setting names and lead
 //                                            ; words (default: LatoLatin-Bold)
+//   text_scale   = 1.1                       ; text_font and bold_font drawn this
+//                                            ; much larger in the same lines, for
+//                                            ; a face that runs small (0.8 to 1.25)
 //   heading_font = fonts/Grandstander-Bold.ttf ; tabs, card headings and buttons
 //                                            ; (default: tabs and headings take
 //                                            ; bold_font, buttons the body text)
@@ -149,6 +152,7 @@ typedef struct {
     char best_mods[192];
     char hide_settings[256];
     char corners[8];
+    char text_scale[8];
 } LauncherShell;
 
 int launcher_shell_parse(const char* text, LauncherShell* out);
@@ -167,6 +171,8 @@ int launcher_theme_game_wants_frameless(void);
 /* [shell] corners, in logical units, or -1 when unset, malformed or out of
  * range. launcher_theme_apply_game_overrides also puts it in the theme's radii. */
 float launcher_theme_game_corners(void);
+/* [shell] text_scale, or 1 when unset, malformed or out of range. */
+float launcher_theme_game_text_scale(void);
 /* [shell] window, window_min and window_fill, each left unchanged when absent
  * or malformed (sizes are WxH in logical units, fill a percent). Returns
  * nonzero when the title set any of them. */
