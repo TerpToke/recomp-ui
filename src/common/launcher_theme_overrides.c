@@ -316,7 +316,6 @@ static int shell_entry(const char* line, const char* end, LauncherShell* out) {
         {"menu_kicker", out->menu_kicker, sizeof out->menu_kicker, 0},
         {"best_resolution", out->best_resolution, sizeof out->best_resolution, 0},
         {"frame", out->frame, sizeof out->frame, 0},
-        {"cover", out->cover, sizeof out->cover, 0},
         {"window", out->window, sizeof out->window, 0},
         {"window_min", out->window_min, sizeof out->window_min, 0},
         {"window_fill", out->window_fill, sizeof out->window_fill, 0},

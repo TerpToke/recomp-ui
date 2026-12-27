@@ -119,8 +119,8 @@ static int test_update_section(void) {
 
 static int test_shell_frame(void) {
     LauncherShell s;
-    launcher_shell_parse("[shell]\nstyle = expedition\nframe = borderless\ncover = none\n", &s);
-    return expect(strcmp(s.frame, "borderless") == 0 && strcmp(s.cover, "none") == 0, "[shell] frame, cover");
+    launcher_shell_parse("[shell]\nstyle = expedition\nframe = borderless\n", &s);
+    return expect(strcmp(s.frame, "borderless") == 0, "[shell] frame");
 }
 
 static int test_shell_fonts(void) {
