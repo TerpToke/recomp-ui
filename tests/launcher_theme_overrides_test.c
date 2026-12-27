@@ -224,6 +224,20 @@ static int test_shell_scene_shade(void) {
     return ok;
 }
 
+static int test_shell_logo_title(void) {
+    LauncherTheme t;
+    launcher_theme_load_game_overrides(NULL);
+    int ok = expect(!launcher_theme_game_logo_title(), "[shell] logo_title unset");
+    ok &= expect(corners_of("[shell]\nstyle = expedition\nlogo = img/logo.png\nlogo_title = on ; big\n", &t) &&
+                 launcher_theme_game_logo_title(), "[shell] logo_title");
+    static const char* const off[] = {"[shell]\nstyle = expedition\nlogo = img/logo.png\n", "[shell]\nstyle = expedition\nlogo_title = on\n",
+                                      "[shell]\nstyle = expedition\nlogo = img/logo.png\nlogo_title = off\n"};
+    for (size_t i = 0; i < sizeof off / sizeof off[0]; ++i)
+        ok &= expect(corners_of(off[i], &t) && !launcher_theme_game_logo_title(), off[i]);
+    launcher_theme_load_game_overrides(NULL);
+    return ok;
+}
+
 static int test_play_sound(void) {
     LauncherSound s;
     int ok = 1;
@@ -333,6 +347,7 @@ int main(void) {
     ok &= test_shell_corners();
     ok &= test_shell_text_scale();
     ok &= test_shell_scene_shade();
+    ok &= test_shell_logo_title();
     ok &= test_update_section();
     ok &= test_shell_frame();
     ok &= test_shell_window();

@@ -326,6 +326,7 @@ static int shell_entry(const char* line, const char* end, LauncherShell* out) {
         {"corners", out->corners, sizeof out->corners, 0},
         {"text_scale", out->text_scale, sizeof out->text_scale, 0},
         {"scene_shade", out->scene_shade, sizeof out->scene_shade, 0},
+        {"logo_title", out->logo_title, sizeof out->logo_title, 0},
     };
     for (size_t i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
         if (klen != strlen(keys[i].key) || strncmp(kb, keys[i].key, klen) != 0) continue;
@@ -406,6 +407,10 @@ int launcher_theme_game_best_mod(const char* package) {
 
 int launcher_theme_game_hides_setting(const char* id) {
     return shell_list_has(g_game_shell.hide_settings, id);
+}
+
+int launcher_theme_game_logo_title(void) {
+    return g_game_shell.style[0] && g_game_shell.logo[0] && strcmp(g_game_shell.logo_title, "on") == 0;
 }
 
 int launcher_theme_game_wants_frameless(void) {

@@ -93,6 +93,8 @@ const LauncherSound* launcher_theme_game_sound(void);
 //                                            ; scene gets, 0.2 to 1 (default 1).
 //                                            ; Pages of small print keep more
 //   logo         = img/logo.png              ; the Play page's logo
+//   logo_title   = on                        ; the logo is the Play page's title,
+//                                            ; in the headline's place above PLAY
 //   icon         = img/icon.png              ; square mark beside the brand
 //   display_font = fonts/LilitaOne-Regular.ttf
 //   kicker_font  = fonts/Caveat-VariableFont_wght.ttf
@@ -157,6 +159,7 @@ typedef struct {
     char corners[8];
     char text_scale[8];
     char scene_shade[8];
+    char logo_title[8];
 } LauncherShell;
 
 int launcher_shell_parse(const char* text, LauncherShell* out);
@@ -179,6 +182,8 @@ float launcher_theme_game_corners(void);
 float launcher_theme_game_text_scale(void);
 /* [shell] scene_shade, or 1 when unset, malformed or out of range. */
 float launcher_theme_game_scene_shade(void);
+/* [shell] style and logo set, and logo_title = on. */
+int launcher_theme_game_logo_title(void);
 /* [shell] window, window_min and window_fill, each left unchanged when absent
  * or malformed (sizes are WxH in logical units, fill a percent). Returns
  * nonzero when the title set any of them. */

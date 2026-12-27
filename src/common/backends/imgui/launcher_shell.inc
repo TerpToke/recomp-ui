@@ -2124,7 +2124,9 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     // the column the cards below fill. The logo stands in
     // for the cover only while the right column shows neither a map nor a
     // cover (the disc is still to choose), so the page never shows its mark twice.
-    const bool show_logo = g_shell_art.logo.id && (disc_panel || (!has_map && !g_boxart.id));
+    // [shell] logo_title: the logo is the title instead, always, where the headline would be.
+    const bool logo_title = g_shell_art.logo.id && launcher_theme_game_logo_title();
+    const bool show_logo = !logo_title && g_shell_art.logo.id && (disc_panel || (!has_map && !g_boxart.id));
     int total = 0, done_total = 0;
     for (int i = 0; i < map->stop_count; ++i) {
         total += map->stops[i].flag_count;
@@ -2174,7 +2176,14 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
             y += g_shell_art.logo.h * k + px(14.0f);
         }
         y += put(g_shell_kicker, y, imcol(th.accent), kicker).y - px(4.0f);
-        for (const char* line = head; line && *line;) {   // | breaks the headline
+        if (logo_title) {
+            const float k = std::min(left_w * 0.92f / g_shell_art.logo.w, std::min(px(270.0f), avail.y * 0.36f) / g_shell_art.logo.h);
+            const float x = o.x + (left_w - g_shell_art.logo.w * k) * 0.5f;
+            y += px(10.0f);
+            if (draw) dl->AddImage(tid(g_shell_art.logo), ImVec2(x, y), ImVec2(x + g_shell_art.logo.w * k, y + g_shell_art.logo.h * k));
+            y += g_shell_art.logo.h * k - px(14.0f);
+        }
+        for (const char* line = logo_title ? nullptr : head; line && *line;) {   // | breaks the headline
             const char* bar = std::strchr(line, '|');
             const char* end = bar ? bar : line + std::strlen(line);
             while (line < end && *line == ' ') ++line;
