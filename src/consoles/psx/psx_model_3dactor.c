@@ -1,10 +1,12 @@
 // psx_model_3dactor.c — "3DACTOR_MAX" files: Wild Thornberrys: Animal
 // Adventures' .WDL models. See psx_model_format.h.
 //
-// The file is a 0x30-byte header, then a body whose offsets are relative to
-// the body or to one of its sections:
+// The file starts with 16 bytes, then its pieces: a name, room to 12 bytes, and
+// a length, up to one named TERMINATOR. The pieces follow in that order. A
+// model is one, "3DACTOR_MAX", or "3DA MODEL" with its textures in another,
+// "3DA TEXTURE". Its offsets are relative to the piece or to one of its sections:
 //
-//   body   +4 parts, +8 textures, +12 palettes, +16 root part
+//   body   +4 parts, +8 textures, +12 palettes, +16 root part, +24 moves
 //          +32 matrix section, +40 vertex-motion section, +44 show/hide section
 //          +52 palettes (48 bytes each: 16 colours, then padding), +56 meshes
 //          +60 part offsets, then texture offsets
@@ -15,6 +17,8 @@
 //   mesh   vertices (s16 x, y, z, u8 flags, u8 weld), then triangles (20 bytes:
 //          u8 vertex[3], u8 flags, s16 normal[3], colour, texture, uv[3])
 //   matrix s16 rotation[9] (4096 = 1), pad, s32 translation[3]
+//   moves  +0 how many, +6 bytes a step (4 or 8), +16 each: steps, where they start
+//   step   +0 pose. With 8 bytes, +2 = 0 puts texture +4 in place of the first (0xFE: none)
 //   texture +16 width, +18 height, +20 palette, +21 bits a pixel, +24 pixels
 //
 // Every read is bounds-checked: a damaged file draws wrong or not at all, but
@@ -25,7 +29,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { HEADER = 0x30, MAX_PARTS = 256, MAX_TEXTURES = 256, MAX_DEPTH = 32, MAX_POSES = 1024 };
+enum { MAX_PARTS = 256, MAX_TEXTURES = 256, MAX_DEPTH = 32, MAX_POSES = 1024, MAX_MOVES = 1024, MAX_STEPS = 1 << 16 };
 
 typedef struct {
     uint32_t at;          // the part, from the body
@@ -39,6 +43,7 @@ typedef struct {
 typedef struct {
     uint8_t* body;
     size_t len;
+    uint32_t textures;    // where their piece starts, from the body
     Part* parts;
 } File;
 
@@ -152,7 +157,40 @@ static void read_tris(PsxModel* m, const File* a) {
 }
 
 static int is_3dactor(const uint8_t* data, size_t len) {
-    return len >= HEADER + 64 && memcmp(data + 16, "3DACTOR_MAX", 12) == 0;
+    return len >= 128 && (memcmp(data + 16, "3DACTOR_MAX", 12) == 0 || memcmp(data + 16, "3DA MODEL", 10) == 0);
+}
+
+// A file with no moves, or damaged ones, is still a model: it just has none.
+// Every Eliza file has room for all her moves, and leaves most of them empty.
+static void read_moves(PsxModel* m, const File* a) {
+    const uint32_t at = rd32(a, 24), count = rd32(a, at);
+    const unsigned size = rd16(a, (uint64_t)at + 6);
+    if (!at || count == 0 || count > MAX_MOVES || (size != 4 && size != 8) || at + 16 + 8ull * count > a->len) return;
+    uint64_t total = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t steps = rd32(a, at + 16 + 8ull * i), from = rd32(a, at + 20 + 8ull * i);
+        if (steps > MAX_STEPS || (uint64_t)at + from + (uint64_t)steps * size > a->len) return;
+        total += steps;
+    }
+    if (!total || total > MAX_STEPS) return;
+    m->steps = (PsxModelStep*)malloc((size_t)total * sizeof *m->steps);
+    m->moves = (int*)malloc(((size_t)count + 1) * sizeof *m->moves);
+    if (!m->steps || !m->moves) return;
+    int n = 0, moves = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t steps = rd32(a, at + 16 + 8ull * i);
+        const uint64_t from = (uint64_t)at + rd32(a, at + 20 + 8ull * i);
+        if (!steps) continue;
+        m->moves[moves++] = n;
+        for (uint32_t k = 0; k < steps; ++k) {
+            const uint64_t s = from + (uint64_t)k * size;
+            const int pose = (int)rd16(a, s);
+            m->steps[n].pose = pose < m->poses ? pose : m->poses - 1;
+            m->steps[n++].skin = size == 8 && rd8(a, s + 2) == 0 ? 1 + (int)rd16(a, s + 4) : 0;
+        }
+    }
+    m->moves[moves] = n;
+    m->move_count = moves;
 }
 
 static void close_file(PsxModel* m) {
@@ -166,11 +204,18 @@ static int open_file(PsxModel* m, const uint8_t* data, size_t len) {
     File* a = (File*)calloc(1, sizeof *a);
     if (!a) return 0;
     m->file = a;
-    a->len = len - HEADER;
+    // Its first piece starts after the list of them.
+    size_t head = 16;
+    while (head + 16 <= len && memcmp(data + head, "TERMINATOR", 10) != 0) head += 16;
+    head += 16;
+    if (head + 64 > len) return 0;
+    if (memcmp(data + 32, "3DA TEXTURE", 12) == 0)
+        a->textures = (uint32_t)data[28] | (uint32_t)data[29] << 8 | (uint32_t)data[30] << 16 | (uint32_t)data[31] << 24;
+    a->len = len - head;
     a->body = (uint8_t*)malloc(a->len);
     a->parts = (Part*)calloc(MAX_PARTS, sizeof *a->parts);
     if (!a->body || !a->parts) return 0;
-    memcpy(a->body, data + HEADER, a->len);
+    memcpy(a->body, data + head, a->len);
     const uint32_t parts = rd32(a, 4), textures = rd32(a, 8), root = rd32(a, 16);
     if (parts == 0 || parts > MAX_PARTS || textures > MAX_TEXTURES || root >= parts) return 0;
     if (!walk(m, a, root, -1, 0) || !m->vert_count || !m->tri_count) return 0;
@@ -178,8 +223,9 @@ static int open_file(PsxModel* m, const uint8_t* data, size_t len) {
     m->textures = (PsxModelTexture*)calloc(textures ? textures : 1, sizeof *m->textures);
     m->tris = (PsxModelTri*)calloc((size_t)m->tri_count, sizeof *m->tris);
     if (!m->textures || !m->tris) return 0;
-    for (uint32_t i = 0; i < textures; ++i) read_texture(a, rd32(a, 60 + 4ull * parts + 4ull * i), &m->textures[i]);
+    for (uint32_t i = 0; i < textures; ++i) read_texture(a, a->textures + rd32(a, 60 + 4ull * parts + 4ull * i), &m->textures[i]);
     read_tris(m, a);
+    read_moves(m, a);
     return 1;
 }
 
