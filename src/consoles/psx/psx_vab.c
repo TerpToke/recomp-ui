@@ -7,6 +7,7 @@
 #include "psx_spu_adpcm.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -134,11 +135,15 @@ PsxVab* psx_vab_open(PsxDisc* d, const char* name, uint32_t vh, uint32_t vb) {
     static const size_t most = VH_FIXED + 128 * TONES * TONE_SIZE + BODIES * 2;
     uint8_t* head = (uint8_t*)malloc(most);
     PsxVab* v = NULL;
-    const size_t got = head && d ? psx_disc_read_file(d, name, vh, head, most) : 0;
+    char first[128];
+    const char* plus = strchr(name, '+');
+    const char* sounds = plus ? plus + 1 : name;
+    snprintf(first, sizeof first, "%.*s", plus ? (int)(plus - name) : (int)strlen(name), name);
+    const size_t got = head && d ? psx_disc_read_file(d, first, vh, head, most) : 0;
     if (head && is_header(head, got) && got >= header_size(head)) {
         const size_t size = body_size(head);
         uint8_t* body = (uint8_t*)malloc(size ? size : 1);
-        if (body && psx_disc_read_file(d, name, vb, body, size) == size) v = psx_vab_parse(head, got, body, size);
+        if (body && psx_disc_read_file(d, sounds, vb, body, size) == size) v = psx_vab_parse(head, got, body, size);
         free(body);
     }
     free(head);
@@ -373,6 +378,9 @@ int psx_vab_play(const PsxVab* v, const uint8_t* seq, size_t size, unsigned chan
     if (!out) return 0;
     memset(out, 0, sizeof *out);
     if (!v || !seq || size < 16 || memcmp(seq, "pQES", 4) != 0) return 0;
+    // A .SEP says version 0, in two bytes, and gives each tune a number and a length.
+    const int many = !(seq[4] | seq[5] | seq[6] | seq[7]);
+    if (many && size < 20) return 0;
     const int beat = seq[8] << 8 | seq[9];   // ticks a quarter note
     int tempo = seq[10] << 16 | seq[11] << 8 | seq[12];   // its microseconds
     if (!beat || !tempo) return 0;
@@ -380,7 +388,7 @@ int psx_vab_play(const PsxVab* v, const uint8_t* seq, size_t size, unsigned chan
     Player* p = (Player*)malloc(sizeof *p);
     if (!p) return 0;
     player_init(p, v);
-    size_t at = 15;
+    size_t at = many ? 19 : 15;
     int status = 0, ok = 1;
     double due = 0.0;   // in frames, so rounding doesn't add up
     while (ok && at < size) {

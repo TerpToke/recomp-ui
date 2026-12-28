@@ -104,6 +104,16 @@ int main(void) {
     expect(loudest(&s, 0, 0, s.frames) <= 26000 && loudest(&s, 1, 0, s.frames) <= 26000, "doesn't clip");
     psx_xa_free(&s);
 
+    /* The same as the first of a .SEP's tunes: a shorter version, a number and a length. */
+    static uint8_t sep[sizeof seq + 4];
+    memcpy(sep, seq, 15);
+    sep[7] = 0;
+    sep[18] = sizeof seq - 15;
+    memcpy(sep + 19, seq + 15, sizeof seq - 15);
+    expect(psx_vab_play(v, sep, sizeof sep, 0, 0, &s) && loudest(&s, 1, 0, 100) > 1000 &&
+           loudest(&s, 1, beat + 100, beat * 2 - 100) == 0, "a tune out of a .SEP");
+    psx_xa_free(&s);
+
     /* One part of two, and another speed. Channel 1 plays C, then channel 2 a
      * beat later, both on the same program. */
     static const uint8_t two[] = {'p', 'Q', 'E', 'S', 0, 0, 0, 1, 0, 100, 0x07, 0xA1, 0x20, 4, 2,
