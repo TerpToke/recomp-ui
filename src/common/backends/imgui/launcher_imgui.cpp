@@ -131,6 +131,8 @@ extern "C" void recomp_launcher_set_host_frame_hook(RecompLauncherCHostFrame hoo
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
+#include <random>
 #include <cstring>
 #include <filesystem>
 #include "launcher_file_types.h"
