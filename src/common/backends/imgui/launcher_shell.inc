@@ -2706,10 +2706,12 @@ ShellFindClip shell_find_clip(PsxXaSound& s) {
     return c;
 }
 
-// A kit line with the name of the one before it adds its sounds to that one.
+// A kit line with the name of the one before it adds its sounds to that one, and
+// so does a line of speech out of a long file.
 bool shell_find_goes_on(const LauncherFinds* finds, int i) {
     const LauncherFindSound* s = finds->sound;
-    return i > 0 && s[i].kind == LAUNCHER_FIND_KIT && s[i - 1].kind == LAUNCHER_FIND_KIT && strcmp(s[i].name, s[i - 1].name) == 0;
+    return i > 0 && s[i].kind == s[i - 1].kind && (s[i].kind == LAUNCHER_FIND_KIT || (s[i].sectors && s[i - 1].sectors)) &&
+           strcmp(s[i].name, s[i - 1].name) == 0;
 }
 
 // Part of a file on the disc, or all of it for a size of 0. Empty when it isn't there.
@@ -2780,7 +2782,12 @@ void shell_finds_poll(LauncherModel* m) {
         const bool begun = c.on_stage().samples != nullptr;
         PsxXaSound s;
         if (e.kind == LAUNCHER_FIND_CHANNEL) {
-            if (psx_xa_read(d, e.file, e.channel, &s)) c = shell_find_clip(s);
+            if (e.sectors) {
+                const bool many = into < i || (i + 1 < finds->sounds && shell_find_goes_on(finds, i + 1));
+                if (!psx_xa_read_sectors(d, e.file, e.channel, e.from, e.sectors, &s)) continue;
+                if (many) c.pads.push_back(shell_find_clip(s));
+                else c = shell_find_clip(s);
+            } else if (psx_xa_read(d, e.file, e.channel, &s)) c = shell_find_clip(s);
         } else if (e.kind == LAUNCHER_FIND_TRACK) {
             if (const uint32_t sectors = psx_disc_audio_sectors(d, e.channel)) {
                 c.track = e.channel;
@@ -3350,7 +3357,7 @@ float shell_draw_find_sounds(const LauncherTheme& th, ImVec2 o, float w, float l
     ShellFindClip& entry = f.clip[f.clip_open];
     const auto [sa, sb] = shell_find_box(o, w, h, list_w, gap);
     char where[128];
-    if (e.kind == LAUNCHER_FIND_CHANNEL) snprintf(where, sizeof where, "%s, %s %d", e.file, ui_text("channel"), e.channel);
+    if (e.kind == LAUNCHER_FIND_CHANNEL && !e.sectors) snprintf(where, sizeof where, "%s, %s %d", e.file, ui_text("channel"), e.channel);
     else if (e.kind == LAUNCHER_FIND_TRACK) snprintf(where, sizeof where, "%s %d", ui_text("CD track"), e.channel);
     else snprintf(where, sizeof where, "%s", e.file);
     const ShellFindSoundAsk ask = shell_find_sound_stage(th, sa, sb, pad, e.name, e.about, where, entry, f.clip_playing == f.clip_open, at, f.silent);

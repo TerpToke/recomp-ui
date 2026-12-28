@@ -26,6 +26,9 @@ typedef struct {
 // the silence it ends on. 1 on
 // success; free it with psx_xa_free. 0 when there is none, or on an .iso.
 int psx_xa_read(PsxDisc* d, const char* name, int channel, PsxXaSound* out);
+// The same, looking only at `count` sectors of the file from sector `first`
+// (0 = all the rest): for a file with many lines of speech one after the other.
+int psx_xa_read_sectors(PsxDisc* d, const char* name, int channel, uint32_t first, uint32_t count, PsxXaSound* out);
 void psx_xa_free(PsxXaSound* s);
 
 // The same for a CD audio track (psx_disc_audio_sectors), less the silence

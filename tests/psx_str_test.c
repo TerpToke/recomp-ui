@@ -166,7 +166,32 @@ static void layer(void) {
     }
 }
 
+/* A version 3 still, 16 x 16: each block says how far its level is from the last of its kind. */
+static void differences(void) {
+    static const char* const blocks[6] = {
+        "11110" "10100",        /* Cr: 5 bits, +20 */
+        "00",                   /* Cb: no change */
+        "1110" "11001",         /* Y: 5 bits, +25 */
+        "100",                  /* the same again */
+        "101" "011",            /* 3 bits, -4 */
+        "00" "1",               /* 1 bit, +1 */
+    };
+    uint8_t bs[32] = {0}, rgba[16 * 16 * 4];
+    w16(bs + 2, 0x3800); w16(bs + 4, 1); w16(bs + 6, 3);
+    unsigned n = 0;
+    for (int b = 0; b < 6; ++b)
+        for (const char* part = blocks[b], *end = "10"; part; part = part == end ? NULL : end)
+            for (const char* c = part; *c; ++c, ++n)
+                if (*c == '1') bs[8 + (n / 16 * 2 + (n % 16 < 8))] |= (uint8_t)(0x80 >> n % 8);
+    expect(psx_bs_decode(bs, sizeof bs, 16, 16, rgba), "a version 3 still");
+    /* a level is a quarter of a grey step: 80, 0; 100, 100, 84, 88 */
+    const uint8_t *a = rgba, *b = rgba + 8 * 4, *c = rgba + 8 * 16 * 4, *d = c + 8 * 4;
+    expect(a[2] == 153 && b[2] == 153 && c[2] == 149 && d[2] == 150, "its levels add up");
+    expect(a[0] == 181, "and its colour");
+}
+
 int main(void) {
+    differences();
     movie();
     tim();
     layer();

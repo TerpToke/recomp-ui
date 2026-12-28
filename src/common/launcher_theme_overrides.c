@@ -802,7 +802,7 @@ static int find_model(const char* b, const char* e, LauncherFind* f) {
     return 1;
 }
 
-// "name, file, channel[, about]"; for a `sample`, its number for the channel.
+// "name, file, channel[ at sector for sectors][, about]"; for a `sample`, its number for the channel.
 static int find_sound(const char* b, const char* e, int kind, LauncherFindSound* s) {
     memset(s, 0, sizeof *s);
     s->kind = kind;
@@ -812,6 +812,17 @@ static int find_sound(const char* b, const char* e, int kind, LauncherFindSound*
     copy_field(s->name, sizeof s->name, fb[0], fe[0]);
     copy_field(s->file, sizeof s->file, fb[1], fe[1]);
     if (p) copy_field(s->about, sizeof s->about, p, e);
+    static const char start[] = " at ", length[] = " for ";
+    const char* at = kind == LAUNCHER_FIND_CHANNEL ? find_word(fb[2], fe[2], start) : NULL;
+    if (at) {
+        unsigned long from = 0, sectors = 0;
+        const char* most = find_word(at, fe[2], length);
+        if (!most || !parse_uint(at + sizeof start - 1, most, 0xFFFFFFul, &from) ||
+            !parse_uint(most + sizeof length - 1, fe[2], 0xFFFFul, &sectors) || !sectors) return 0;
+        s->from = (unsigned)from;
+        s->sectors = (unsigned)sectors;
+        fe[2] = at;
+    }
     if (!s->name[0] || !s->file[0] || !parse_uint(fb[2], fe[2], 255, &channel)) return 0;
     s->channel = (int)channel;
     return 1;

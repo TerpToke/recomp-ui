@@ -311,6 +311,9 @@ static int test_finds_section(void) {
                  f.sound[1].only == 0x4001 && f.sound[1].tempo == 137 && !f.sound[2].only && f.sound[2].tempo == 90, "[finds] part of a tune, and its speed");
     launcher_finds_parse("[finds]\nframe = img/frame.png, 160, 64, 20\nframe = img/odd.png, 40, 64, 20\n", &f);
     ok &= expect(strcmp(f.frame, "img/frame.png") == 0 && f.frame_corner == 160 && f.frame_side == 64 && f.frame_shown == 20, "[finds] a frame");
+    launcher_finds_parse("[finds]\nsound = Lines, A.ISF, 3 at 0x20 for 96, Old.\nsound = Bad, A.ISF, 3 at 5\nsound = All, A.XA, 4\n", &f);
+    ok &= expect(f.sounds == 2 && f.sound[0].channel == 3 && f.sound[0].from == 32 && f.sound[0].sectors == 96 &&
+                 strcmp(f.sound[0].about, "Old.") == 0 && !f.sound[1].sectors, "[finds] a line out of a long file");
     launcher_finds_parse(NULL, &f);
     ok &= expect(f.count == 0, "[finds] absent");
     return ok;

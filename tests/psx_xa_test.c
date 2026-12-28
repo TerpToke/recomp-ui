@@ -73,6 +73,9 @@ int main(void) {
     psx_xa_free(&s);
     expect(psx_xa_read(d, "A.XA", 5, &s) && s.frames == 18 * 8 * 28 + 18900 / 4, "no silence or pop after the sound");
     psx_xa_free(&s);
+    expect(psx_xa_read_sectors(d, "A.XA", 1, 2, 4, &s) && s.channels == 2 && s.frames == 2 * 18 * 4 * 28, "a few sectors of a file");
+    psx_xa_free(&s);
+    expect(!psx_xa_read_sectors(d, "A.XA", 1, 8, 4, &s) && !psx_xa_read_sectors(d, "A.XA", 1, 1u << 30, 4, &s), "sectors it isn't in");
     expect(!psx_xa_read(d, "A.XA", 2, &s) && !s.samples, "a channel with nothing on it");
     expect(!psx_xa_read(d, "B.XA", 0, &s), "no such file");
     expect(!psx_xa_read(d, "A.XA", 99, &s), "no such channel");

@@ -438,10 +438,36 @@ static const unsigned char kQuant[64] = {
 static int clamp_coef(int v) { return v < -1024 ? -1024 : v > 1023 ? 1023 : v; }
 
 // One 8x8 block: its coefficients from the stream, then the inverse DCT.
-static int decode_block(Bits* b, int qscale, const float cosines[8][8], float out[64]) {
+// `last` is NULL, or for a version 3 still the first coefficient of the block
+// before it of the same kind: those hold only the difference.
+static int decode_block(Bits* b, int qscale, const float cosines[8][8], int* last, int luma, float out[64]) {
     if (b->at + 10 > b->bits) return 0;
     int coef[64] = {0};
-    coef[0] = clamp_coef(signed_bits(get_bits(b, 10), 10) * kQuant[0]);
+    if (last) {
+        // How many bits the difference has: MPEG-1's codes (tables B.12, B.13).
+        int size, ones = 0;
+        while (ones < 8 && (peek_bits(b, ones + 1) & 1)) ++ones;
+        if (luma) {
+            static const unsigned char small[4] = {1, 2, 0, 3};   // 00 01 100 101
+            const unsigned two = peek_bits(b, 2);
+            if (two < 2) { size = small[two]; b->at += 2; }
+            else if (two == 2) { size = small[2 + (peek_bits(b, 3) & 1)]; b->at += 3; }
+            else { size = ones + 2; b->at += (size_t)ones + 1; }
+        } else if (ones < 2) {
+            size = (int)get_bits(b, 2);   // 00 01 10
+        } else {
+            size = ones + 1;
+            b->at += (size_t)ones + 1;
+        }
+        if (size > 8) return 0;
+        if (size) {
+            const int v = (int)get_bits(b, size);
+            *last += (v >> (size - 1) ? v : v - (1 << size) + 1) * 4;
+        }
+        coef[0] = clamp_coef(*last * kQuant[0]);
+    } else {
+        coef[0] = clamp_coef(signed_bits(get_bits(b, 10), 10) * kQuant[0]);
+    }
     int k = 0;
     for (;;) {
         if (b->at >= b->bits) return 0;
@@ -492,19 +518,21 @@ int psx_bs_decode(const uint8_t* bs, size_t len, int w, int h, uint8_t* rgba) {
     const unsigned magic = (unsigned)bs[2] | (unsigned)bs[3] << 8;
     const int qscale = bs[4] | bs[5] << 8;
     const unsigned version = (unsigned)bs[6] | (unsigned)bs[7] << 8;
-    if (magic != 0x3800 || (version != 1 && version != 2) || qscale <= 0 || qscale > 63) return 0;
+    if (magic != 0x3800 || version < 1 || version > 3 || qscale <= 0 || qscale > 63) return 0;
     float cosines[8][8];   // [x][u] = C(u)/2 * cos((2x+1)u pi/16)
     for (int x = 0; x < 8; ++x)
         for (int u = 0; u < 8; ++u)
             cosines[x][u] = (u == 0 ? 0.70710678f : 1.0f) * 0.5f * cosf((2 * x + 1) * u * 3.14159265f / 16.0f);
     Bits b = {bs + 8, ((len - 8) / 2) * 16, 0};
+    int first[3] = {0, 0, 0};   // Cr, Cb, Y, for version 3
+    int* const last = version == 3 ? first : NULL;
     // Macroblocks run down each column of the picture, then across.
     for (int mx = 0; mx < w; mx += 16)
         for (int my = 0; my < h; my += 16) {
             float cr[64], cb[64], y[4][64];
-            if (!decode_block(&b, qscale, cosines, cr) || !decode_block(&b, qscale, cosines, cb)) return 0;
+            if (!decode_block(&b, qscale, cosines, last, 0, cr) || !decode_block(&b, qscale, cosines, last ? last + 1 : NULL, 0, cb)) return 0;
             for (int i = 0; i < 4; ++i)
-                if (!decode_block(&b, qscale, cosines, y[i])) return 0;
+                if (!decode_block(&b, qscale, cosines, last ? last + 2 : NULL, 1, y[i])) return 0;
             for (int py = 0; py < 16; ++py)
                 for (int px = 0; px < 16; ++px) {
                     const float l = y[(py >> 3) * 2 + (px >> 3)][(py & 7) * 8 + (px & 7)] + 128.0f;

@@ -67,5 +67,6 @@ struct PsxModel {
 
 extern const PsxModelFormat psx_model_3dactor;   // Wild Thornberrys: Animal Adventures
 extern const PsxModelFormat psx_model_bzz;       // Jersey Devil
+extern const PsxModelFormat psx_model_pairs;     // Rugrats: Search for Reptar, the early models left on it
 
 #endif

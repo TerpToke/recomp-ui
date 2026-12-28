@@ -64,11 +64,19 @@ static void trim_end(PsxXaSound* s) {
 }
 
 int psx_xa_read(PsxDisc* d, const char* name, int channel, PsxXaSound* out) {
+    return psx_xa_read_sectors(d, name, channel, 0, 0, out);
+}
+
+int psx_xa_read_sectors(PsxDisc* d, const char* name, int channel, uint32_t first, uint32_t count, PsxXaSound* out) {
     if (!out) return 0;
     memset(out, 0, sizeof *out);
     uint32_t lba = 0, size = 0;
     if (channel < 0 || channel > 31 || !psx_disc_find_file(d, name, &lba, &size)) return 0;
-    const uint32_t sectors = size / 2048 + (size % 2048 != 0);
+    uint32_t sectors = size / 2048 + (size % 2048 != 0);
+    if (first >= sectors) return 0;
+    lba += first;
+    sectors -= first;
+    if (count && count < sectors) sectors = count;
     enum { MOST = 1 << 25 };   // samples; many minutes
     int history[2][2] = {{0, 0}, {0, 0}};
     int used = 0, room = 0, coding = -1;

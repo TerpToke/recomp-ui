@@ -10,7 +10,7 @@
 
 // Every format the launcher can read. A new game's own is one file beside
 // this one, and a line here.
-static const PsxModelFormat* const k_formats[] = {&psx_model_3dactor, &psx_model_bzz};
+static const PsxModelFormat* const k_formats[] = {&psx_model_3dactor, &psx_model_bzz, &psx_model_pairs};
 
 // Baked light evened out, so that every model is shown the same way.
 static void even_light(PsxModel* a) {
@@ -21,7 +21,7 @@ static void even_light(PsxModel* a) {
     int seen = 0, level = 31, count[32] = {0};
     for (int i = 0; i < a->tri_count; ++i) {
         const float* c = a->tris[i].c;
-        ++count[(int)(fmaxf(c[0], fmaxf(c[1], c[2])) * 31.0f + 0.5f)];
+        ++count[(int)(fminf(1.0f, fmaxf(c[0], fmaxf(c[1], c[2]))) * 31.0f + 0.5f)];   // a face can be lit past 1
     }
     while (level > 1 && (seen += count[level]) * 5 < a->tri_count) --level;
     const float gain = fminf(1.5f, 31.0f / (float)level);

@@ -362,13 +362,18 @@ void launcher_puzzle_read(const LauncherPuzzle* p, const unsigned char* save, si
 //            ; the whole file (PS1: consoles/psx/psx_model_bzz.c).
 //            ; "A.BZZ#8@77" plays only animation 77 on it, and "A.BZZ+B.BZZ#8"
 //            ; is for a model that needs something from a second file
+//            ; "A.HIE+A.MOD+A.RAW#1" is figure 1 of three files, and #1005 its
+//            ; model 5 alone (PS1: consoles/psx/psx_model_pairs.c)
 //   more   = Throne, ...                     ; the same, as a small tile under
 //            ; the models: they get the big cards and come first
 //   move   = Howl, ...                       ; the same, in a list of its own:
 //            ; a move nobody sees, on a model that is in the game
 //   sound  = Clip 1, XA/XA1.XA, 12, What it is, in a line.
 //            ; name, file, channel, then anything to say about it (PS1:
-//            ; consoles/psx/psx_xa.h)
+//            ; consoles/psx/psx_xa.h). "12 at 800 for 96" reads only 96
+//            ; sectors from sector 800, for a file with many lines of speech
+//            ; in it. Those with the name of the one before them add to that
+//            ; one, as a kit does: one entry, a pad each
 //   track  = Track 4, 4, What it is.
 //            ; a CD audio track by its number, for a disc with its music on
 //            ; tracks of its own. Listed with the sounds.
@@ -410,7 +415,7 @@ void launcher_puzzle_read(const LauncherPuzzle* p, const unsigned char* save, si
 // between them once there is more than one.
 #define LAUNCHER_FINDS 96   // models and moves together
 typedef struct {
-    char name[32], file[64], about[200];
+    char name[32], file[96], about[200];
     unsigned offset, size;   // size 0: the whole file
     int item;                // which model in it, 0 for a file of one; upper 16 bits: one animation, 0 for all
     int first, last, in_place;
@@ -427,6 +432,7 @@ typedef struct {
     unsigned seq, vh, vb;     // where a `tune` or a `kit` is
     uint64_t only;            // a kit's sounds or a tune's channels, a bit each; 0 = all
     int tempo;                // a tune's beats a minute; 0 = its own
+    unsigned from, sectors;   // for a `sound` line that is part of its file; 0 sectors = all of it
 } LauncherFindSound;
 #define LAUNCHER_FIND_PICTURES 16
 typedef struct {
