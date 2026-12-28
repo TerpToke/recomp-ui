@@ -338,6 +338,24 @@ static int test_news_and_mod_pictures(void) {
     return ok;
 }
 
+static int test_support_section(void) {
+    int ok = 1;
+    LauncherSupport s;
+    launcher_support_parse("[support]\nlink = https://example.org/me\nlabel = Buy me a tea\ncolor = #FF0000\nart = diaper\n", &s);
+    ok &= expect(strcmp(s.link, "https://example.org/me") == 0 && strcmp(s.label, "Buy me a tea") == 0 && s.has_color &&
+                 s.color.r == 1.0f && s.diaper, "[support]");
+    launcher_support_parse("[news]\nmore = https://example.org\n", &s);
+    ok &= expect(!s.link[0], "[support] off unless asked for");
+    static const char* const bad[] = {"link = http://example.org", "link = file:///C:/x.exe", "link = https://", "link = https://a b",
+        "link = https://a\"b", "color = blue", "art = hat"};
+    char text[96];
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; ++i) {
+        snprintf(text, sizeof text, "[support]\n%s\n", bad[i]);
+        ok &= expect(launcher_support_parse(text, &s) == 0 && !s.link[0], bad[i]);
+    }
+    return ok;
+}
+
 /* A made-up game with four pieces and three games in its save file. */
 static int test_puzzle_section(void) {
     static LauncherPuzzle p;
@@ -383,6 +401,7 @@ int main(void) {
     int ok = 1;
     ok &= test_puzzle_section();
     ok &= test_news_and_mod_pictures();
+    ok &= test_support_section();
     ok &= test_finds_section();
     ok &= test_play_sound();
     ok &= test_shell_display_mods();
