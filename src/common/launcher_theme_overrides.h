@@ -400,6 +400,9 @@ void launcher_puzzle_read(const LauncherPuzzle* p, const unsigned char* save, si
 //            ; consoles/psx/psx_bzz.h). Listed with the pictures.
 //   note   = A secret reset, Hold Select, then Start.
 //            ; a find there is nothing to show of: title, then the words
+//   page   = Old readme, LEVEL0/README.TXT, What it is.
+//            ; a text file on the disc, shown whole: title, file, then
+//            ; anything to say over it. Listed with the notes
 //   frame  = img/frame.png, 160, 64, 20
 //            ; a picture frame around what is on show, instead of the plain
 //            ; border: a square-on frame with a clear middle and outside, how
@@ -444,6 +447,7 @@ typedef struct {
 #define LAUNCHER_FIND_NOTES 32
 typedef struct {
     char title[48], text[480];
+    char file[64];   // a `page` line's; empty for a note
 } LauncherFindNote;
 typedef struct {
     char title[24], kicker[64], about[240], moves_about[240], pictures_about[240], sounds_about[240], notes_about[240];

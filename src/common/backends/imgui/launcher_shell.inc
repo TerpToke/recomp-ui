@@ -2612,6 +2612,7 @@ struct ShellFinds {
     int clip_open = 0, clip_playing = -1, clips = 0, note_open = 0;
     LauncherTexture picture[LAUNCHER_FIND_PICTURES];
     int picture_open = 0, pictures = 0;
+    std::vector<std::string> page[LAUNCHER_FIND_NOTES];   // the lines of a text file; empty: none, or couldn't be read
     int seen = 0;             // the last frame the page was drawn in
     bool silent = false;      // no sound device
 };
@@ -2687,6 +2688,7 @@ void shell_finds_release() {
     }
     for (LauncherTexture& t : f.picture) launcher_texture_free(&t);
     f.pictures = 0;
+    for (std::vector<std::string>& p : f.page) p.clear();
     launcher_texture_free(&f.stage);
     f.disc.clear();
     f.loaded[0] = f.loaded[1] = 0;
@@ -2736,6 +2738,22 @@ std::vector<uint8_t> shell_find_file(PsxDisc* d, const char* name, unsigned offs
     std::vector<uint8_t> file(size ? size : whole);
     if (psx_disc_read_file(d, name, offset, file.data(), file.size()) != file.size()) file.clear();
     return file;
+}
+
+// A text file's lines. A gap or a tab that lined words up in the file's own
+// lettering is two spaces; what isn't plain text is left out.
+std::vector<std::string> shell_find_lines(const std::vector<uint8_t>& file) {
+    std::vector<std::string> lines(1);
+    for (uint8_t c : file) {
+        std::string& l = lines.back();
+        if (c == '\n') { lines.emplace_back(); continue; }
+        if (c == '\t') l += "  ";
+        else if (c >= 32 && c < 127) l += (char)c;
+        while (l.size() > 2 && l.compare(l.size() - 3, 3, "   ") == 0) l.pop_back();
+    }
+    for (std::string& l : lines) l.erase(l.find_last_not_of(' ') + 1);
+    while (!lines.empty() && lines.back().empty()) lines.pop_back();
+    return lines;
 }
 
 void shell_finds_poll(LauncherModel* m) {
@@ -2832,6 +2850,11 @@ void shell_finds_poll(LauncherModel* m) {
     if (f.pictures && !f.picture[f.picture_open].id)
         for (int i = finds->pictures - 1; i >= 0; --i)
             if (f.picture[i].id) f.picture_open = i;
+    for (int i = 0; i < finds->notes; ++i)
+        if (finds->note[i].file[0]) {
+            const std::vector<uint8_t> file = shell_find_file(d, finds->note[i].file, 0, 0);
+            if (file.size() <= 256u * 1024) f.page[i] = shell_find_lines(file);
+        }
     psx_disc_close(d);
     for (int move = 0; move < 2; ++move)
         for (int i = finds->count - 1; i >= 0; --i)
@@ -3413,6 +3436,52 @@ float shell_draw_find_pictures(const LauncherTheme& th, ImVec2 o, float w, float
     return h;
 }
 
+// A text file, whole, in [a, b]. It scrolls; the two buttons under it do the
+// same for a pad.
+void shell_draw_find_text(const LauncherTheme& th, const std::vector<std::string>& lines, int id, ImVec2 a, ImVec2 b, float size) {
+    const float line = ImGui::GetTextLineHeight(), step = line * size * 1.3f, button = px(36.0f), foot = b.y - button;
+    const float tall = foot - px(12.0f) - a.y;
+    if (tall < step) return;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddLine(ImVec2(a.x, a.y - px(4.0f)), ImVec2(b.x, a.y - px(4.0f)), imcol(th.border), px(1.0f));
+    static float turn = 0.0f;   // how far a button asked for
+    float at = 0.0f, most = 0.0f;
+    ImGui::SetCursorScreenPos(a);
+    ImGui::PushID(id);
+    ImGui::BeginChild("##shell_find_text", ImVec2(b.x - a.x, tall), 0, ImGuiWindowFlags_NoNav);
+    if (turn != 0.0f) ImGui::SetScrollY(std::clamp(ImGui::GetScrollY() + turn, 0.0f, ImGui::GetScrollMaxY()));
+    turn = 0.0f;
+    const float wide = std::min(ImGui::GetContentRegionAvail().x - px(8.0f), px(820.0f));
+    const ImVec2 from = ImGui::GetCursorScreenPos();
+    float y = from.y;
+    for (const std::string& l : lines) {
+        if (l.empty()) { y += step * 0.6f; continue; }
+        for (const std::string& t : shell_wrap_text(l.c_str(), wide / size, 16)) {
+            if (ImGui::IsRectVisible(ImVec2(from.x, y), ImVec2(from.x + wide, y + step)))
+                shell_text(ImGui::GetWindowDrawList(), nullptr, ImVec2(from.x, y), imcol(th.text), t.c_str(), nullptr, size);
+            y += step;
+        }
+    }
+    ImGui::Dummy(ImVec2(wide, y - from.y));
+    at = ImGui::GetScrollY();
+    most = ImGui::GetScrollMaxY();
+    ImGui::EndChild();
+    if (most > 0.0f) {
+        const float page = std::max(step, tall - step * 2.0f), bw = px(110.0f);
+        for (int i = 0; i < 2; ++i) {
+            const ImVec2 p(a.x + i * (bw + px(8.0f)), foot);
+            const bool more = i ? at < most - 1.0f : at > 1.0f;
+            const ShellFindSpot s = shell_find_button(th, 3000 + i, false, p, ImVec2(p.x + bw, p.y + button));
+            if (i) shell_nav_note(g_nav_stage);
+            if (s.pressed && more) turn = i ? page : -page;
+            const char* label = ui_text(i ? "Down" : "Up");
+            shell_text(dl, g_shell_bold, ImVec2(p.x + (bw - shell_text_size(g_shell_bold, label).x) * 0.5f, foot + (button - line) * 0.5f),
+                       imcol(more ? th.text : th.text_muted, more ? 1.0f : 0.5f), label);
+        }
+    }
+    ImGui::PopID();
+}
+
 float shell_draw_find_notes(const LauncherTheme& th, ImVec2 o, float w, float list_w, float gap, float pad) {
     ShellFinds& f = g_shell_finds;
     const LauncherFinds* finds = launcher_theme_game_finds();
@@ -3426,7 +3495,7 @@ float shell_draw_find_notes(const LauncherTheme& th, ImVec2 o, float w, float li
     const float size = 1.2f, stage_w = w - list_w - gap - px(6.0f);
     const float text_w = std::min(stage_w - pad * 2.0f, px(640.0f));
     const std::vector<std::string> text = shell_wrap_text(e.text, text_w / size, 24);
-    const float need = px(110.0f) + text.size() * line * size * 1.35f;
+    const float need = px(f.page[f.note_open].empty() ? 110.0f : 340.0f) + text.size() * line * size * 1.35f;
     const float h = std::max({px(340.0f), finds->notes * (row + row_gap) + words, room, need});
     float y = o.y;
     for (int i = 0; i < finds->notes; ++i) {
@@ -3446,6 +3515,10 @@ float shell_draw_find_notes(const LauncherTheme& th, ImVec2 o, float w, float li
     for (const std::string& t : text) {
         shell_text(dl, nullptr, ImVec2(sa.x + pad, ty), imcol(th.text), t.c_str(), nullptr, size);
         ty += line * size * 1.35f;
+    }
+    if (!f.page[f.note_open].empty()) {
+        ty += px(text.empty() ? 0.0f : 10.0f);
+        shell_draw_find_text(th, f.page[f.note_open], f.note_open, ImVec2(sa.x + pad, ty), ImVec2(sb.x - pad, sb.y - pad), size);
     }
     return h;
 }

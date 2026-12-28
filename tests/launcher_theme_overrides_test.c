@@ -314,6 +314,9 @@ static int test_finds_section(void) {
     launcher_finds_parse("[finds]\nsound = Lines, A.ISF, 3 at 0x20 for 96, Old.\nsound = Bad, A.ISF, 3 at 5\nsound = All, A.XA, 4\n", &f);
     ok &= expect(f.sounds == 2 && f.sound[0].channel == 3 && f.sound[0].from == 32 && f.sound[0].sectors == 96 &&
                  strcmp(f.sound[0].about, "Old.") == 0 && !f.sound[1].sectors, "[finds] a line out of a long file");
+    launcher_finds_parse("[finds]\npage = Readme, A/README.TXT, Old, and odd.\npage = Bad\npage = Bare, B.TXT\nnote = N, Words.\n", &f);
+    ok &= expect(f.notes == 3 && strcmp(f.note[0].file, "A/README.TXT") == 0 && strcmp(f.note[0].text, "Old, and odd.") == 0 &&
+                 !f.note[1].text[0] && !f.note[2].file[0], "[finds] a page of text");
     launcher_finds_parse(NULL, &f);
     ok &= expect(f.count == 0, "[finds] absent");
     return ok;

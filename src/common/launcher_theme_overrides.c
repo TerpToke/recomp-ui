@@ -937,6 +937,17 @@ static int find_note(const char* b, const char* e, LauncherFindNote* n) {
     return n->title[0] && n->text[0];
 }
 
+// "title, file[, about]"
+static int find_page(const char* b, const char* e, LauncherFindNote* n) {
+    memset(n, 0, sizeof *n);
+    const char *fb[2], *fe[2], *p;
+    if (!find_fields(b, e, 2, fb, fe, &p)) return 0;
+    copy_field(n->title, sizeof n->title, fb[0], fe[0]);
+    copy_field(n->file, sizeof n->file, fb[1], fe[1]);
+    if (p) copy_field(n->text, sizeof n->text, p, e);
+    return n->title[0] && n->file[0];
+}
+
 // "picture, corner, side, shown"
 static int find_frame(const char* b, const char* e, LauncherFinds* out) {
     const char *fb[4], *fe[4], *p;
@@ -1001,6 +1012,10 @@ static int finds_entry(const char* line, const char* end, LauncherFinds* out) {
     if (klen == 7 && strncmp(kb, "picture", 7) == 0 && out->pictures < LAUNCHER_FIND_PICTURES &&
         find_picture(vb, ve, &out->picture[out->pictures])) {
         ++out->pictures;
+        return 1;
+    }
+    if (klen == 4 && strncmp(kb, "page", 4) == 0 && out->notes < LAUNCHER_FIND_NOTES && find_page(vb, ve, &out->note[out->notes])) {
+        ++out->notes;
         return 1;
     }
     if (klen == 4 && strncmp(kb, "note", 4) == 0 && out->notes < LAUNCHER_FIND_NOTES && find_note(vb, ve, &out->note[out->notes])) {
