@@ -52,6 +52,7 @@ static LauncherPuzzle g_game_puzzle;
 static LauncherFinds g_game_finds;
 static LauncherDisc g_game_disc;
 static LauncherNews g_game_news;
+static LauncherSupport g_game_support;
 static LauncherModPictures g_game_mod_pictures;
 
 static void trim(const char** begin, const char** end) {
@@ -1271,6 +1272,28 @@ int launcher_news_parse(const char* text, LauncherNews* out) {
 }
 const LauncherNews* launcher_theme_game_news(void) { return &g_game_news; }
 
+// ---- [support]
+static int support_entry(const char* kb, const char* ke, const char* vb, const char* ve, void* to) {
+    LauncherSupport* s = (LauncherSupport*)to;
+    const size_t len = (size_t)(ve - vb);
+    if (key_is(kb, ke, "link")) {
+        if (len >= sizeof s->link || len <= 8 || strncmp(vb, "https://", 8) != 0) return 0;
+        for (const char* p = vb; p < ve; ++p)
+            if ((unsigned char)*p <= ' ' || (unsigned char)*p >= 0x7F || strchr("\"'<>\\^`{|}", *p)) return 0;
+        copy_field(s->link, sizeof s->link, vb, ve);
+        return 1;
+    }
+    if (key_is(kb, ke, "label") && len < sizeof s->label) { copy_field(s->label, sizeof s->label, vb, ve); return 1; }
+    if (key_is(kb, ke, "color") && parse_color(vb, len, &s->color)) return s->has_color = 1;
+    if (key_is(kb, ke, "art") && (key_is(vb, ve, "mug") || key_is(vb, ve, "diaper"))) { s->diaper = *vb == 'd'; return 1; }
+    return 0;
+}
+int launcher_support_parse(const char* text, LauncherSupport* out) {
+    memset(out, 0, sizeof *out);
+    return parse_section(text, "[support]", support_entry, out);
+}
+const LauncherSupport* launcher_theme_game_support(void) { return &g_game_support; }
+
 // ---- [mods]
 // "package, file, offset, size, WxH" or "package, art file"
 static int mod_picture_entry(const char* kb, const char* ke, const char* vb, const char* ve, void* to) {
@@ -1334,6 +1357,7 @@ int launcher_theme_load_game_overrides(const char* path) {
     launcher_finds_parse(text, &g_game_finds);
     launcher_disc_parse(text, &g_game_disc);
     launcher_news_parse(text, &g_game_news);
+    launcher_support_parse(text, &g_game_support);
     launcher_mod_pictures_parse(text, &g_game_mod_pictures);
     free(text);
     g_game_overrides_loaded = 1;

@@ -490,6 +490,23 @@ typedef struct {
 int launcher_news_parse(const char* text, LauncherNews* out);
 const LauncherNews* launcher_theme_game_news(void);
 
+// [support]: a small button in the shell's title strip that opens the project's
+// donation page in the player's browser. No link, no button. Nothing is loaded
+// from the page: the launcher only hands the address over when it is pressed.
+//
+//   [support]
+//   link  = https://ko-fi.com/yourname   ; https only
+//   label = Support me on Ko-fi          ; without it, "Support this project"
+//   color = #72a4f2                      ; without it, accent2
+//   art   = mug                          ; what steams beside the words: mug, or diaper
+typedef struct {
+    char link[192], label[48];
+    LngColor color;
+    int has_color, diaper;
+} LauncherSupport;
+int launcher_support_parse(const char* text, LauncherSupport* out);
+const LauncherSupport* launcher_theme_game_support(void);
+
 // [mods]: pictures beside a mod on the Mods page. More than one for the same
 // package take turns.
 //

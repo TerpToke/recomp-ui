@@ -457,7 +457,7 @@ const ShellNavSpot* shell_nav_play_page(ImGuiDir dir, ImGuiID now) {
     const int row = shell_nav_find(g_nav_column, now), chip = shell_nav_find(g_nav_chips, now), foot = shell_nav_find(g_nav_foot, now);
     if (row >= 0) {
         const bool last = row + 1 == (int)g_nav_column.size();
-        if (dir == ImGuiDir_Up && row > 0) return &g_nav_column[row - 1];
+        if (dir == ImGuiDir_Up) return row > 0 ? &g_nav_column[row - 1] : &g_nav_tab;   // not over to what stands higher beside it
         if (dir == ImGuiDir_Down) return !last ? &g_nav_column[row + 1] : g_nav_foot.empty() ? nullptr : &g_nav_foot[0];
         if (dir == ImGuiDir_Right && row > 0 && last && !g_nav_foot.empty()) return &g_nav_foot[0];   // level with it
         if (dir == ImGuiDir_Right && !g_nav_chips.empty()) return &g_nav_chips[0];
@@ -656,6 +656,8 @@ float shell_window_buttons(LauncherPlatform* plat, const LauncherTheme& th, floa
     return x0;
 }
 
+#include "launcher_shell_support.inc"   // the [support] button
+
 void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
     shell_load_art();
     const LauncherShell* s = launcher_theme_game_shell();
@@ -726,12 +728,14 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
         launcher_platform_set_drag_band(plat, o.y + h);
         right_edge = std::min(right_edge, shell_window_buttons(plat, th, h) - px(16.0f));
     }
-    bool show_kicker = true, short_pill = false;
+    bool show_kicker = true, short_pill = false, support_words = true;
     float tab_pad = px(14.0f);
     auto tabs_fit = [&] {
-        const float pw = pill_width(short_pill ? pill_short : pill);
+        float pw = pill_width(short_pill ? pill_short : pill);
+        if (const float sw = shell_support_header_width(support_words)) pw += sw + px(10.0f);
         return o.x + brand_width(show_kicker) + tabs_text + tabs_n * tab_pad * 2.0f + lantern_gap <= right_edge - pw - px(16.0f);
     };
+    if (!tabs_fit()) support_words = false;
     if (!tabs_fit()) show_kicker = false;
     if (!tabs_fit()) short_pill = true;
     if (!tabs_fit()) tab_pad = px(8.0f);
@@ -776,6 +780,8 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
             if (ImGui::IsMouseHoveringRect(a, b)) ImGui::SetTooltip("%s", pill);
         }
     }
+    const float support_w = shell_support_header_width(support_words);
+    if (support_w > 0.0f) pill_x -= support_w + (pill_text[0] ? px(10.0f) : 0.0f);   // drawn after the tabs, to come after them in the nav order
 
     // Tabs. Each is a button in the nav order, so a pad or the keyboard walks
     // them like the stock header's buttons.
@@ -826,6 +832,8 @@ void shell_draw_header(LauncherModel* m, const LauncherTheme& th) {
         x += tw;
     }
     if (hints && x + px(34.0f) <= pill_x - px(8.0f)) shell_nav_key(dl, th.text_muted, ImVec2(x + px(20.0f), mid), "R1");
+
+    if (support_w > 0.0f) shell_draw_support_header(th, frameless ? plat : nullptr, pill_x, mid, pill_h, h, support_words);
 
     if (frameless) ImGui::PopClipRect();
     ImGui::SetCursorScreenPos(o);
