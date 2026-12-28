@@ -20,6 +20,7 @@ typedef struct {
     int v[3], part, texture;
     float n[3], c[3];     // normal, turned by its part; colour, 1 = the texture unchanged
     float u[3], t[3];     // in texels
+    float corner[3][3];   // each corner's own colour, for a model with corner_light; c is then their middle
 } PsxModelTri;
 
 typedef struct {
@@ -49,6 +50,9 @@ struct PsxModel {
     int texture_count;
     PsxModelTri* tris;
     int tri_count;
+    int corner_light;     // light runs smoothly from corner to corner
+    int one_sided;        // a triangle shows only from its front, as on the console: for a
+                          // place, which is looked into from outside (set by `open`)
     PsxModelStep* steps;  // every move's, one after the other; from malloc
     int* moves;           // where each starts in steps, and one more for the end
     int move_count;
@@ -68,5 +72,6 @@ struct PsxModel {
 extern const PsxModelFormat psx_model_3dactor;   // Wild Thornberrys: Animal Adventures
 extern const PsxModelFormat psx_model_bzz;       // Jersey Devil
 extern const PsxModelFormat psx_model_pairs;     // Rugrats: Search for Reptar, the early models left on it
+extern const PsxModelFormat psx_model_db;        // ...its finished ones, and whole levels
 
 #endif

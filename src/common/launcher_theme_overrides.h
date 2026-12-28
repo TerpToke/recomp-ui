@@ -364,10 +364,15 @@ void launcher_puzzle_read(const LauncherPuzzle* p, const unsigned char* save, si
 //            ; is for a model that needs something from a second file
 //            ; "A.HIE+A.MOD+A.RAW#1" is figure 1 of three files, and #1005 its
 //            ; model 5 alone (PS1: consoles/psx/psx_model_pairs.c)
+//            ; "A.MOD+A.RAW#782" is model 782 of a file and its picture, and
+//            ; "LEVEL.BIN+A.RAW#1" a whole level, looked into from above
+//            ; (PS1: consoles/psx/psx_model_db.c)
 //   more   = Throne, ...                     ; the same, as a small tile under
 //            ; the models: they get the big cards and come first
 //   move   = Howl, ...                       ; the same, in a list of its own:
 //            ; a move nobody sees, on a model that is in the game
+//   place  = Lost Level, ...                 ; the same, in a list of its own:
+//            ; a whole level, to look around in
 //   sound  = Clip 1, XA/XA1.XA, 12, What it is, in a line.
 //            ; name, file, channel, then anything to say about it (PS1:
 //            ; consoles/psx/psx_xa.h). "12 at 800 for 96" reads only 96
@@ -385,7 +390,9 @@ void launcher_puzzle_read(const LauncherPuzzle* p, const unsigned char* save, si
 //            ; tune, the bank's header and its sounds start (consoles/psx/
 //            ; psx_vab.h). Listed with the sounds. "0x100 only 16 at 137"
 //            ; plays just the tune's channel 16 (they count from 1), at 137
-//            ; beats a minute: for a part the game would have brought in
+//            ; beats a minute: for a part the game would have brought in.
+//            ; "A.SEP+B.VH+B.VB" is for a tune, header and sounds in files
+//            ; of their own; of a .SEP's songs it plays the one at the start
 //   kit    = Bongo Sounds, GAME.BAF, 0x2000, 0x1000, What it is.
 //            ; a bank on its own: header, sounds. One entry, a pad each.
 //            ; "0x1000 only 4 5 13" leaves out the rest of the bank, counted
@@ -401,7 +408,8 @@ void launcher_puzzle_read(const LauncherPuzzle* p, const unsigned char* save, si
 //   note   = A secret reset, Hold Select, then Start.
 //            ; a find there is nothing to show of: title, then the words
 //   page   = Old readme, LEVEL0/README.TXT, What it is.
-//            ; a text file on the disc, shown whole: title, file, then
+//            ; a text file on the disc, shown whole, or a few joined with +
+//            ; one after the other: title, file, then
 //            ; anything to say over it. Listed with the notes
 //   frame  = img/frame.png, 160, 64, 20
 //            ; a picture frame around what is on show, instead of the plain
@@ -411,12 +419,13 @@ void launcher_puzzle_read(const LauncherPuzzle* p, const unsigned char* save, si
 //            ; (slimmer around a small stage). Corners keep
 //            ; their shape; the sides repeat to fit. tools/launcher_frame.py
 //            ; makes the picture and this line from frame art.
-//   moves_about, pictures_about, sounds_about, notes_about = ...
+//   moves_about, places_about, pictures_about, sounds_about, notes_about = ...
 //            ; `about` for those lists
 //
-// The models, moves, pictures, sounds and notes are five lists, with a switch
+// The models, moves, places, pictures, sounds and notes are six lists, with a switch
 // between them once there is more than one.
-#define LAUNCHER_FINDS 96   // models and moves together
+#define LAUNCHER_FINDS 96   // models, moves and places together
+enum { LAUNCHER_FIND_MODEL, LAUNCHER_FIND_MOVE, LAUNCHER_FIND_PLACE, LAUNCHER_FIND_LISTS };
 typedef struct {
     char name[32], file[96], about[200];
     unsigned offset, size;   // size 0: the whole file
@@ -425,12 +434,12 @@ typedef struct {
     int texture_first, texture_last;   // -1: each its own
     int part_first, part_last, in_row; // 0: all its parts, as the file shows them
     int small;   // a `more` line
-    int move;    // a `move` line
+    int list;    // 0, or LAUNCHER_FIND_MOVE or _PLACE for a `move` or `place` line
 } LauncherFind;
-#define LAUNCHER_FIND_SOUNDS 64
+#define LAUNCHER_FIND_SOUNDS 128
 enum { LAUNCHER_FIND_CHANNEL, LAUNCHER_FIND_TUNE, LAUNCHER_FIND_KIT, LAUNCHER_FIND_TRACK, LAUNCHER_FIND_SAMPLE };
 typedef struct {
-    char name[32], file[64], about[200];
+    char name[32], file[128], about[200];
     int kind, channel;        // `channel` for a `sound` line, or a `track`'s or `sample`'s number
     unsigned seq, vh, vb;     // where a `tune` or a `kit` is
     uint64_t only;            // a kit's sounds or a tune's channels, a bit each; 0 = all
@@ -447,10 +456,10 @@ typedef struct {
 #define LAUNCHER_FIND_NOTES 32
 typedef struct {
     char title[48], text[480];
-    char file[64];   // a `page` line's; empty for a note
+    char file[192];  // a `page` line's; empty for a note
 } LauncherFindNote;
 typedef struct {
-    char title[24], kicker[64], about[240], moves_about[240], pictures_about[240], sounds_about[240], notes_about[240];
+    char title[24], kicker[64], about[240], moves_about[240], places_about[240], pictures_about[240], sounds_about[240], notes_about[240];
     char frame[96];   // empty: no frame
     int frame_corner, frame_side, frame_shown;
     int count, pictures, sounds, notes;

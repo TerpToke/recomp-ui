@@ -363,7 +363,7 @@ void shell_disc_fill(LauncherDiscIndex index) {
             const auto same = [&](const char* file) { return it.file == file; };
             if (it.kind == LauncherDiscItem::Model)
                 for (int i = 0; i < finds->count; ++i)
-                    hidden |= !finds->model[i].move && finds->model[i].offset == it.offset && same(finds->model[i].file);
+                    hidden |= finds->model[i].list != LAUNCHER_FIND_MOVE && finds->model[i].offset == it.offset && same(finds->model[i].file);
             if (it.kind == LauncherDiscItem::View)
                 for (int i = 0; i < finds->pictures; ++i) hidden |= finds->picture[i].offset == it.offset && same(finds->picture[i].file);
             for (int i = 0; i < finds->sounds; ++i) {

@@ -251,6 +251,8 @@ function(recomp_target_launcher_ui TGT)
         ${RUI_SRC}/consoles/psx/psx_model_3dactor.c # ...one file for each game's model format
         ${RUI_SRC}/consoles/psx/psx_model_bzz.c    # ...Jersey Devil's
         ${RUI_SRC}/consoles/psx/psx_model_pairs.c  # ...Search for Reptar's early ones
+        ${RUI_SRC}/consoles/psx/psx_model_db.c     # ...its finished ones, and whole levels
+        ${RUI_SRC}/consoles/psx/psx_model_vram.c   # ...textures out of video memory, for those two
         ${RUI_SRC}/consoles/psx/psx_bzz.c          # ...and the archives they are in ([finds] screen)
         ${RUI_SRC}/consoles/psx/psx_xa.c           # sounds read from the player's disc ([finds] sound)
         ${RUI_SRC}/consoles/psx/psx_vab.c          # ...and its sound banks and sequenced music

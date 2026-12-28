@@ -22,7 +22,7 @@
 // Every read is bounds-checked: a damaged file draws wrong or not at all, but
 // never reads outside its data.
 
-#include "psx_model_format.h"
+#include "psx_model_vram.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -30,11 +30,10 @@
 
 enum {
     FIGURES = 256, MODELS = 768, MODELS_AT = MODELS * 4, LOOSE = 1000,
-    MAX_PARTS = 64, MAX_DEPTH = 32, MAX_TEXTURES = 128, MAX_FACES = 1 << 14,
+    MAX_PARTS = 64, MAX_DEPTH = 32, MAX_FACES = 1 << 14,
     SHEET_X = 512, SHEET_W = 448,
 };
 
-typedef struct { unsigned page, palette; int u0, v0, u1, v1; } Sheet;   // what the model uses of one
 typedef struct { uint32_t at; float move[3]; int first_vert, verts; } Part;
 
 typedef struct {
@@ -42,7 +41,7 @@ typedef struct {
     size_t len;
     uint32_t models, picture;   // where those files start
     Part parts[MAX_PARTS];
-    Sheet sheets[MAX_TEXTURES];
+    PsxVram video;
 } File;
 
 typedef struct { const uint8_t* p; size_t len; } Bytes;
@@ -118,56 +117,6 @@ static int is_pairs(const uint8_t* data, size_t len) {
 
 static Bytes bytes(const File* a) { return (Bytes){a->data, a->len}; }
 
-static unsigned video(const File* a, unsigned x, unsigned y) {
-    if (x < SHEET_X || x >= SHEET_X + SHEET_W) return 0;
-    return rd16(bytes(a), a->picture + 2ull * ((uint64_t)y * SHEET_W + (x - SHEET_X)));
-}
-
-static unsigned texel(const File* a, const Sheet* s, unsigned u, unsigned v) {
-    const unsigned x = (s->page & 15) * 64, y = (s->page >> 4 & 1) * 256 + v, deep = s->page >> 7 & 3;
-    if (deep >= 2) return video(a, x + u, y);
-    const unsigned i = deep ? video(a, x + u / 2, y) >> (u & 1) * 8 & 255 : video(a, x + u / 4, y) >> (u & 3) * 4 & 15;
-    return video(a, (s->palette & 63) * 16 + i, s->palette >> 6 & 511);
-}
-
-static int read_sheet(const File* a, const Sheet* s, PsxModelTexture* t) {
-    t->w = s->u1 - s->u0 + 1;
-    t->h = s->v1 - s->v0 + 1;
-    t->rgba = (uint8_t*)malloc((size_t)t->w * (size_t)t->h * 4);
-    if (!t->rgba) return 0;
-    uint8_t* o = t->rgba;
-    for (int y = 0; y < t->h; ++y)
-        for (int x = 0; x < t->w; ++x, o += 4) {
-            const unsigned c = texel(a, s, (unsigned)(s->u0 + x), (unsigned)(s->v0 + y));
-            for (int i = 0; i < 3; ++i) {
-                const unsigned v = c >> (5 * i) & 31;
-                o[i] = (uint8_t)(v << 3 | v >> 2);
-            }
-            o[3] = c ? 255 : 0;   // colour 0 is see-through
-        }
-    return 1;
-}
-
-// The texture for a face, widened to hold its corners. 0 is plain white, for
-// faces without one. -1 when there are too many.
-static int sheet_for(PsxModel* m, File* a, unsigned page, unsigned palette, const int u[4], const int v[4], int corners) {
-    int i = 1;
-    while (i < m->texture_count && (a->sheets[i].page != page || a->sheets[i].palette != palette)) ++i;
-    if (i == MAX_TEXTURES) return -1;
-    Sheet* s = &a->sheets[i];
-    if (i == m->texture_count) {
-        ++m->texture_count;
-        *s = (Sheet){page, palette, 255, 255, 0, 0};
-    }
-    for (int k = 0; k < corners; ++k) {
-        if (u[k] < s->u0) s->u0 = u[k];
-        if (u[k] > s->u1) s->u1 = u[k];
-        if (v[k] < s->v0) s->v0 = v[k];
-        if (v[k] > s->v1) s->v1 = v[k];
-    }
-    return i;
-}
-
 // x and y the other way round: the console's y goes down, and they face away.
 static void vertex(Bytes b, uint64_t model, int i, float out[3]) {
     static const int first[3] = {0, 1, 2}, second[3] = {4, 5, 3};
@@ -207,7 +156,7 @@ static void read_part(PsxModel* m, File* a, int part) {
                     tu[k] = (int)rd8(b, t + (unsigned)where[k]);
                     tv[k] = (int)rd8(b, t + (unsigned)where[k] + 1);
                 }
-                sheet = sheet_for(m, a, rd16(b, t + 6), rd16(b, t + 2), tu, tv, corners);
+                sheet = psx_vram_sheet(m, &a->video, rd16(b, t + 6), rd16(b, t + 2), tu, tv, corners);
                 if (sheet < 0) continue;
             }
             for (int half = 0; half < corners - 2; ++half) {
@@ -300,25 +249,17 @@ static int open_file(PsxModel* m, const uint8_t* data, size_t len) {
     }
     if (!m->vert_count || !m->tri_count) return 0;
     m->tris = (PsxModelTri*)calloc((size_t)m->tri_count, sizeof *m->tris);
-    m->textures = (PsxModelTexture*)calloc(MAX_TEXTURES, sizeof *m->textures);
+    m->textures = (PsxModelTexture*)calloc(PSX_VRAM_SHEETS, sizeof *m->textures);
     if (!m->tris || !m->textures) return 0;
     m->tri_count = 0;
     m->texture_count = 1;
     for (int i = 0; i < m->part_count; ++i) read_part(m, a, i);
-    m->textures[0].rgba = (uint8_t*)malloc(4);
-    if (!m->textures[0].rgba) return 0;
-    memset(m->textures[0].rgba, 255, 4);
-    m->textures[0].w = m->textures[0].h = 1;
-    for (int i = 1; i < m->texture_count; ++i)
-        if (!read_sheet(a, &a->sheets[i], &m->textures[i])) return 0;
-    for (int i = 0; i < m->tri_count; ++i) {
-        PsxModelTri* t = &m->tris[i];
-        for (int j = 0; t->texture && j < 3; ++j) {
-            t->u[j] -= (float)a->sheets[t->texture].u0;
-            t->t[j] -= (float)a->sheets[t->texture].v0;
-        }
-    }
-    return 1;
+    a->video.pictures = 1;
+    a->video.picture[0].data = a->data + a->picture;
+    a->video.picture[0].x = SHEET_X;
+    a->video.picture[0].w = SHEET_W;
+    a->video.picture[0].h = (int)((a->len - a->picture) / (SHEET_W * 2));
+    return psx_vram_finish(m, &a->video);
 }
 
 static void pose(PsxModel* m, int f, int slot) {

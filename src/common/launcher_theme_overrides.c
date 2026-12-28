@@ -977,6 +977,7 @@ static int finds_entry(const char* line, const char* end, LauncherFinds* out) {
         {"kicker", out->kicker, sizeof out->kicker},
         {"about", out->about, sizeof out->about},
         {"moves_about", out->moves_about, sizeof out->moves_about},
+        {"places_about", out->places_about, sizeof out->places_about},
         {"pictures_about", out->pictures_about, sizeof out->pictures_about},
         {"sounds_about", out->sounds_about, sizeof out->sounds_about},
         {"notes_about", out->notes_about, sizeof out->notes_about},
@@ -1024,10 +1025,11 @@ static int finds_entry(const char* line, const char* end, LauncherFinds* out) {
     }
     const int small = klen == 4 && strncmp(kb, "more", 4) == 0;
     const int move = klen == 4 && strncmp(kb, "move", 4) == 0;
-    if ((small || move || (klen == 5 && strncmp(kb, "model", 5) == 0)) && out->count < LAUNCHER_FINDS &&
+    const int place = klen == 5 && strncmp(kb, "place", 5) == 0;
+    if ((small || move || place || (klen == 5 && strncmp(kb, "model", 5) == 0)) && out->count < LAUNCHER_FINDS &&
         find_model(vb, ve, &out->model[out->count])) {
         out->model[out->count].small = small || move;
-        out->model[out->count++].move = move;
+        out->model[out->count++].list = move ? LAUNCHER_FIND_MOVE : place ? LAUNCHER_FIND_PLACE : LAUNCHER_FIND_MODEL;
         return 1;
     }
     fprintf(stderr, OVERRIDE_WARN_PREFIX "skipped \"%.*s\"\n", (int)(end - line), line);

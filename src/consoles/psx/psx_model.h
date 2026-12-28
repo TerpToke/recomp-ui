@@ -34,6 +34,7 @@ PsxModel* psx_model_parse_parts(const uint8_t* data, size_t len, int item, int f
 void psx_model_free(PsxModel* a);
 
 int psx_model_triangles(const PsxModel* a);
+int psx_model_is_place(const PsxModel* a); // a whole level: best seen from above, and big enough to look around in
 int psx_model_frames(const PsxModel* a);   // poses in the file, at least 1
 float psx_model_rate(const PsxModel* a);   // poses a second, 0 when the file doesn't say
 
@@ -53,6 +54,8 @@ typedef struct {
     float yaw, pitch;    // radians; 0, 0 faces the viewer
     float zoom;          // 1 = the whole model, whichever way it is turned
     float rise;          // looks higher up the model: 1 = its top, -1 = its feet
+    float aside, ahead;  // for a place: looks at the ground that far from its middle, across
+                         // and up the picture; 1 = its edge
     int in_place;        // for a walk or run that covers ground: keep it on the spot,
                          // so that last runs on into first
     int texture;         // 1 + the texture to put on every triangle; 0 = each its own

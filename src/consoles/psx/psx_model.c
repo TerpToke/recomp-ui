@@ -10,7 +10,7 @@
 
 // Every format the launcher can read. A new game's own is one file beside
 // this one, and a line here.
-static const PsxModelFormat* const k_formats[] = {&psx_model_3dactor, &psx_model_bzz, &psx_model_pairs};
+static const PsxModelFormat* const k_formats[] = {&psx_model_3dactor, &psx_model_bzz, &psx_model_pairs, &psx_model_db};
 
 // Baked light evened out, so that every model is shown the same way.
 static void even_light(PsxModel* a) {
@@ -26,7 +26,10 @@ static void even_light(PsxModel* a) {
     while (level > 1 && (seen += count[level]) * 5 < a->tri_count) --level;
     const float gain = fminf(1.5f, 31.0f / (float)level);
     for (int i = 0; i < a->tri_count; ++i)
-        for (int j = 0; j < 3; ++j) a->tris[i].c[j] *= gain;
+        for (int j = 0; j < 3; ++j) {
+            a->tris[i].c[j] *= gain;
+            for (int k = 0; k < 3; ++k) a->tris[i].corner[k][j] *= gain;
+        }
 }
 
 PsxModel* psx_model_parse(const uint8_t* data, size_t len) { return psx_model_parse_item(data, len, 0); }
@@ -78,6 +81,7 @@ void psx_model_free(PsxModel* a) {
 }
 
 int psx_model_triangles(const PsxModel* a) { return a ? a->tri_count : 0; }
+int psx_model_is_place(const PsxModel* a) { return a && a->one_sided; }
 int psx_model_frames(const PsxModel* a) { return a ? a->poses : 0; }
 float psx_model_rate(const PsxModel* a) { return a ? a->rate : 0.0f; }
 int psx_model_moves(const PsxModel* a) { return a ? a->move_count : 0; }
@@ -178,6 +182,8 @@ typedef struct PsxModelFace {
     Corner c[3];
     const PsxModelTexture* tex;
     unsigned mul[3];      // light, 256 = 1
+    const float* corner;  // or the corners' own, 3 x 3, times `shade`; NULL: mul all over
+    float shade;
     int x0, x1, y0, y1;   // the pixels it can touch
 } PsxModelFace;
 
@@ -303,7 +309,15 @@ static void raster(PsxModel* a, int w, const PsxModelFace* f, int top, int botto
                 if (smooth) { blend_texels(tex, su[i], sv[i], s, mixed); s = mixed; }
                 zrow[x + i] = depth[i];
                 uint8_t* o = crow + 4 * (size_t)(x + i);
-                const unsigned r = (s[0] * f->mul[0]) >> 8, g = (s[1] * f->mul[1]) >> 8, b = (s[2] * f->mul[2]) >> 8;
+                const unsigned* mul = f->mul;
+                unsigned own[3];
+                if (f->corner) {
+                    const float px = (float)(x + i) + 0.5f - c0x;
+                    const float b1 = w1x * px + r1, b2 = w2x * px + r2, b0 = 1.0f - b1 - b2;
+                    for (int k = 0; k < 3; ++k) own[k] = (unsigned)(fmaxf(0.0f, b0 * f->corner[k] + b1 * f->corner[3 + k] + b2 * f->corner[6 + k]) * f->shade * 256.0f + 0.5f);
+                    mul = own;
+                }
+                const unsigned r = (s[0] * mul[0]) >> 8, g = (s[1] * mul[1]) >> 8, b = (s[2] * mul[2]) >> 8;
                 o[0] = (uint8_t)(r > 255 ? 255 : r);
                 o[1] = (uint8_t)(g > 255 ? 255 : g);
                 o[2] = (uint8_t)(b > 255 ? 255 : b);
@@ -377,8 +391,10 @@ static Camera camera(const PsxModel* a, const PsxModelView* v, float w, float h)
     c.half = (a->fit_hi - a->fit_lo) * 0.5f;
     c.mid = (a->fit_hi + a->fit_lo) * 0.5f + v->rise * c.half;
     c.dist = 5.0f * sqrtf(c.half * c.half + a->fit_radius * a->fit_radius);
-    const float nearest = c.dist - a->fit_radius;   // the closest any of it comes, seen level
-    const float tall = fmaxf(c.half, a->fit_deep * fabsf(sinf(v->pitch)));   // something flat, seen from above
+    const float nearest = c.dist - a->fit_radius * (a->one_sided ? cosf(v->pitch) : 1.0f);   // the closest any of it comes, seen level
+    float tall = fmaxf(c.half, a->fit_deep * fabsf(sinf(v->pitch)));   // something flat, seen from above
+    if (a->one_sided)   // a place fills the picture, and none of it is cut off as it turns
+        tall = c.half * fabsf(cosf(v->pitch)) + a->fit_radius * fabsf(sinf(v->pitch));
     c.scale = fmaxf(v->zoom, 0.05f) * 0.97f * fminf(h * 0.5f / tall, w * 0.5f / a->fit_radius) * nearest;
     return c;
 }
@@ -427,6 +443,9 @@ int psx_model_render_shared(PsxModel* a, const PsxModelView* view, uint8_t* rgba
     const Camera cam = camera(a, view, (float)dw, (float)dh);
     const float cy = cosf(view->yaw), sy = sinf(view->yaw), cp = cosf(view->pitch), sp = sinf(view->pitch);
 
+    // What of the ground is in the middle of the picture.
+    const float mx = a->fit_x + (cy * view->aside + sy * view->ahead) * a->fit_radius;
+    const float mz = a->fit_z + (sy * view->aside - cy * view->ahead) * a->fit_radius;
     for (int i = 0; i < a->tri_count; ++i) {
         const PsxModelTri* t = &a->tris[i];
         if (a->hidden[0][t->part]) continue;   // between two poses, as the earlier one has it
@@ -440,7 +459,7 @@ int psx_model_render_shared(PsxModel* a, const PsxModelView* view, uint8_t* rgba
                 const float* p1 = a->pos[1] + 3 * t->v[j];
                 for (int k = 0; k < 3; ++k) p[k] += (p1[k] - p[k]) * blend;
             }
-            const float x = p[0] - a->fit_x, y = p[1] - cam.mid, z = p[2] - a->fit_z;
+            const float x = p[0] - mx, y = p[1] - cam.mid, z = p[2] - mz;
             const float rx = cy * x + sy * z, rz = -sy * x + cy * z;
             const float ry = cp * y - sp * rz, depth = cam.dist - (sp * y + cp * rz);
             if (depth < cam.dist * 0.02f) { ok = 0; break; }
@@ -464,6 +483,9 @@ int psx_model_render_shared(PsxModel* a, const PsxModelView* view, uint8_t* rgba
         const float shade = 0.72f + 0.46f * fmaxf(0.0f, -0.35f * nx + 0.45f * vy + 0.82f * vz);
         const float light[3] = {t->c[0] * shade, t->c[1] * shade, t->c[2] * shade};
         f->tex = &a->textures[sheet];
+        f->corner = a->corner_light ? t->corner[0] : NULL;
+        f->shade = shade;
+        if (a->one_sided && (c[1].x - c[0].x) * (c[2].y - c[0].y) - (c[2].x - c[0].x) * (c[1].y - c[0].y) <= 0.0f) continue;
         if (!place(f, dw, dh, light)) continue;
         ++job.faces;
         if (f->x0 < job.x0) job.x0 = f->x0;
