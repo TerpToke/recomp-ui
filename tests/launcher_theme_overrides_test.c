@@ -338,8 +338,50 @@ static int test_news_and_mod_pictures(void) {
     return ok;
 }
 
+/* A made-up game with four pieces and three games in its save file. */
+static int test_puzzle_section(void) {
+    static LauncherPuzzle p;
+    static unsigned char save[8192];
+    LauncherPuzzleState st;
+    const int took = launcher_puzzle_parse(
+        "[map]\nsave = X\n[puzzle]\nsheet = A/B.RAW, 64x32 ; art\nboard = 1, 2, 8x16, 0, 31\n"
+        "piece = 9, 0, 4x8, 0, 30, -3, 4\npiece = 9, 8, 4x8, 0, 30, 5, 4\npiece = 9, 16, 4x8, 0, 30, -3, 9\npiece = 9, 24, 4x8, 0, 30, 5, 9\n"
+        "slots = 0x10C, 1-3, 0x100, 0x80, 0x104\nname = -8, 8\nearned = 0x20\nplaced = 0x22\n"
+        "counter = Coins, 0x30, 0x38, 2, 5\nplace = Barn, 40.1\nplace = Well, 41.0\n", &p);
+    int ok = expect(took == 13 && p.has_board && p.pieces == 4 && p.places == 2 && p.sheet_w == 64 && strcmp(p.sheet, "A/B.RAW") == 0 &&
+                    p.piece[0].at_x == -3 && p.board.clut_y == 31 && p.price == 5 && p.name_at == -8, "[puzzle] read");
+    launcher_puzzle_read(&p, NULL, 0, &st);
+    ok &= expect(!st.found, "[puzzle] no save");
+    launcher_puzzle_read(&p, save, sizeof save, &st);
+    ok &= expect(!st.found, "[puzzle] a save file with no game in it");
+    unsigned char* g = save + 0x100 + 2 * 0x80;
+    save[0x10C] = 2; save[0x104] = 1 << 2;
+    memcpy(g - 8, "CAM 2\0\x7Fz", 8);
+    g[0x20] = 0xF7; g[0x22] = 0x05;   /* bits past the last piece, and one placed but never won */
+    g[0x30] = 0x7F; g[0x34] = 0x01; g[0x38] = 0x1F; g[41] = 1;
+    launcher_puzzle_read(&p, save, sizeof save, &st);
+    ok &= expect(st.found && st.slot == 2 && strcmp(st.name, "CAM 2") == 0 && st.won == 3 && st.earned == 7 && st.on_board == 2 &&
+                 st.placed == 5 && st.counter == 3 && st.counter_all == 8 && st.places == 2, "[puzzle] the last game saved");
+    save[0x10C] = 3;   /* the last one was erased */
+    launcher_puzzle_read(&p, save, sizeof save, &st);
+    ok &= expect(st.found && st.slot == 2, "[puzzle] falls back to a game that is there");
+    save[0x10C] = 200;
+    launcher_puzzle_read(&p, save, 0x210, &st);
+    ok &= expect(st.found && st.won == 0 && st.counter == 0, "[puzzle] a save cut short");
+    static const char* const bad[] = {"sheet = A", "sheet = , 4x4", "sheet = A, 0x4", "board = 1, 2, 8x16, 0", "board = -1, 2, 8x16, 0, 1",
+        "piece = 1, 2, 8x16, 0, 1", "piece = 1, 2, 80x16, 0, 1, 2, 3", "slots = 1, 3-1, 1, 1, 1", "slots = 1, 1-3, 1, 0, 1", "name = 4",
+        "name = 4, 99", "earned = -2", "counter = Coins, 1, 2, 0, 5", "counter = Coins, 1, 2, 3", "place = Barn", "place = Barn, 1.8"};
+    char text[128];
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; ++i) {
+        snprintf(text, sizeof text, "[puzzle]\n%s\n", bad[i]);
+        ok &= expect(launcher_puzzle_parse(text, &p) == 0, bad[i]);
+    }
+    return ok;
+}
+
 int main(void) {
     int ok = 1;
+    ok &= test_puzzle_section();
     ok &= test_news_and_mod_pictures();
     ok &= test_finds_section();
     ok &= test_play_sound();

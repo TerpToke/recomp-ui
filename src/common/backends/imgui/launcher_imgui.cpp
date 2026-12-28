@@ -45,6 +45,7 @@
 #include "consoles/psx/psx_vab.h"      // ...and its music and sound banks (tune, kit)
 #include "consoles/psx/psx_str.h"      // ...and movies, for the page with all of the disc ([disc])
 #include "consoles/psx/psx_tim.h"
+#include "pixel_scale.h"        // small art from the disc, shown big ([puzzle])
 #include "launcher_disc_index.h"
 #include "consoles/psx/psx_xa.h"       // sounds read from the player's disc ([finds] sound)
 

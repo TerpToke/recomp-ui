@@ -48,6 +48,7 @@ static LauncherSound g_game_sound = {"soft", 0.5f, "", 0, 0.0, 0.0};
 static LauncherShell g_game_shell;
 static LauncherUpdateSource g_game_update;
 static LauncherMap g_game_map;
+static LauncherPuzzle g_game_puzzle;
 static LauncherFinds g_game_finds;
 static LauncherDisc g_game_disc;
 static LauncherNews g_game_news;
@@ -1078,6 +1079,162 @@ int launcher_disc_parse(const char* text, LauncherDisc* out) {
 }
 const LauncherDisc* launcher_theme_game_disc(void) { return &g_game_disc; }
 
+// ---- [puzzle]
+// "12" or "-12", at most `most` either way.
+static int parse_int(const char* b, const char* e, int most, int* out) {
+    trim(&b, &e);
+    const int minus = b < e && *b == '-';
+    unsigned long v = 0;
+    if (!parse_uint(b + minus, e, (unsigned long)most, &v)) return 0;
+    *out = minus ? -(int)v : (int)v;
+    return 1;
+}
+// "WxH"
+static int parse_size(const char* b, const char* e, int* w, int* h) {
+    trim(&b, &e);
+    const char* x = memchr(b, 'x', (size_t)(e - b));
+    unsigned long v = 0, u = 0;
+    if (!x || !parse_uint(b, x, 1024, &v) || !parse_uint(x + 1, e, 1024, &u) || !v || !u) return 0;
+    *w = (int)v;
+    *h = (int)u;
+    return 1;
+}
+// "x, y, WxH, palette x, palette y[, at x, at y]"
+static int puzzle_cut(const char* vb, const char* ve, int placed, LauncherPuzzleCut* out) {
+    const char *fb[7], *fe[7];
+    LauncherPuzzleCut c;
+    memset(&c, 0, sizeof c);
+    if (split_fields(vb, ve, fb, fe, 7) != (placed ? 7 : 5)) return 0;
+    if (!parse_int(fb[0], fe[0], 1023, &c.x) || !parse_int(fb[1], fe[1], 511, &c.y) || !parse_size(fb[2], fe[2], &c.w, &c.h) ||
+        !parse_int(fb[3], fe[3], 1023, &c.clut_x) || !parse_int(fb[4], fe[4], 511, &c.clut_y)) return 0;
+    if (c.x < 0 || c.y < 0 || c.clut_x < 0 || c.clut_y < 0 || c.w > 64 || c.h > 256) return 0;
+    if (placed && (!parse_int(fb[5], fe[5], 512, &c.at_x) || !parse_int(fb[6], fe[6], 512, &c.at_y))) return 0;
+    *out = c;
+    return 1;
+}
+static int puzzle_entry(const char* kb, const char* ke, const char* vb, const char* ve, void* to) {
+    LauncherPuzzle* p = (LauncherPuzzle*)to;
+    const char *fb[5], *fe[5];
+    unsigned long v[5];
+    if (key_is(kb, ke, "sheet")) {
+        int w = 0, h = 0;
+        if (split_fields(vb, ve, fb, fe, 2) != 2 || !parse_size(fb[1], fe[1], &w, &h) || h > 512) return 0;
+        const char *nb = fb[0], *ne = fe[0];
+        trim(&nb, &ne);
+        if (nb == ne || (size_t)(ne - nb) >= sizeof p->sheet) return 0;
+        copy_field(p->sheet, sizeof p->sheet, nb, ne);
+        p->sheet_w = w;
+        p->sheet_h = h;
+        return 1;
+    }
+    if (key_is(kb, ke, "board")) return puzzle_cut(vb, ve, 0, &p->board) ? (p->has_board = 1) : 0;
+    if (key_is(kb, ke, "piece"))
+        return p->pieces < LAUNCHER_PUZZLE_PIECES && puzzle_cut(vb, ve, 1, &p->piece[p->pieces]) ? (++p->pieces, 1) : 0;
+    if (key_is(kb, ke, "slots")) {
+        int first = 0, last = 0;
+        if (split_fields(vb, ve, fb, fe, 5) != 5 || !parse_uint(fb[0], fe[0], 8191, &v[0]) || !find_range(fb[1], fe[1], 31, &first, &last) ||
+            !parse_uint(fb[2], fe[2], 8191, &v[2]) || !parse_uint(fb[3], fe[3], 8191, &v[3]) || !v[3] || !parse_uint(fb[4], fe[4], 8191, &v[4])) return 0;
+        p->has_slots = 1;
+        p->slot_last = (int)v[0];
+        p->slot_min = first;
+        p->slot_max = last;
+        p->slot_at = (int)v[2];
+        p->slot_size = (int)v[3];
+        p->slot_used = (int)v[4];
+        return 1;
+    }
+    if (key_is(kb, ke, "name")) {
+        int at = 0;
+        if (split_fields(vb, ve, fb, fe, 2) != 2 || !parse_int(fb[0], fe[0], 8191, &at) || !parse_uint(fb[1], fe[1], 23, &v[1]) || !v[1]) return 0;
+        p->name_at = at;
+        p->name_len = (int)v[1];
+        return 1;
+    }
+    if (key_is(kb, ke, "earned")) return parse_int(vb, ve, 8191, &p->earned) && p->earned >= 0;
+    if (key_is(kb, ke, "placed")) return parse_int(vb, ve, 8191, &p->placed) && p->placed >= 0;
+    if (key_is(kb, ke, "counter")) {
+        if (split_fields(vb, ve, fb, fe, 5) != 5) return 0;
+        for (int i = 1; i < 5; ++i) if (!parse_uint(fb[i], fe[i], i < 3 ? 8191 : i == 3 ? 64 : 9999, &v[i])) return 0;
+        const char *nb = fb[0], *ne = fe[0];
+        trim(&nb, &ne);
+        if (nb == ne || (size_t)(ne - nb) >= sizeof p->counter || !v[3] || !v[4]) return 0;
+        copy_field(p->counter, sizeof p->counter, nb, ne);
+        p->found = (int)v[1];
+        p->spent = (int)v[2];
+        p->words = (int)v[3];
+        p->price = (int)v[4];
+        return 1;
+    }
+    if (key_is(kb, ke, "place") && p->places < LAUNCHER_PUZZLE_PLACES) {
+        if (split_fields(vb, ve, fb, fe, 2) != 2) return 0;
+        const char *nb = fb[0], *ne = fe[0];
+        trim(&nb, &ne);
+        if (nb == ne || (size_t)(ne - nb) >= sizeof p->place[0].name || !flag_field(fb[1], fe[1], &p->place[p->places].byte, &p->place[p->places].bit)) return 0;
+        copy_field(p->place[p->places].name, sizeof p->place[0].name, nb, ne);
+        ++p->places;
+        return 1;
+    }
+    return 0;
+}
+int launcher_puzzle_parse(const char* text, LauncherPuzzle* out) {
+    memset(out, 0, sizeof *out);
+    out->earned = out->placed = -1;
+    return parse_section(text, "[puzzle]", puzzle_entry, out);
+}
+const LauncherPuzzle* launcher_theme_game_puzzle(void) { return &g_game_puzzle; }
+
+// Little-endian, `n` bytes; 0 where the save doesn't reach.
+static unsigned save_uint(const unsigned char* save, size_t len, long at, int n) {
+    unsigned v = 0;
+    if (at < 0 || (size_t)at + (size_t)n > len) return 0;
+    for (int i = n; i-- > 0;) v = v << 8 | save[at + i];
+    return v;
+}
+static int bits_set(unsigned v) {
+    int n = 0;
+    for (; v; v &= v - 1) ++n;
+    return n;
+}
+void launcher_puzzle_read(const LauncherPuzzle* p, const unsigned char* save, size_t len, LauncherPuzzleState* out) {
+    memset(out, 0, sizeof *out);
+    if (!save || !len || p->earned < 0) return;
+    long at = 0;
+    if (p->has_slots) {
+        const unsigned used = save_uint(save, len, p->slot_used, 4);
+        const unsigned last = save_uint(save, len, p->slot_last, 4);
+        int slot = -1;
+        if (last >= (unsigned)p->slot_min && last <= (unsigned)p->slot_max && used >> last & 1) slot = (int)last;
+        for (int i = p->slot_min; slot < 0 && i <= p->slot_max; ++i) if (used >> i & 1) slot = i;
+        if (slot < 0) return;   // a file with no game in it
+        at = p->slot_at + (long)slot * p->slot_size;
+        out->slot = slot;
+    }
+    if (at < 0 || (size_t)at >= len) return;
+    out->found = 1;
+    const unsigned all = p->pieces >= 32 ? ~0u : (1u << p->pieces) - 1u;
+    const int wide = p->pieces > 16 ? 4 : 2;
+    out->earned = save_uint(save, len, at + p->earned, wide) & all;
+    out->placed = p->placed < 0 ? out->earned : save_uint(save, len, at + p->placed, wide) & all & out->earned;
+    out->won = bits_set(out->earned);
+    out->on_board = bits_set(out->placed);
+    int gone = 0;
+    for (int i = 0; i < p->words; ++i) {
+        out->counter_all += bits_set(save_uint(save, len, at + p->found + 4L * i, 4));
+        gone += bits_set(save_uint(save, len, at + p->spent + 4L * i, 4));
+    }
+    out->counter = out->counter_all > gone ? out->counter_all - gone : 0;
+    for (int i = 0; i < p->places; ++i)
+        if (save_uint(save, len, at + p->place[i].byte, 1) >> p->place[i].bit & 1) out->places |= 1u << i;
+    size_t n = 0;
+    for (int i = 0; i < p->name_len && n + 1 < sizeof out->name; ++i) {
+        const unsigned c = save_uint(save, len, at + p->name_at + i, 1);
+        if (!c) break;
+        if (c >= 0x20 && c < 0x7F) out->name[n++] = (char)c;
+    }
+    while (n && out->name[n - 1] == ' ') --n;
+    out->name[n] = '\0';
+}
+
 // ---- [news]
 static int news_entry(const char* kb, const char* ke, const char* vb, const char* ve, void* to) {
     LauncherNews* n = (LauncherNews*)to;
@@ -1158,6 +1315,7 @@ int launcher_theme_load_game_overrides(const char* path) {
     launcher_shell_parse(text, &g_game_shell);
     launcher_update_source_parse(text, &g_game_update);
     launcher_map_parse(text, &g_game_map);
+    launcher_puzzle_parse(text, &g_game_puzzle);
     launcher_finds_parse(text, &g_game_finds);
     launcher_disc_parse(text, &g_game_disc);
     launcher_news_parse(text, &g_game_news);

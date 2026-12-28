@@ -257,6 +257,11 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME recomp-ui-psx-xa COMMAND $<TARGET_FILE:recomp-ui-psx-xa-test>)
 
+    # Small pixel art made bigger, on pictures made up here.
+    add_executable(recomp-ui-pixel-scale-test tests/pixel_scale_test.cpp)
+    target_include_directories(recomp-ui-pixel-scale-test PRIVATE src/common)
+    add_test(NAME recomp-ui-pixel-scale COMMAND $<TARGET_FILE:recomp-ui-pixel-scale-test>)
+
     # The index of what is where on a title's disc.
     add_executable(recomp-ui-disc-index-test tests/launcher_disc_index_test.cpp src/common/launcher_disc_index.cpp)
     target_include_directories(recomp-ui-disc-index-test PRIVATE src/common)

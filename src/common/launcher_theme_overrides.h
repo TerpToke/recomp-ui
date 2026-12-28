@@ -271,6 +271,69 @@ typedef struct {
 int launcher_map_parse(const char* text, LauncherMap* out);
 const LauncherMap* launcher_theme_game_map(void);
 
+// [puzzle]: a jigsaw on the shell's Play page, in the cover's place, that fills
+// in from the game's own save. Its board and pieces are read from the player's
+// own disc when it is verified, and never stored. [map] save names the save.
+// Without a sheet, a board and a piece there is no puzzle, and the cover stays.
+//
+//   [puzzle]
+//   sheet   = DATA/ART.RAW, 384x256      ; a file of bare 16-bit pixels, as the console
+//            ; keeps them in video memory, and their size
+//   board   = 96, 0, 31x164, 112, 233    ; the empty board: where its 4-bit pixels are on
+//            ; the sheet and their size, counted in 16-bit pixels across, then its palette
+//   piece   = 320, 0, 16x64, 112, 245, -11, -9   ; one line a piece, in the order of the
+//            ; save's bits: the same, then where it goes on the board, in the board's pixels
+//   slots   = 0x20C, 1-15, 0x220, 344, 0x204     ; a save file that holds many games: where
+//            ; the number of the last one saved is, the numbers it can be, where number 0
+//            ; would start, how long each is, and a bit for each in use. All below count
+//            ; from the start of that game's part
+//   name    = -12, 12                    ; the name the player gave it: where, how long
+//   earned  = 0x44                       ; a bit for each piece won
+//   placed  = 0x46                       ; a bit for each piece put on the board, if the
+//            ; game has the player do that
+//   counter = Reptar Bars, 0x48, 0xC8, 32, 15   ; something collected that buys a piece:
+//            ; the bits found, the bits spent, how many 32-bit words of each, the price
+//   place   = Toy Palace, 64.6           ; one line a place that gives a piece, and the
+//            ; "byte.bit" set once it has
+#define LAUNCHER_PUZZLE_PIECES 16
+#define LAUNCHER_PUZZLE_PLACES 16
+typedef struct {
+    int x, y, w, h;      // on the sheet; x and w in 16-bit pixels
+    int clut_x, clut_y;
+    int at_x, at_y;      // on the board, in the picture's own pixels
+} LauncherPuzzleCut;
+typedef struct {
+    char sheet[64];
+    int sheet_w, sheet_h;
+    int has_board;
+    LauncherPuzzleCut board;
+    int pieces;
+    LauncherPuzzleCut piece[LAUNCHER_PUZZLE_PIECES];
+    int has_slots, slot_last, slot_min, slot_max, slot_at, slot_size, slot_used;
+    int name_at, name_len;     // 0 long: none
+    int earned, placed;        // -1: none
+    char counter[24];
+    int found, spent, words, price;
+    int places;
+    struct { char name[32]; unsigned char byte, bit; } place[LAUNCHER_PUZZLE_PLACES];
+} LauncherPuzzle;
+int launcher_puzzle_parse(const char* text, LauncherPuzzle* out);
+const LauncherPuzzle* launcher_theme_game_puzzle(void);
+
+// What a save says about the puzzle.
+typedef struct {
+    int found;         // a game is saved there
+    int slot;          // its number
+    char name[24];     // what the player called it, or empty
+    unsigned earned, placed;   // a bit a piece; placed is earned when the game has no such step
+    int won, on_board;         // how many of each
+    int counter;       // collected and not spent
+    int counter_all;   // collected in all
+    unsigned places;   // a bit a place that has given its piece
+} LauncherPuzzleState;
+// Reads `len` bytes of the save file's data. Reads nothing outside them.
+void launcher_puzzle_read(const LauncherPuzzle* p, const unsigned char* save, size_t len, LauncherPuzzleState* out);
+
 // [finds]: an extra shell tab showing what sits unused on the game's
 // disc (PS1: consoles/psx/psx_model.h), read from the player's own disc when
 // the tab is opened and never stored. No model lines, no tab.

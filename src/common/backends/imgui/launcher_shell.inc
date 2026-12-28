@@ -1409,6 +1409,8 @@ void shell_ink_text(ImDrawList* dl, ImFont* f, float size, ImVec2 p, const char*
     dl->AddText(f, size, p, ink, text);
 }
 
+#include "launcher_shell_puzzle.inc"   // the [puzzle] jigsaw
+
 // The stop that is hovered or focused, on the map or in the chip row. The
 // map and the chips draw at different times, so each frame reads what the
 // last frame noted and notes the next.
@@ -2091,6 +2093,7 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     shell_load_art();
     shell_cards_poll(m);
     shell_disc_art_poll(m);
+    shell_puzzle_poll(m);
     static int last_frame = -1;
     const int frame = ImGui::GetFrameCount();
     // Off the page, or a press on empty ground, lets the chosen stop go.
@@ -2119,6 +2122,7 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     const float bottom_h = px(92.0f), bottom_y = o.y + avail.y - bottom_h;
     const bool has_map = shell_map_tex().id && map->stop_count > 0;
     const bool disc_panel = shell_disc_needed(m) && prof;
+    const bool puzzle = !has_map && !disc_panel && shell_has_puzzle();
 
     // Left: kicker, headline, what the save says, PLAY, all on the middle of
     // the column the cards below fill. The logo stands in
@@ -2126,7 +2130,7 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     // cover (the disc is still to choose), so the page never shows its mark twice.
     // [shell] logo_title: the logo is the title instead, always, where the headline would be.
     const bool logo_title = g_shell_art.logo.id && launcher_theme_game_logo_title();
-    const bool show_logo = !logo_title && g_shell_art.logo.id && (disc_panel || (!has_map && !g_boxart.id));
+    const bool show_logo = !logo_title && g_shell_art.logo.id && (disc_panel || (!has_map && !puzzle && !g_boxart.id));
     int total = 0, done_total = 0;
     for (int i = 0; i < map->stop_count; ++i) {
         total += map->stops[i].flag_count;
@@ -2136,6 +2140,11 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
     char kicker[96];
     if (m->in_session) snprintf(kicker, sizeof kicker, "%s", ui_text("Paused"));
     else if (has_map && save.found) snprintf(kicker, sizeof kicker, "%s  \xC2\xB7  %d %s %d %s", ui_text("Continue"), done_total, ui_text("of"), total, unit);
+    else if (puzzle && save.found) {
+        const LauncherPuzzleState st = shell_puzzle_state();
+        if (st.found && st.name[0]) snprintf(kicker, sizeof kicker, "%s  \xC2\xB7  %s", ui_text("Continue"), st.name);
+        else snprintf(kicker, sizeof kicker, "%s", ui_text(st.found ? "Continue" : "Ready when you are"));
+    }
     else snprintf(kicker, sizeof kicker, "%s", ui_text("Ready when you are"));
     const std::string progress = has_map && save.found ? shell_progress_line(map) : std::string();
     const char* head = s->headline[0] ? s->headline : (m->game_name ? m->game_name : "");
@@ -2308,6 +2317,8 @@ void shell_draw_play(LauncherModel* m, const LauncherTheme& th) {
         const ImVec2 ns = ImGui::CalcTextSize(note);
         if (ns.x <= note_w) dl->AddText(ImVec2(mb.x - ns.x, cy + px(6.0f)), imcol(th.text_muted), note);
         shell_draw_stop_chips(m, th, ImVec2(ma.x, cy + caption_h), mw);
+    } else if (puzzle) {
+        shell_draw_puzzle(th, ImVec2(right_x + px(6.0f), right_top), ImVec2(o.x + avail.x - px(6.0f), right_bottom), o.y + room * 0.5f);
     } else {
         // The frame follows the cover's shape, so its margin is even, and sits
         // level with the title and PLAY beside it at any window height.
