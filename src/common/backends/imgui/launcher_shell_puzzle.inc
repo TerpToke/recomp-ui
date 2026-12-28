@@ -15,8 +15,6 @@ struct ShellPuzzleArt {
     struct Shown { LauncherTexture tex{}; int x = 0, y = 0; } lines, holes, piece[LAUNCHER_PUZZLE_PIECES];
 };
 ShellPuzzleArt g_shell_puzzle;
-double g_shell_puzzle_at[LAUNCHER_PUZZLE_PIECES];   // when each piece was first drawn, for its landing
-unsigned g_shell_puzzle_seen = 0;
 
 void shell_puzzle_free_shown() {
     ShellPuzzleArt& a = g_shell_puzzle;
@@ -101,34 +99,59 @@ void shell_puzzle_fit(float scale) {
     }
 }
 
-// The button under the list: every piece comes off the board into a loose pile,
-// then goes back one at a time. Only for show; the save is never touched.
-struct ShellReseat {
-    static constexpr float kLift = 0.45f, kPile = 0.75f, kEach = 0.12f, kFly = 0.45f;   // seconds
-    bool on = false;
+// The puzzle filling in: the list is gone through from the top, and as each
+// place that gave a piece is ticked off, a piece flies from it to its hole.
+// Pieces past those were bought, and come from the counter. Which piece came
+// from which place is chance, and the save does not say, so they go in order.
+// Played when the page first shows a save, for what is new when the save
+// changes, and again from the button. Only for show; the save is never touched.
+struct ShellFill {
+    static constexpr float kLead = 0.55f, kEach = 0.17f, kFly = 0.60f, kClear = 0.25f, kPop = 0.32f;   // seconds
+    bool on = false, again = false;            // again: what lies there goes first
     double at = 0.0;
-    unsigned landed = 0;
-    int order[LAUNCHER_PUZZLE_PIECES], pile[LAUNCHER_PUZZLE_PIECES];   // when it goes home, whose hole it lies over
-    ImVec2 slide[LAUNCHER_PUZZLE_PIECES];
-    float turn[LAUNCHER_PUZZLE_PIECES];
-};
-ShellReseat g_shell_reseat;
-void shell_reseat_start() {
-    static std::minstd_rand dice((unsigned)std::time(nullptr));
-    ShellReseat& r = g_shell_reseat;
-    const int n = launcher_theme_game_puzzle()->pieces;
-    const auto roll = [&](float reach) { return std::uniform_real_distribution<float>(-reach, reach)(dice); };
-    for (int i = 0; i < n; ++i) {
-        r.order[i] = r.pile[i] = i;
-        r.slide[i] = ImVec2(roll(0.06f), roll(0.05f));
-        r.turn[i] = roll(0.7f);
+    unsigned pieces = 0, places = 0, landed = 0;   // those it plays, and those already home
+    unsigned seen = 0, seen_places = 0;            // what has been shown of `whose`
+    std::string whose;
+    ImVec2 from[LAUNCHER_PUZZLE_PLACES], bought;   // on the card, noted as it is drawn
+    // How many of `set` come before the i-th.
+    static int turn(unsigned set, int i) { int n = 0; for (int k = 0; k < i; ++k) n += set >> k & 1; return n; }
+    static int count(unsigned set) { return turn(set, 32); }
+    float since(int nth) const { return (float)(ImGui::GetTime() - at) - kLead - kEach * nth; }   // its turn came this long ago
+    // How far a piece has got, 0 to 1.
+    float flown(int i) const { return !on || !(pieces >> i & 1) ? 1.0f : std::clamp(since(turn(pieces, i)) / kFly, 0.0f, 1.0f); }
+    // How long a place has been ticked; under 0, it is still to be.
+    float ticked(int i) const { return !on || !(places >> i & 1) ? kPop : since(turn(places, i)); }
+    void start(unsigned which, unsigned where, bool from_full) {
+        on = true;
+        again = from_full;
+        at = ImGui::GetTime();
+        pieces = which;
+        places = where;
+        landed = 0;
     }
-    std::shuffle(r.order, r.order + n, dice);
-    std::shuffle(r.pile, r.pile + n, dice);
-    for (int i = 0; i < n; ++i) if (r.pile[i] == i) std::swap(r.pile[i], r.pile[(i + 1) % n]);   // none stays put
-    r.landed = 0;
-    r.at = ImGui::GetTime();
-    r.on = true;
+};
+ShellFill g_shell_fill;
+
+// Once a frame, before the board is drawn.
+void shell_puzzle_fill(const LauncherPuzzleState& st) {
+    ShellFill& f = g_shell_fill;
+    const std::string whose = std::to_string(st.slot) + st.name;
+    if (whose != f.whose) { f.whose = whose; f.seen = f.seen_places = 0; f.on = false; }
+    const unsigned pieces = st.earned & ~f.seen, places = st.places & ~f.seen_places;
+    if (pieces || places) f.start(f.on ? pieces | (f.pieces & st.earned) : pieces, f.on ? places | (f.places & st.places) : places, false);
+    f.seen = st.earned;
+    f.seen_places = st.places;
+    if (!f.on) return;
+    f.pieces &= st.earned;
+    f.places &= st.places;
+    const int n = ShellFill::count(f.pieces), last = std::max(n, ShellFill::count(f.places)) - 1;
+    for (int i = 0; i < LAUNCHER_PUZZLE_PIECES; ++i)
+        if ((f.pieces & ~f.landed) >> i & 1 && f.flown(i) >= 1.0f) {
+            f.landed |= 1u << i;
+            if (!ui_motion::reduced()) ui_sound::emit(ui_sound::Cue::Hover, n > 1 ? ShellFill::turn(f.pieces, i) / (float)(n - 1) : 0.5f);
+        }
+    if (ui_motion::reduced() || f.since(last) > ShellFill::kFly + ShellFill::kPop) f.on = false;
+    else ui_motion::mark_busy();
 }
 
 LauncherPuzzleState shell_puzzle_state() {
@@ -139,10 +162,9 @@ LauncherPuzzleState shell_puzzle_state() {
 }
 
 // The board at `o`, `scale` to each of the art's pixels.
-void shell_draw_puzzle_board(const LauncherTheme& th, const LauncherPuzzleState& st, ImVec2 o, float scale) {
+void shell_draw_puzzle_board(const LauncherTheme& th, ImVec2 o, float scale) {
     shell_puzzle_fit(scale);
     const ShellPuzzleArt& a = g_shell_puzzle;
-    const LauncherPuzzle* p = launcher_theme_game_puzzle();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     o = ImVec2(std::floor(o.x), std::floor(o.y));   // on the screen's grid, where the textures were fitted
     const ImVec2 e(o.x + a.board_w * scale, o.y + a.board_h * scale);
@@ -157,85 +179,56 @@ void shell_draw_puzzle_board(const LauncherTheme& th, const LauncherPuzzleState&
     put(a.holes, imcol(th.background, 0.62f));
     put(a.lines, imcol(th.text_muted, 0.6f));
 
-    const bool still = ui_motion::reduced();
-    const double now = ImGui::GetTime();
-    ShellReseat& re = g_shell_reseat;
-    int count = 0, last = 0;
-    for (int i = 0; i < p->pieces; ++i) count += st.earned >> i & 1;
-    if (re.on && (still || now - re.at > ShellReseat::kPile + ShellReseat::kEach * count + ShellReseat::kFly)) re.on = false;
-    if (re.on) ui_motion::mark_busy();
+    shell_corners(dl, th, o, e);
+}
 
-    // Where each piece is this frame. At rest it lies in its hole, or if it is
-    // won but still to be put there, loose over it and a little askew.
-    struct Pose { ImVec2 mid; float turn = 0, grow = 1, lift = 0, seen = 1; int layer = 0; } pose[LAUNCHER_PUZZLE_PIECES];
-    const auto middle = [&](int i) {
-        const ShellPuzzleArt::Shown& s = a.piece[i];
-        return ImVec2(o.x + s.x + s.tex.w * 0.5f, o.y + s.y + s.tex.h * 0.5f);
-    };
-    for (int i = 0; i < p->pieces; ++i) {
-        const unsigned bit = 1u << i;
-        if (!(st.earned & bit)) continue;
-        const bool loose = !(st.placed & bit);
-        if (!(g_shell_puzzle_seen & bit)) { g_shell_puzzle_seen |= bit; g_shell_puzzle_at[i] = now + 0.045 * last; }
-        ++last;
-        Pose& q = pose[i];
-        q.mid = middle(i);
-        q.turn = loose ? (i % 2 ? 0.10f : -0.10f) : 0.0f;
-        q.lift = loose ? scale * 2.0f : 0.0f;
-        q.layer = loose;
-        const float t = still ? 1.0f : std::clamp((float)((now - g_shell_puzzle_at[i]) / 0.38), 0.0f, 1.0f);
-        if (t < 1.0f) {   // dropping in when the page first shows it
-            ui_motion::mark_busy();
-            q.seen = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
-            q.grow = 1.0f + 0.12f * (1.0f - q.seen);
-            q.lift = std::max(q.lift, scale * 6.0f * (1.0f - q.seen));
-        }
-        if (!re.on) continue;
-        int turn_at = 0;   // its turn to go home, among the pieces there are
-        for (int k = 0; k < p->pieces; ++k) turn_at += (st.earned >> k & 1) && re.order[k] < re.order[i];
-        const float out = std::clamp((float)((now - re.at) / ShellReseat::kLift), 0.0f, 1.0f);
-        const float home = std::clamp((float)((now - re.at - ShellReseat::kPile - ShellReseat::kEach * turn_at) / ShellReseat::kFly), 0.0f, 1.0f);
-        if (home >= 1.0f) {
-            if (!(re.landed & bit)) { re.landed |= bit; ui_sound::emit(ui_sound::Cue::Hover, count > 1 ? turn_at / (float)(count - 1) : 0.5f); }
-            continue;
-        }
-        // Off the board into a loose pile, then back one at a time: up, across, down.
-        // The pile keeps to the board, whichever way its pieces are turned.
-        ImVec2 pile = middle(re.pile[i]);
-        const LauncherTexture& tex = a.piece[i].tex;
-        const float co = std::fabs(std::cos(re.turn[i])), si = std::fabs(std::sin(re.turn[i]));
-        const float rx = std::min((tex.w * co + tex.h * si) * 0.46f, (e.x - o.x) * 0.5f), ry = std::min((tex.w * si + tex.h * co) * 0.46f, (e.y - o.y) * 0.5f);
-        pile.x = std::clamp(pile.x + re.slide[i].x * a.board_w * scale, o.x + rx, e.x - rx);
-        pile.y = std::clamp(pile.y + re.slide[i].y * a.board_h * scale, o.y + ry, e.y - ry);
-        const float away = (1.0f - (1.0f - out) * (1.0f - out) * (1.0f - out)) * (1.0f - home * home * (3.0f - 2.0f * home));
-        const float hop = std::max(std::sin(3.14159f * out), std::sin(3.14159f * home));
-        q.mid.x += (pile.x - q.mid.x) * away;
-        q.mid.y += (pile.y - q.mid.y) * away;
-        q.turn += (re.turn[i] - q.turn) * away;
-        q.grow = 1.0f + 0.10f * hop;
-        q.lift += (scale * 2.0f - q.lift) * away + scale * 5.0f * hop;
-        q.layer = home > 0.0f ? 3 : 2;
-    }
-    const auto quad = [&](const LauncherTexture& t, const Pose& q, ImVec2 by, ImU32 tint) {
-        const float co = std::cos(q.turn) * q.grow, si = std::sin(q.turn) * q.grow, w = t.w * 0.5f, h = t.h * 0.5f;
-        const auto at = [&](float x, float y) { return ImVec2(q.mid.x + by.x + x * co - y * si, q.mid.y + by.y + x * si + y * co); };
-        dl->AddImageQuad(tid(t), at(-w, -h), at(w, -h), at(w, h), at(-w, h), ImVec2(0, 0), ImVec2(1, 0), ImVec2(1, 1), ImVec2(0, 1), tint);
-    };
-    // A piece lifted from the top row reaches a little over the page's edge.
+// The pieces lying on the board at `o`, or those on their way to it, which go
+// over the card they come from.
+void shell_draw_puzzle_pieces(const LauncherPuzzleState& st, ImVec2 o, float scale, bool flying) {
+    const ShellPuzzleArt& a = g_shell_puzzle;
+    const ShellFill& f = g_shell_fill;
+    const LauncherPuzzle* p = launcher_theme_game_puzzle();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    o = ImVec2(std::floor(o.x), std::floor(o.y));
+    // One that comes in at the top reaches a little over the page's edge.
     const ImVec2 cmin = dl->GetClipRectMin(), cmax = dl->GetClipRectMax();
     dl->PushClipRect(ImVec2(cmin.x, cmin.y - px(24.0f)), cmax);
-    for (int layer = 0; layer < 4; ++layer)
+    for (int loose = 0; loose < 2; ++loose)
         for (int i = 0; i < p->pieces; ++i) {
-            const Pose& q = pose[i];
-            if (!(st.earned >> i & 1) || q.layer != layer || q.seen <= 0.0f) continue;
-            if (q.lift > 0.5f)   // its own shadow while it is off the board
-                for (int k = 1; k <= 3; ++k)
-                    quad(a.piece[i].tex, q, ImVec2(q.lift * 0.25f * k, q.lift * 0.45f * k), IM_COL32(0, 0, 0, (int)(52 * q.seen)));
-            quad(a.piece[i].tex, q, ImVec2(0, -q.lift), IM_COL32(255, 255, 255, (int)(255 * q.seen)));
+            if (!(st.earned >> i & 1) || (st.placed >> i & 1) == (unsigned)loose) continue;
+            const float t = f.flown(i);
+            // Played again, what lies there fades out first.
+            const float clear = f.on && f.again && !flying ? 1.0f - (float)(ImGui::GetTime() - f.at) / ShellFill::kClear : 0.0f;
+            const bool leaving = t <= 0.0f && clear > 0.0f && (f.pieces >> i & 1);
+            if (!leaving && (t <= 0.0f || (t < 1.0f) != flying)) continue;
+            // At rest it lies in its hole, or if it is won but still to be put
+            // there, loose over it and a little askew.
+            const ShellPuzzleArt::Shown& s = a.piece[i];
+            ImVec2 mid(o.x + s.x + s.tex.w * 0.5f, o.y + s.y + s.tex.h * 0.5f);
+            float turn = loose ? (i % 2 ? 0.10f : -0.10f) : 0.0f, lift = loose ? scale * 2.0f : 0.0f, grow = 1.0f, seen = leaving ? clear : 1.0f;
+            if (flying) {
+                const int nth = ShellFill::turn(f.pieces, i);
+                ImVec2 from = f.bought;
+                for (int k = 0; k < p->places; ++k)
+                    if (f.places >> k & 1 && ShellFill::turn(f.places, k) == nth) from = f.from[k];
+                const float back = 1.0f - t * t * (3.0f - 2.0f * t), hop = std::sin(3.14159f * t);   // quick across, soft at both ends
+                mid.x += (from.x - mid.x) * back;
+                mid.y += (from.y - mid.y) * back;
+                turn += (i % 2 ? 0.9f : -0.9f) * back;
+                grow = 1.0f - 0.85f * back * back + 0.10f * hop;
+                lift += scale * 8.0f * hop;
+                seen = std::min(1.0f, t * 6.0f);
+            }
+            const float co = std::cos(turn) * grow, si = std::sin(turn) * grow, w = s.tex.w * 0.5f, h = s.tex.h * 0.5f;
+            const auto put = [&](float bx, float by, ImU32 tint) {
+                const auto at = [&](float x, float y) { return ImVec2(mid.x + bx + x * co - y * si, mid.y + by + x * si + y * co); };
+                dl->AddImageQuad(tid(s.tex), at(-w, -h), at(w, -h), at(w, h), at(-w, h), ImVec2(0, 0), ImVec2(1, 0), ImVec2(1, 1), ImVec2(0, 1), tint);
+            };
+            if (lift > 0.5f)   // its own shadow while it is off the board
+                for (int k = 1; k <= 3; ++k) put(lift * 0.25f * k, lift * 0.45f * k, IM_COL32(0, 0, 0, (int)(52 * seen)));
+            put(0.0f, -lift, IM_COL32(255, 255, 255, (int)(255 * seen)));
         }
     dl->PopClipRect();
-    g_shell_puzzle_seen &= st.earned;   // a piece that comes back (another save) lands again
-    shell_corners(dl, th, o, e);
 }
 
 // Beside the board: how far the save is, and where pieces are still to be won.
@@ -246,12 +239,14 @@ void shell_draw_puzzle_card(const LauncherTheme& th, const LauncherPuzzleState& 
     dl->PushClipRect(a, b, true);
     const float pad = std::min(px(24.0f), (b.x - a.x) * 0.08f), x0 = a.x + pad, x1 = b.x - pad, w = x1 - x0;
     const float line = ImGui::GetTextLineHeight();
-    const bool all = st.found && st.won >= p->pieces, finished = all && st.on_board >= p->pieces;
+    ShellFill& f = g_shell_fill;
+    const int home = st.won - (f.on ? ShellFill::count(f.pieces & ~f.landed) : 0);   // counts up as they land
+    const bool all = st.found && st.won >= p->pieces, finished = all && home >= p->pieces && st.on_board >= p->pieces;
     char buf[96];
     float y = a.y + px(18.0f);
-    // Nothing to put back without a piece, nor to watch without motion.
-    const bool reseat = st.earned && !ui_motion::reduced();
-    const float foot = reseat ? px(42.0f) : 0.0f;
+    // Nothing to play again without a piece, nor to watch without motion.
+    const bool replay = st.earned && !ui_motion::reduced();
+    const float foot = replay ? px(42.0f) : 0.0f;
     // A line that shrinks to fit its width; returns its height.
     const auto put = [&](ImFont* f, float k, ImU32 c, const char* text) {
         const ImVec2 full = shell_text_size(f, text, nullptr, k);
@@ -260,7 +255,8 @@ void shell_draw_puzzle_card(const LauncherTheme& th, const LauncherPuzzleState& 
         return full.y;
     };
     if (finished) snprintf(buf, sizeof buf, "%s", ui_text("Puzzle complete"));
-    else snprintf(buf, sizeof buf, "%d %s %d %s", st.won, ui_text("of"), p->pieces, ui_text("pieces"));
+    else snprintf(buf, sizeof buf, "%d %s %d %s", home, ui_text("of"), p->pieces, ui_text("pieces"));
+    f.bought = ImVec2(x0 + px(20.0f), y + line);
     y += put(g_shell_display, 0.62f, imcol(th.accent), buf) + px(1.0f);
     const int waiting = st.won - st.on_board;
     if (!st.found) snprintf(buf, sizeof buf, "%s", ui_text("Save in the game to start it"));
@@ -280,6 +276,7 @@ void shell_draw_puzzle_card(const LauncherTheme& th, const LauncherPuzzleState& 
         shell_text(dl, g_shell_strong, ImVec2(x0, y), imcol(th.text), label.c_str());
         shell_text(dl, g_shell_strong, ImVec2(x1 - rs.x, y), imcol(th.accent2), buf);
         y += rs.y + px(6.0f);
+        f.bought = ImVec2(x0 + px(20.0f), y);
         const float h = px(6.0f), part = all ? 1.0f : std::clamp(st.counter / (float)p->price, 0.0f, 1.0f);
         dl->AddRectFilled(ImVec2(x0, y), ImVec2(x1, y + h), imcol(th.background, 0.8f), h * 0.5f);
         if (part > 0.0f) dl->AddRectFilled(ImVec2(x0, y), ImVec2(x0 + std::max(h, w * part), y + h), imcol(th.accent2), h * 0.5f);
@@ -298,37 +295,41 @@ void shell_draw_puzzle_card(const LauncherTheme& th, const LauncherPuzzleState& 
         const float row = std::min((b.y - px(12.0f) - foot - y) / p->places, line + px(22.0f));
         const float k = std::min(1.0f, row / (line * 1.04f)), r = std::min(px(6.0f), row * 0.26f);
         for (int i = 0; i < p->places; ++i, y += row) {
-            const bool done = st.places >> i & 1;
+            const float since = f.ticked(i);
+            const bool done = (st.places >> i & 1) && since >= 0.0f;
             const ImVec2 c(x0 + r + px(1.0f), y + row * 0.5f);
+            f.from[i] = c;
             if (done) {
-                dl->AddCircleFilled(c, r + px(1.0f), imcol(th.accent), 24);
+                const float pop = std::clamp(since / ShellFill::kPop, 0.0f, 1.0f);   // a ring runs out from a fresh tick
+                if (pop < 1.0f) dl->AddCircle(c, r * (1.0f + 1.6f * pop), imcol(th.accent, 0.9f * (1.0f - pop)), 24, px(2.0f));
+                dl->AddCircleFilled(c, (r + px(1.0f)) * (1.0f + 0.35f * std::sin(3.14159f * pop)), imcol(th.accent), 24);
                 const ImVec2 tick[3] = {ImVec2(c.x - r * 0.50f, c.y + r * 0.02f), ImVec2(c.x - r * 0.12f, c.y + r * 0.42f), ImVec2(c.x + r * 0.55f, c.y - r * 0.40f)};
                 dl->AddPolyline(tick, 3, imcol(th.accent_text), 0, std::max(1.0f, r * 0.34f));
             } else dl->AddCircle(c, r, imcol(th.text_muted, 0.8f), 24, px(1.3f));
-            ImFont* f = done ? g_shell_strong : nullptr;
+            ImFont* face = done ? g_shell_strong : nullptr;
             const char* name = ui_text(p->place[i].name);
             const float tx = c.x + r + px(11.0f);
             float fit = k;
-            const float full = shell_text_size(f, name, nullptr, k).x;
+            const float full = shell_text_size(face, name, nullptr, k).x;
             if (full > x1 - tx) fit = k * (x1 - tx) / full;
-            const float th_ = shell_text_size(f, name, nullptr, fit).y;
-            shell_text(dl, f, ImVec2(tx, y + (row - th_) * 0.5f), imcol(done ? th.text : th.text_muted), name, nullptr, fit);
+            const float th_ = shell_text_size(face, name, nullptr, fit).y;
+            shell_text(dl, face, ImVec2(tx, y + (row - th_) * 0.5f), imcol(done ? th.text : th.text_muted), name, nullptr, fit);
         }
     }
     dl->PopClipRect();
-    if (!reseat) return;
+    if (!replay) return;
     const ImVec2 ba(x0, b.y - px(12.0f) - px(32.0f)), bb(x1, b.y - px(12.0f));
     const ImVec2 back = ImGui::GetCursorScreenPos();
     ImGui::SetCursorScreenPos(ba);
-    if (ImGui::InvisibleButton("##shell_reseat", ImVec2(bb.x - ba.x, bb.y - ba.y), ImGuiButtonFlags_EnableNav) && !g_shell_reseat.on) shell_reseat_start();
+    if (ImGui::InvisibleButton("##shell_puzzle_replay", ImVec2(bb.x - ba.x, bb.y - ba.y), ImGuiButtonFlags_EnableNav) && !f.on) f.start(st.earned, st.places, true);
     shell_nav_note(g_nav_chips);
-    const bool lit = !g_shell_reseat.on && (ImGui::IsItemHovered() || ImGui::IsItemFocused());
+    const bool lit = !f.on && (ImGui::IsItemHovered() || ImGui::IsItemFocused());
     ImGui::SetCursorScreenPos(back);
     dl->AddRectFilled(ba, bb, imcol(lit ? th.control_hovered : th.control), shell_corner(px(8.0f)));
     dl->AddRect(ba, bb, lit ? imcol(th.accent) : imcol(th.border), shell_corner(px(8.0f)), 0, px(lit ? 1.5f : 1.0f));
-    const char* label = ui_text("Reseat pieces");
+    const char* label = ui_text("Replay");
     const ImVec2 ls = shell_text_size(g_shell_strong, label);
-    shell_text(dl, g_shell_strong, ImVec2((ba.x + bb.x - ls.x) * 0.5f, (ba.y + bb.y - ls.y) * 0.5f), imcol(g_shell_reseat.on ? th.text_muted : th.text), label);
+    shell_text(dl, g_shell_strong, ImVec2((ba.x + bb.x - ls.x) * 0.5f, (ba.y + bb.y - ls.y) * 0.5f), imcol(f.on ? th.text_muted : th.text), label);
 }
 
 // Both, in [a, b], level with `middle`.
@@ -341,6 +342,9 @@ void shell_draw_puzzle(const LauncherTheme& th, ImVec2 a, ImVec2 b, float middle
     const float w = art.board_w * scale, h = art.board_h * scale;
     const float card = std::min(b.x - a.x - gap - w, px(400.0f));
     const float x = a.x + (b.x - a.x - w - gap - card) * 0.5f, y = std::clamp(middle - h * 0.5f, a.y, std::max(a.y, b.y - h));
-    shell_draw_puzzle_board(th, st, ImVec2(x, y), scale);
+    shell_puzzle_fill(st);
+    shell_draw_puzzle_board(th, ImVec2(x, y), scale);
+    shell_draw_puzzle_pieces(st, ImVec2(x, y), scale, false);
     shell_draw_puzzle_card(th, st, ImVec2(x + w + gap, y), ImVec2(x + w + gap + card, y + h));
+    if (g_shell_fill.on) shell_draw_puzzle_pieces(st, ImVec2(x, y), scale, true);
 }

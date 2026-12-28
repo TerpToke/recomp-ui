@@ -275,6 +275,9 @@ const LauncherMap* launcher_theme_game_map(void);
 // in from the game's own save. Its board and pieces are read from the player's
 // own disc when it is verified, and never stored. [map] save names the save.
 // Without a sheet, a board and a piece there is no puzzle, and the cover stays.
+// When the page first shows a save, the list of places is ticked off from the
+// top while the pieces fly from it to the board; a Replay button plays it again.
+// Reduced motion leaves out both.
 //
 //   [puzzle]
 //   sheet   = DATA/ART.RAW, 384x256      ; a file of bare 16-bit pixels, as the console
