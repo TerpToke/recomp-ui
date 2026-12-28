@@ -294,6 +294,8 @@ const LauncherMap* launcher_theme_game_map(void);
 //   earned  = 0x44                       ; a bit for each piece won
 //   placed  = 0x46                       ; a bit for each piece put on the board, if the
 //            ; game has the player do that
+//   tip     = Put it on the board in the game.   ; for a piece won but not placed: it glows,
+//            ; and pointing at it says this
 //   counter = Reptar Bars, 0x48, 0xC8, 32, 15   ; something collected that buys a piece:
 //            ; the bits found, the bits spent, how many 32-bit words of each, the price
 //   place   = Toy Palace, 64.6           ; one line a place that gives a piece, and the
@@ -315,6 +317,7 @@ typedef struct {
     int has_slots, slot_last, slot_min, slot_max, slot_at, slot_size, slot_used;
     int name_at, name_len;     // 0 long: none
     int earned, placed;        // -1: none
+    char tip[160];
     char counter[24];
     int found, spent, words, price;
     int places;

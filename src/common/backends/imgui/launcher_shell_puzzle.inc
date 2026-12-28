@@ -12,7 +12,7 @@ struct ShellPuzzleArt {
     int board_w = 0, board_h = 0;                                 // the art's own pixels
     // As shown, made again when the size changes.
     float scale = 0.0f;
-    struct Shown { LauncherTexture tex{}; int x = 0, y = 0; } lines, holes, piece[LAUNCHER_PUZZLE_PIECES];
+    struct Shown { LauncherTexture tex{}; int x = 0, y = 0; } lines, holes, piece[LAUNCHER_PUZZLE_PIECES], glow[LAUNCHER_PUZZLE_PIECES];   // a glow only once needed
 };
 ShellPuzzleArt g_shell_puzzle;
 
@@ -21,6 +21,7 @@ void shell_puzzle_free_shown() {
     launcher_texture_free(&a.lines.tex);
     launcher_texture_free(&a.holes.tex);
     for (auto& p : a.piece) launcher_texture_free(&p.tex);
+    for (auto& p : a.glow) launcher_texture_free(&p.tex);
     a.scale = 0.0f;
 }
 
@@ -97,6 +98,39 @@ void shell_puzzle_fit(float scale) {
         px = pixel_scale::fitted(a.pieces[i], scale, p->piece[i].at_x, p->piece[i].at_y, &a.piece[i].x, &a.piece[i].y, &w, &h);
         a.piece[i].tex = launcher_texture_from_rgba(px.data(), w, h);
     }
+}
+
+// The soft light round a piece: its shape spread outwards, as white to be tinted.
+const ShellPuzzleArt::Shown& shell_puzzle_glow(int i) {
+    ShellPuzzleArt& a = g_shell_puzzle;
+    ShellPuzzleArt::Shown& g = a.glow[i];
+    if (g.tex.id) return g;
+    const LauncherPuzzleCut& cut = launcher_theme_game_puzzle()->piece[i];
+    int x = 0, y = 0, w = 0, h = 0;
+    const std::vector<uint8_t> px = pixel_scale::fitted(a.pieces[i], a.scale, cut.at_x, cut.at_y, &x, &y, &w, &h);
+    const int r = std::max(2, (int)std::lround(a.scale * 2.3f)), pad = r * 3, W = w + pad * 2, H = h + pad * 2;
+    std::vector<float> shape((size_t)W * H), next(shape.size());
+    for (int j = 0; j < h; ++j) for (int k = 0; k < w; ++k) shape[(size_t)(j + pad) * W + k + pad] = px[((size_t)j * w + k) * 4 + 3] / 255.0f;
+    for (int pass = 0; pass < 6; ++pass) {   // three even averages each way come out as a smooth falloff
+        const bool down = pass & 1;
+        const int lines = down ? W : H, size = down ? H : W, step = down ? W : 1, line = down ? 1 : W;
+        for (int l = 0; l < lines; ++l) {
+            const float* in = &shape[(size_t)l * line];
+            float* out = &next[(size_t)l * line], sum = 0.0f;
+            for (int k = -r; k < size; ++k) {
+                if (k + r < size) sum += in[(size_t)(k + r) * step];
+                if (k - r - 1 >= 0) sum -= in[(size_t)(k - r - 1) * step];
+                if (k >= 0) out[(size_t)k * step] = sum / (float)(r * 2 + 1);
+            }
+        }
+        shape.swap(next);
+    }
+    std::vector<uint8_t> light(shape.size() * 4, 255);
+    for (size_t k = 0; k < shape.size(); ++k) light[k * 4 + 3] = (uint8_t)(255.0f * std::clamp(shape[k] * 1.9f, 0.0f, 1.0f));
+    g.tex = launcher_texture_from_rgba(light.data(), W, H);
+    g.x = x - pad;
+    g.y = y - pad;
+    return g;
 }
 
 // The puzzle filling in: the list is gone through from the top, and as each
@@ -184,7 +218,8 @@ void shell_draw_puzzle_board(const LauncherTheme& th, ImVec2 o, float scale) {
 
 // The pieces lying on the board at `o`, or those on their way to it, which go
 // over the card they come from.
-void shell_draw_puzzle_pieces(const LauncherPuzzleState& st, ImVec2 o, float scale, bool flying) {
+int g_shell_puzzle_hot = -1;   // the piece still to be placed that is pointed at
+void shell_draw_puzzle_pieces(const LauncherTheme& th, const LauncherPuzzleState& st, ImVec2 o, float scale, bool flying) {
     const ShellPuzzleArt& a = g_shell_puzzle;
     const ShellFill& f = g_shell_fill;
     const LauncherPuzzle* p = launcher_theme_game_puzzle();
@@ -201,11 +236,30 @@ void shell_draw_puzzle_pieces(const LauncherPuzzleState& st, ImVec2 o, float sca
             const float clear = f.on && f.again && !flying ? 1.0f - (float)(ImGui::GetTime() - f.at) / ShellFill::kClear : 0.0f;
             const bool leaving = t <= 0.0f && clear > 0.0f && (f.pieces >> i & 1);
             if (!leaving && (t <= 0.0f || (t < 1.0f) != flying)) continue;
-            // At rest it lies in its hole, or if it is won but still to be put
-            // there, loose over it and a little askew.
             const ShellPuzzleArt::Shown& s = a.piece[i];
             ImVec2 mid(o.x + s.x + s.tex.w * 0.5f, o.y + s.y + s.tex.h * 0.5f);
-            float turn = loose ? (i % 2 ? 0.10f : -0.10f) : 0.0f, lift = loose ? scale * 2.0f : 0.0f, grow = 1.0f, seen = leaving ? clear : 1.0f;
+            float turn = 0.0f, lift = 0.0f, grow = 1.0f, seen = leaving ? clear : 1.0f, light = 0.0f;
+            if (loose && !flying) {
+                // Won but still to be put there: it glows, and every so often
+                // gives two small hops, to be noticed. Pointed at, it stands up.
+                const ImVec2 back = ImGui::GetCursorScreenPos();
+                ImGui::SetCursorScreenPos(ImVec2(mid.x - s.tex.w * 0.33f, mid.y - s.tex.h * 0.33f));
+                ImGui::PushID(3000 + i);
+                ImGui::InvisibleButton("##shell_piece", ImVec2(s.tex.w * 0.66f, s.tex.h * 0.66f), ImGuiButtonFlags_EnableNav);
+                ImGui::PopID();
+                shell_nav_note(g_nav_chips);
+                const bool hot = ImGui::IsItemHovered() || (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible);
+                ImGui::SetCursorScreenPos(back);
+                if (hot) g_shell_puzzle_hot = i;
+                light = hot ? 1.0f : 0.75f;
+                if (!ui_motion::reduced()) {
+                    const float at = (float)std::fmod(ImGui::GetTime(), 2.6);
+                    const float hop = at < 0.42f ? std::sin(3.14159f * at / 0.42f) : at < 0.70f ? 0.4f * std::sin(3.14159f * (at - 0.42f) / 0.28f) : 0.0f;
+                    lift = scale * (hot ? 2.5f : 3.5f * hop);
+                    if (!hot) light = 0.55f + 0.35f * (0.5f + 0.5f * (float)std::cos(6.28318 * (at - 0.3) / 2.6));
+                }
+                light *= seen;
+            }
             if (flying) {
                 const int nth = ShellFill::turn(f.pieces, i);
                 ImVec2 from = f.bought;
@@ -224,11 +278,46 @@ void shell_draw_puzzle_pieces(const LauncherPuzzleState& st, ImVec2 o, float sca
                 const auto at = [&](float x, float y) { return ImVec2(mid.x + bx + x * co - y * si, mid.y + by + x * si + y * co); };
                 dl->AddImageQuad(tid(s.tex), at(-w, -h), at(w, -h), at(w, h), at(-w, h), ImVec2(0, 0), ImVec2(1, 0), ImVec2(1, 1), ImVec2(0, 1), tint);
             };
+            if (light > 0.0f) {
+                const ShellPuzzleArt::Shown& g = shell_puzzle_glow(i);
+                const ImVec2 at(o.x + g.x, o.y + g.y - lift);
+                dl->AddImage(tid(g.tex), at, ImVec2(at.x + g.tex.w, at.y + g.tex.h), ImVec2(0, 0), ImVec2(1, 1), imcol(th.accent2, light));
+            }
             if (lift > 0.5f)   // its own shadow while it is off the board
                 for (int k = 1; k <= 3; ++k) put(lift * 0.25f * k, lift * 0.45f * k, IM_COL32(0, 0, 0, (int)(52 * seen)));
             put(0.0f, -lift, IM_COL32(255, 255, 255, (int)(255 * seen)));
         }
     dl->PopClipRect();
+}
+
+// What to do about the piece pointed at, by it on the board from `o` to `e`.
+void shell_draw_puzzle_tip(const LauncherTheme& th, ImVec2 o, ImVec2 e) {
+    const LauncherPuzzle* p = launcher_theme_game_puzzle();
+    static int shown = -1;
+    static float fade = 0.0f;
+    if (g_shell_puzzle_hot >= 0) shown = g_shell_puzzle_hot;
+    fade = ui_motion::approach(fade, g_shell_puzzle_hot >= 0 ? 1.0f : 0.0f, ui_motion::kFast);
+    g_shell_puzzle_hot = -1;
+    if (fade <= 0.0f || shown < 0 || shown >= p->pieces) return;
+    const ShellPuzzleArt::Shown& s = g_shell_puzzle.piece[shown];
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float pad = px(14.0f), w = std::min(px(270.0f), e.x - o.x - px(16.0f)), line = ImGui::GetTextLineHeight();
+    const char* title = ui_text("You won this piece!");
+    const std::vector<std::string> text = shell_wrap_text(ui_text(p->tip[0] ? p->tip : "It is not on the board in the game yet."), w - pad * 2.0f, 4);
+    const float head = shell_text_size(g_shell_bold, title).y, h = pad * 1.6f + head + px(4.0f) + line * text.size();
+    const float cx = o.x + s.x + s.tex.w * 0.5f, top = o.y + s.y + s.tex.h * 0.12f, foot = o.y + s.y + s.tex.h * 0.92f;
+    const bool under = foot + px(12.0f) + h <= e.y;
+    const float x = std::clamp(cx - w * 0.5f, o.x + px(8.0f), e.x - px(8.0f) - w);
+    const float y = (under ? foot + px(12.0f) : top - px(12.0f) - h) + (under ? 1.0f : -1.0f) * px(6.0f) * (1.0f - fade);
+    const ImVec2 a(x, y), b(x + w, y + h);
+    const float nx = std::clamp(cx, a.x + px(20.0f), b.x - px(20.0f)), ny = under ? a.y : b.y, tip = under ? -px(9.0f) : px(9.0f);
+    dl->AddRectFilled(ImVec2(a.x, a.y + px(4.0f)), ImVec2(b.x, b.y + px(4.0f)), IM_COL32(0, 0, 0, (int)(90 * fade)), shell_corner(px(10.0f)));
+    dl->AddRectFilled(a, b, imcol(th.panel, fade), shell_corner(px(10.0f)));
+    dl->AddRect(a, b, imcol(th.accent2, fade), shell_corner(px(10.0f)), 0, px(1.5f));
+    dl->AddTriangleFilled(ImVec2(nx - px(9.0f), ny), ImVec2(nx + px(9.0f), ny), ImVec2(nx, ny + tip), imcol(th.accent2, fade));
+    shell_text(dl, g_shell_bold, ImVec2(a.x + pad, a.y + pad * 0.8f), imcol(th.accent2, fade), title);
+    for (size_t k = 0; k < text.size(); ++k)
+        shell_text(dl, nullptr, ImVec2(a.x + pad, a.y + pad * 0.8f + head + px(4.0f) + line * k), imcol(th.text, fade), text[k].c_str());
 }
 
 // Beside the board: how far the save is, and where pieces are still to be won.
@@ -344,7 +433,8 @@ void shell_draw_puzzle(const LauncherTheme& th, ImVec2 a, ImVec2 b, float middle
     const float x = a.x + (b.x - a.x - w - gap - card) * 0.5f, y = std::clamp(middle - h * 0.5f, a.y, std::max(a.y, b.y - h));
     shell_puzzle_fill(st);
     shell_draw_puzzle_board(th, ImVec2(x, y), scale);
-    shell_draw_puzzle_pieces(st, ImVec2(x, y), scale, false);
+    shell_draw_puzzle_pieces(th, st, ImVec2(x, y), scale, false);
     shell_draw_puzzle_card(th, st, ImVec2(x + w + gap, y), ImVec2(x + w + gap + card, y + h));
-    if (g_shell_fill.on) shell_draw_puzzle_pieces(st, ImVec2(x, y), scale, true);
+    if (g_shell_fill.on) shell_draw_puzzle_pieces(th, st, ImVec2(x, y), scale, true);
+    shell_draw_puzzle_tip(th, ImVec2(x, y), ImVec2(x + w, y + h));
 }

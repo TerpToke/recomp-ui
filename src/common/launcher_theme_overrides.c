@@ -1152,6 +1152,10 @@ static int puzzle_entry(const char* kb, const char* ke, const char* vb, const ch
     }
     if (key_is(kb, ke, "earned")) return parse_int(vb, ve, 8191, &p->earned) && p->earned >= 0;
     if (key_is(kb, ke, "placed")) return parse_int(vb, ve, 8191, &p->placed) && p->placed >= 0;
+    if (key_is(kb, ke, "tip") && (size_t)(ve - vb) < sizeof p->tip) {
+        copy_field(p->tip, sizeof p->tip, vb, ve);
+        return 1;
+    }
     if (key_is(kb, ke, "counter")) {
         if (split_fields(vb, ve, fb, fe, 5) != 5) return 0;
         for (int i = 1; i < 5; ++i) if (!parse_uint(fb[i], fe[i], i < 3 ? 8191 : i == 3 ? 64 : 9999, &v[i])) return 0;

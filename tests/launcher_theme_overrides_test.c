@@ -346,9 +346,9 @@ static int test_puzzle_section(void) {
     const int took = launcher_puzzle_parse(
         "[map]\nsave = X\n[puzzle]\nsheet = A/B.RAW, 64x32 ; art\nboard = 1, 2, 8x16, 0, 31\n"
         "piece = 9, 0, 4x8, 0, 30, -3, 4\npiece = 9, 8, 4x8, 0, 30, 5, 4\npiece = 9, 16, 4x8, 0, 30, -3, 9\npiece = 9, 24, 4x8, 0, 30, 5, 9\n"
-        "slots = 0x10C, 1-3, 0x100, 0x80, 0x104\nname = -8, 8\nearned = 0x20\nplaced = 0x22\n"
+        "slots = 0x10C, 1-3, 0x100, 0x80, 0x104\nname = -8, 8\nearned = 0x20\nplaced = 0x22\ntip = Put it on the board, please.\n"
         "counter = Coins, 0x30, 0x38, 2, 5\nplace = Barn, 40.1\nplace = Well, 41.0\n", &p);
-    int ok = expect(took == 13 && p.has_board && p.pieces == 4 && p.places == 2 && p.sheet_w == 64 && strcmp(p.sheet, "A/B.RAW") == 0 &&
+    int ok = expect(took == 14 && strcmp(p.tip, "Put it on the board, please.") == 0 && p.has_board && p.pieces == 4 && p.places == 2 && p.sheet_w == 64 && strcmp(p.sheet, "A/B.RAW") == 0 &&
                     p.piece[0].at_x == -3 && p.board.clut_y == 31 && p.price == 5 && p.name_at == -8, "[puzzle] read");
     launcher_puzzle_read(&p, NULL, 0, &st);
     ok &= expect(!st.found, "[puzzle] no save");
